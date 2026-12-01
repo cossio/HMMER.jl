@@ -23,7 +23,7 @@ jobs:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
       - uses: julia-actions/julia-buildpkg@e3eb439fad4f9aba7da2667e7510e4a46ebc46e1 # v1.7.0
-      - uses: julia-actions/julia-runtest@6e050c8013b833b1195105ff2fce9cd802f53271 # v1.12.0
+      - uses: julia-actions/julia-runtest@e89ac6c957d7c4d7e0cb3162f12d8290a008f9d1 # v1.13.0
 
   # Exercises the *low* end of every [compat] range. julia-downgrade-compat
   # resolves each direct dependency of the root and test/ projects to the
@@ -50,7 +50,7 @@ jobs:
           # Direct dependencies only; transitive minimums are not ours to fix.
           mode: deps
       - uses: julia-actions/julia-buildpkg@e3eb439fad4f9aba7da2667e7510e4a46ebc46e1 # v1.7.0
-      - uses: julia-actions/julia-runtest@6e050c8013b833b1195105ff2fce9cd802f53271 # v1.12.0
+      - uses: julia-actions/julia-runtest@e89ac6c957d7c4d7e0cb3162f12d8290a008f9d1 # v1.13.0
         with:
           # Keep the downgraded manifest: never re-resolve, and never let a
           # Dependabot PR flip the default 'auto' to latest-compatible.
