@@ -1,35 +1,28 @@
-using Test: @test, @testset
-using HMMER: hmmalign, hmmbuild, hmmfetch, hmmsearch
+using Test: @test, @test_throws, @testset
+using HMMER: HMMERError, hmmalign, hmmbuild, hmmfetch, hmmsearch
 using Main.HMMERTestFixtures: normalized_alignment_sequences, write_test_alignment, write_test_fasta
 
-function build_test_hmm(; wait=true)
-    return hmmbuild(write_test_alignment(); wait, n="tiny", amino=true)
-end
+build_test_hmm() = hmmbuild(write_test_alignment(); n="tiny", amino=true)
 
 @testset "hmmbuild" begin
-    build = build_test_hmm(wait=false)
-
-    @test process_running(build.process)
-    wait(build.process)
-    @test success(build.process)
-
-    @test all(isfile, (build.stdout, build.stderr, build.hmmout, build.o, build.O))
+    build = build_test_hmm()
+    @test keys(build) == (:hmmout, :o, :O)
+    @test all(isfile, build)
 
     summary = read(build.o, String)
     @test occursin("name (the single) HMM:            tiny", summary)
     @test occursin("input alignment is asserted as:   protein", summary)
+
+    @test_throws ArgumentError hmmbuild(write_test_alignment(); amino=true, dna=true)
+    @test_throws HMMERError hmmbuild(tempname())
 end
 
 @testset "hmmsearch" begin
     build = build_test_hmm()
     seqdb = write_test_fasta()
-    search = hmmsearch(build.hmmout, seqdb; wait=false, Z=3, E=1000.0, cpu=1)
-
-    @test process_running(search.process)
-    wait(search.process)
-    @test success(search.process)
-
-    @test all(isfile, (search.stdout, search.stderr, search.o, search.A, search.tblout, search.domtblout))
+    search = hmmsearch(build.hmmout, seqdb; Z=3, E=1000.0, cpu=1)
+    @test keys(search) == (:o, :A, :tblout, :domtblout)
+    @test all(isfile, search)
 
     tblout = read(search.tblout, String)
     @test occursin("hit1", tblout)
@@ -38,33 +31,30 @@ end
     @test occursin("-E 1000.0", tblout)
     @test occursin("-Z 3", tblout)
     @test occursin("--cpu 1", tblout)
+
+    @test_throws HMMERError hmmsearch(tempname(), seqdb)
+    @test_throws HMMERError hmmsearch(build.hmmout, tempname())
+    @test_throws ArgumentError hmmsearch(build.hmmout, seqdb; E=-1)
 end
 
 @testset "hmmfetch" begin
     build = build_test_hmm()
-    fetch = hmmfetch(build.hmmout, "tiny"; wait=false)
-
-    @test process_running(fetch.process)
-    wait(fetch.process)
-    @test success(fetch.process)
-
-    @test all(isfile, (fetch.stdout, fetch.stderr, fetch.o))
-    @test occursin("NAME  tiny", read(fetch.o, String))
+    fetch = hmmfetch(build.hmmout, "tiny")
+    @test keys(fetch) == (:o,)
+    @test read(fetch.o) == read(build.hmmout)
+    @test_throws HMMERError hmmfetch(build.hmmout, "other")
 end
 
 @testset "hmmalign" begin
     build = build_test_hmm()
     seqdb = write_test_fasta()
-    aln = hmmalign(build.hmmout, seqdb; wait=false, informat="fasta", outformat="afa")
-
-    @test process_running(aln.process)
-    wait(aln.process)
-    @test success(aln.process)
-
-    @test all(isfile, (aln.stdout, aln.stderr, aln.o))
+    aln = hmmalign(build.hmmout, seqdb; informat="fasta", outformat="afa")
+    @test keys(aln) == (:o,)
 
     aligned_sequences = normalized_alignment_sequences(aln.o)
     @test aligned_sequences["hit1"] == "ACDEFGHIK"
     @test aligned_sequences["hit2"] == "ACDEWGHIK"
     @test aligned_sequences["miss"] == "T"
+
+    @test_throws HMMERError hmmalign(build.hmmout, seqdb; outformat="nonsense")
 end

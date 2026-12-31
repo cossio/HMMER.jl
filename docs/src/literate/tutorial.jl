@@ -2,9 +2,9 @@
 #
 # This tutorial shows how to use `HMMER.jl` to build a profile HMM, search a
 # sequence database, fetch a profile, align sequences, and reformat alignments.
-# Every function wraps the corresponding HMMER program (or Easel miniapp) and
-# returns a named tuple containing the spawned `process`, the captured
-# `stdout`/`stderr`, and the paths of the generated output files.
+# These functions are named after the HMMER programs (and Easel miniapps), and
+# return a named tuple with the paths of the generated output files. The last
+# section shows how to do the same with Julia objects instead of files.
 
 import HMMER
 
@@ -67,3 +67,25 @@ write(stockholm, "# STOCKHOLM 1.0\nseq1 ACDE\nseq2 AC-E\n//\n")
 fasta = HMMER.esl_reformat("afa", stockholm)
 
 print(read(fasta.o, String))
+
+# ## Without files
+#
+# The functions [`HMMER.build`](@ref), [`HMMER.search`](@ref) and
+# [`HMMER.align`](@ref) take and return Julia objects.
+
+msa = HMMER.MSA(["ACDEFGHIK", "ACDEYGHIK"], ["seq1", "seq2"]; name="toy_profile")
+hmm = HMMER.build(msa)
+
+# The result of a search is a vector of hits, best first:
+
+targets = [HMMER.Sequence("match", "ACDEFGHIK"), HMMER.Sequence("nonmatch", "TTTTTTTTT")]
+result = HMMER.search(hmm, targets)
+
+# Each hit has one or more domains, with an alignment to the model:
+
+only(result[1].domains).alignment
+
+# `align` returns an alignment, which can be written in several formats:
+
+aligned = HMMER.align(hmm, targets)
+HMMER.write_msa(stdout, aligned, "stockholm")

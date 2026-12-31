@@ -3,7 +3,12 @@
 [![Documentation (stable)](https://img.shields.io/badge/docs-stable-blue.svg)](https://cossio.github.io/HMMER.jl/stable)
 [![Documentation (dev)](https://img.shields.io/badge/docs-dev-blue.svg)](https://cossio.github.io/HMMER.jl/dev)
 
-A thin Julia wrapper of [hmmer](http://hmmer.org). Functions have the same name as the HMMER programs (and Easel miniapps). Keyword arguments are named consistently with the command line arguments of the respective programs. The package creates temporary files for output and returns the path.
+A Julia port of [HMMER](http://hmmer.org) 3.4, software to search and align biological sequences with profile hidden Markov models. It does not need the original programs: it gives the same results, to the last digit on x86-64 Linux, and is at least as fast.
+
+There are two ways to use it:
+
+- Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmfetch`, `hmmalign`) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
+- `build`, `search` and `align` work with Julia objects, without files.
 
 ## Installation
 
@@ -16,10 +21,29 @@ Pkg.add("HMMER")
 
 ## Examples
 
+### With Julia objects
+
+```julia
+using HMMER: HMMER, MSA, Sequence
+
+msa = MSA(["ACDEFGHIK", "ACDEYGHIK"], ["seq1", "seq2"]; name="toy_profile")
+hmm = HMMER.build(msa)
+
+targets = [Sequence("match", "ACDEFGHIK"), Sequence("nonmatch", "TTTTTTTTT")]
+for hit in HMMER.search(hmm, targets), domain in hit.domains
+    println(hit.name, ": E-value ", hit.evalue)
+    display(domain.alignment)
+end
+
+aligned = HMMER.align(hmm, targets)
+```
+
+Use `HMMER.read_hmm`, `HMMER.read_msa` and `HMMER.read_sequences` to read files. `HMMER.search` also takes the path of a sequence file. Start Julia with several threads to search in parallel.
+
 ### Build a profile and search a sequence database
 
 ```julia
-using HMMER
+using HMMER: HMMER, hmmbuild, hmmsearch
 
 alignment = tempname()
 write(
@@ -53,7 +77,7 @@ read(hits.tblout, String)
 ### Fetch a profile and align sequences to it
 
 ```julia
-using HMMER
+using HMMER: hmmbuild, hmmfetch, hmmalign
 
 alignment = tempname()
 write(
@@ -88,7 +112,7 @@ read(aligned.o, String)
 ### Convert an alignment to FASTA
 
 ```julia
-using HMMER
+using HMMER: esl_reformat
 
 stockholm = tempname()
 write(
@@ -105,3 +129,7 @@ fasta = esl_reformat("afa", stockholm)
 
 read(fasta.o, String)
 ```
+
+## License
+
+HMMER.jl is distributed under the MIT license. It is derived from HMMER and Easel, by Sean Eddy and the HMMER development team, and other software: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). If you use it for a publication, please [cite HMMER](http://hmmer.org).

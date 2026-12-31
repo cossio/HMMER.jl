@@ -1,0 +1,244 @@
+# Sequence and alignment file formats, compared with Easel's `esl-reformat`.
+
+using Test: @test, @test_throws, @testset
+import HMMER
+import HMMER_jll
+
+const ALIGNED = ["a2m", "afa", "clustal", "clustallike", "pfam", "phylip", "phylips", "psiblast", "selex", "stockholm"]
+
+const ANNOTATED = """
+# STOCKHOLM 1.0
+#  a comment
+#=GF ID   annot
+#=GF AC   PF00001.1
+#=GF DE   A description  with spaces
+#=GF GA   25.25 10.05
+#=GF TC   25.35 1e1
+#=GF CC   free text
+#=GS seq2 WT 0.125
+#=GS seq1 WT 2.335
+#=GS s3/1-10 WT 1
+#=GS seq2 AC ACC2
+#=GS seq1 DE first one
+#=GS seq1 OS E. coli
+#=GS seq1 OS K-12
+
+seq2         ACDEFG.HIKLMNPQ
+#=GR seq2 SS <<<<..>>>>.....
+#=GR seq2 PP 999999.99999*99
+seq1         ACDEFGAHIKLMNPQ
+#=GR seq1 SA 012345678901234
+s3/1-10      acd---ahik~MNPX
+#=GR s3/1-10 XX 012345678901234
+#=GC SS_cons <<<<..>>>>.....
+#=GC PP_cons 99999.999999999
+#=GC RF      xxxxxx.xxxxxxxx
+#=GC foo     ABCDEFGHIJKLMNO
+
+seq2         ACDEFG.HIK
+#=GR seq2 SS <<<<..>>>>
+#=GR seq2 PP 999999.999
+seq1         ACDEFGAHIK
+#=GR seq1 SA 0123456789
+s3/1-10      acd---ahiW
+#=GR s3/1-10 XX 0123456789
+#=GC SS_cons <<<<..>>>>
+#=GC PP_cons 99999.9999
+#=GC RF      xxxxxx.xxx
+#=GC foo     ABCDEFGHIJ
+//
+"""
+const NUCLEIC = """
+# STOCKHOLM 1.0
+#=GF ID rnaaln
+s1 ACGUACGUNNRYacguACGUACGU
+s2 ACGU--GU..RYac--ACGUAC~~
+s3 ACGU--GU..CYac--ACGUACnn
+//
+"""
+const FASTA = "\n\n  >s1  desc one\r\nACDEF GHI\t*\r\nxyz\r\n\r\n>s2\n>s3 empty next\n\n\n$("ACDEFGHIKL"^13)\n\nDE"
+const EMBL = """
+ID   X56734; SV 1; linear; mRNA; STD; PLN; 1859 BP.
+XX
+AC   X56734; S46826;
+DE   Trifolium repens mRNA for non-cyanogenic
+DE   beta-glucosidase
+SQ   Sequence 1859 BP;
+     aaacaaacca aatatggatt ttattgtagc catatttgct ctgtttgtta ttagctcatt        60
+     cacaattact tccacaaatg cagttgaagc                                         90
+//
+"""
+const GENBANK = """
+LOCUS       SCU49845     5028 bp    DNA             PLN       21-JUN-1999
+DEFINITION  Saccharomyces cerevisiae TCP1-beta gene, partial cds; and Axl2p
+            (AXL2) and Rev7p (REV7) genes, complete cds.
+VERSION     U49845.1  GI:1293613
+ORIGIN      
+        1 gatcctccat atacaacggt atctccacct caggtttaga tctcaacaac ggaaccattg
+       61 ccgacatgag
+//
+"""
+
+function write_input(content, extension="")
+    path = tempname() * extension
+    write(path, content)
+    return path
+end
+
+"Output of the C program, or `nothing` if it fails."
+function reference(format, file; informat=nothing)
+    options = isnothing(informat) ? `` : `--informat $informat`
+    out = IOBuffer()
+    cmd = `$(HMMER_jll.esl_reformat()) $options $format $file`
+    process = run(pipeline(ignorestatus(cmd); stdout=out, stderr=devnull))
+    return success(process) ? String(take!(out)) : nothing
+end
+function reformat(format, file; kws...)
+    try
+        return read(HMMER.esl_reformat(format, file; kws...).o, String)
+    catch e
+        e isa HMMER.HMMERError || rethrow()
+        return nothing
+    end
+end
+agrees(format, file; kws...) = reformat(format, file; kws...) == reference(format, file; kws...)
+sequence_fields(sq) = (sq.name, sq.acc, sq.desc)
+uppercase_residues(fasta) = join((startswith(l, '>') ? l : uppercase(l) for l in eachline(IOBuffer(fasta); keep=true)))
+
+@testset "alignment formats" begin
+    @testset "$name" for (name, content) in ("annotated" => ANNOTATED, "nucleic" => NUCLEIC)
+        stockholm = write_input(content)
+        @testset "$informat" for informat in ALIGNED
+            converted = reference(informat, stockholm)
+            @test reformat(informat, stockholm) == converted
+            file = write_input(converted)
+            for format in [ALIGNED[1:3]; "psiblast"; "stockholm"; "fasta"]
+                @test agrees(format, file)
+                @test agrees(format, file; informat)
+            end
+        end
+    end
+end
+
+@testset "several alignments" begin
+    file = write_input(ANNOTATED * "\n" * NUCLEIC)
+    for format in [ALIGNED; "fasta"]
+        @test agrees(format, file)
+    end
+    @test isnothing(reformat("afa", file))
+    @test length(HMMER.read_msas(file)) == 2
+    @test HMMER.nseq(HMMER.read_msa(file)) == 3
+    @test [HMMER.nseq(msa) for msa in HMMER.MSAReader(IOBuffer(ANNOTATED * NUCLEIC))] == [3, 3]
+end
+
+@testset "digital alignments" begin
+    for (content, abc) in (ANNOTATED => HMMER.AMINO, NUCLEIC => HMMER.RNA)
+        msa = HMMER.read_msa(IOBuffer(content); abc)
+        for format in ALIGNED
+            io = IOBuffer()
+            HMMER.write_msa(io, msa, format)
+            again = HMMER.read_msa(IOBuffer(take!(io)); format, abc)
+            @test HMMER.nseq(again) == 3
+            dealigned(m) = [HMMER.Sequence(m, i).residues for i in 1:3]
+            @test dealigned(again) == dealigned(msa)
+        end
+    end
+    @test HMMER.read_msa(IOBuffer(ANNOTATED); abc=:guess).abc === HMMER.AMINO
+    @test HMMER.read_msa(IOBuffer(">a\n$("ACGU"^20)\n>b\n$("AC-U"^20)\n"); abc=:guess).abc === HMMER.RNA
+    @test_throws "couldn't guess alphabet" HMMER.read_msa(IOBuffer(NUCLEIC); abc=:guess)
+end
+
+@testset "sequence formats" begin
+    for (content, extension, informat) in ((FASTA, ".fa", "fasta"), (EMBL, "", "embl"), (GENBANK, ".gb", "genbank"))
+        file = write_input(content, extension)
+        @test !isnothing(reformat("fasta", file))
+        @test agrees("fasta", file)
+        @test agrees("fasta", file; informat)
+        @test agrees("stockholm", file; informat)
+    end
+    daemon = write_input(">query some desc\nACDEFGHIKL\nMNPQ*\n//\n")
+    @test agrees("fasta", daemon; informat="daemon")
+
+    s1, s2, s3 = HMMER.read_sequences(IOBuffer(FASTA); format="fasta")
+    @test sequence_fields(s1) == ("s1", "", "desc one")
+    @test String(copy(s1.residues)) == "ACDEFGHI*xyz"
+    @test isempty(s2.residues)
+    @test length(s3) == 132
+    embl = only(HMMER.read_sequences(IOBuffer(EMBL); abc=:guess))
+    @test sequence_fields(embl) ==
+        ("X56734", "X56734", "Trifolium repens mRNA for non-cyanogenic beta-glucosidase")
+    @test embl.abc === HMMER.DNA
+    @test length(embl) == 90
+    genbank = only(HMMER.read_sequences(IOBuffer(GENBANK)))
+    @test sequence_fields(genbank)[1:2] == ("SCU49845", "U49845.1")
+end
+
+@testset "hmmpgmd" begin
+    file = write_input(FASTA, ".fa")
+    without_date(s) = replace(s, r"^(#\d+ \d+ 1 \d+ \d+) .*" => s"\1")
+    expected = reference("hmmpgmd", file)
+    expected_map = read(file * ".map", String)
+    converted = reformat("hmmpgmd", file)
+    @test without_date(converted) == without_date(expected)
+    @test read(file * ".map", String) == expected_map
+    @test agrees("fasta", write_input(converted); informat="hmmpgmd")
+end
+
+@testset "objects" begin
+    file = write_input(ANNOTATED)
+    msa = HMMER.read_msa(file)
+    @test read(HMMER.esl_reformat("clustal", msa).o, String) == reference("clustal", file)
+    @test read(HMMER.esl_reformat("fasta", msa).o, String) == reference("fasta", file)
+    sequences = HMMER.read_sequences(file; abc=HMMER.AMINO)
+    @test read(HMMER.esl_reformat("fasta", sequences).o, String) == uppercase_residues(reference("fasta", file))
+    @test_throws HMMER.HMMERError HMMER.esl_reformat("afa", sequences)
+end
+
+@testset "compressed input" begin
+    # gzip of ">s1 desc\nACDEF\n"
+    compressed = hex2bytes("1f8b08000000000002ffb32b365448492d4ee67274767175e302008b94a8b90f000000")
+    sq = only(HMMER.read_sequences(write_input(compressed, ".fa.gz")))
+    @test sequence_fields(sq) == ("s1", "", "desc")
+    @test String(copy(sq.residues)) == "ACDEF"
+end
+
+@testset "malformed input" begin
+    malformed = [
+        "",
+        "ACDEF\n",
+        ">s1\nAC-DE\n",
+        ">\nACDEF\n",
+        ">s1\nAC\xc3DE\n",
+        replace(ANNOTATED, "\n//\n" => "\n"),
+        replace(ANNOTATED, "seq1         ACDEFGAHIK\n" => ""),
+        replace(ANNOTATED, "ACDEFG.HIK\n" => "ACDEFG.HI\n"),
+        replace(ANNOTATED, "25.25 10.05" => "high"),
+        replace(NUCLEIC, "s2" => "s1"),
+        replace(NUCLEIC, "s3 ACGU" => "s3 AC!U"),
+        "# STOCKHOLM 1.0\n\n//\n",
+        "CLUSTAL W\n\ns1 ACDEF\ns2 ACDE\n",
+        "PSIBLAST\n",
+        " 2 10\nseq1      ACDEFGHIKL\n",
+        " 2 10\nseq1      ACDEFGHIKL\nseq2      ACDEFGHIK\n",
+        ">s1\nACDEF\n>s2\nACDE\n",
+        replace(EMBL, "SQ   " => "XX   "),
+        replace(EMBL, "\n//\n" => "\n"),
+        replace(GENBANK, "ORIGIN" => "origin"),
+    ]
+    for content in malformed
+        file = write_input(content)
+        for format in ("fasta", "afa")
+            @test agrees(format, file)
+        end
+    end
+    @test count(content -> isnothing(reformat("fasta", write_input(content))), malformed) > 15
+
+    @test_throws "Line 3: illegal character -" HMMER.read_sequences(IOBuffer(">s1\nACD\nA-C\n"))
+    @test_throws "at or near line 4" HMMER.read_msa(IOBuffer(replace(NUCLEIC, "GU..RYac" => "GU..RY")))
+    file = write_input(FASTA)
+    @test_throws "not a recognized output" HMMER.esl_reformat("foo", file)
+    @test_throws "not a recognized input" HMMER.esl_reformat("fasta", file; informat="foo")
+    @test_throws "not supported" HMMER.esl_reformat("fasta", file; informat="ncbi")
+    @test_throws HMMER.HMMERError HMMER.esl_reformat("embl", file)
+    @test_throws HMMER.HMMERError HMMER.esl_reformat("fasta", tempname())
+end

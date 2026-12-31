@@ -1,13 +1,61 @@
+"""
+A Julia port of [HMMER](http://hmmer.org), software for the analysis of biological sequences
+with profile hidden Markov models.
+"""
 module HMMER
 
-import HMMER_jll
-using LazyArtifacts: LazyArtifacts, @artifact_str
+# programs
+public hmmbuild, hmmsearch, hmmfetch, hmmalign, esl_reformat
+# profile HMMs
+public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
+# searches
+public search, SearchResult, Hit, Domain, Alignment
+public write_results, write_target_table, write_domain_table
+# sequences and alignments
+public align, Sequence, MSA, Alphabet, AMINO, DNA, RNA, HMMERError
+public read_sequences, write_fasta, SequenceReader, read_msa, read_msas, write_msa, MSAReader
 
-# include("util.jl")
-# include("hmmer_artifact.jl")
-include("hmmer_programs.jl")
-include("easel_miniapps.jl")
+import Dates
+import Mmap
+import Printf
+import Random
+import SIMD
+using Dates: DateTime, dayabbr, day, monthabbr, now, year
+using CodecZlib: GzipDecompressor
+using PrecompileTools: @compile_workload, @setup_workload
+using Printf: @printf, @sprintf
+using SIMD: Vec, shufflevector, vifelse, vload, vstore
 
-include("_tests.jl")
+include("easel/alphabet.jl")
+include("easel/random.jl")
+include("easel/types.jl")
+include("easel/files.jl")
+include("easel/msafile.jl")
+include("easel/seqfile.jl")
+include("easel/reformat.jl")
+
+include("core/numerics.jl")
+include("core/hmm.jl")
+include("core/hmmfile.jl")
+include("core/prior.jl")
+include("core/background.jl")
+include("core/trace.jl")
+include("core/weights.jl")
+include("core/build.jl")
+include("core/tracealign.jl")
+
+include("engine/profile.jl")
+include("engine/filters.jl")
+include("engine/fwdback.jl")
+include("engine/domains.jl")
+include("engine/pipeline.jl")
+include("engine/generic.jl")
+include("engine/align.jl")
+include("engine/search.jl")
+include("engine/report.jl")
+include("core/calibrate.jl")
+
+include("programs.jl")
+include("precompile.jl")
 
 end
