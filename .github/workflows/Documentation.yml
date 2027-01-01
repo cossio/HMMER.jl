@@ -5,6 +5,11 @@ on:
       - main
     tags: ['*']
   pull_request:
+# One run at a time, also of different branches, because they all push to `gh-pages`. The others
+# wait: without `queue: max` a new run would cancel the one waiting, e.g. that of `main`.
+concurrency:
+  group: documentation
+  queue: max
 permissions:
   actions: write
   contents: write
