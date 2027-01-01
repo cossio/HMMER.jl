@@ -26,6 +26,7 @@ HMMER.jl is now a port of HMMER 3.4 to Julia, instead of a wrapper of its binari
 - `phmmer` and `jackhmmer`, with all the options of the programs, except those for MPI. With Julia objects, `search` also takes sequences as queries, and `search_iteratively` does what `jackhmmer` does.
 - `hmmpress` and `hmmscan`, to search a database of profiles with sequences. The files that `hmmpress` makes are interchangeable with those of HMMER. `HMMER.scan` does this with Julia objects.
 - `hmmsearch` takes all the options of the program, and returns the output of `--pfamtblout`. `HMMER.search` takes those that change the results.
+- The documentation is now a complete manual, adapted from the HMMER User's Guide.
 
 ## 1.5.1
 
