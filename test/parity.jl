@@ -225,6 +225,7 @@ end
     HMMER.write_hmm(hmmfile, annotated_model())
     sequences = annotated_sequences(tmp("difficult.sto"), 150)
     foreach(options -> compare_search(hmmfile, sequences; options..., cpu=1), OPTIONS)
+    compare_search(hmmfile, sequences; tformat="stockholm", cpu=1)
 end
 
 "Nodes `range` of a model, calibrated as the whole."

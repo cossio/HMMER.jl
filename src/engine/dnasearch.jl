@@ -263,14 +263,14 @@ function nucleic_model(hmm::ProfileHMM, options::DNAOptions)
 end
 
 "The contents of a file of sequences. Unlike a `SequenceReader`, it can be read several times."
-struct SequenceFile
+struct LoadedSequences
     data::Vector{UInt8}
     source::String                  # file name, or an empty string
     format::Union{Symbol,Nothing}
 end
 
 """
-What [`search_dna`](@ref) searches: an `FMDatabase`, a `SequenceFile` or a collection of sequences.
+What [`search_dna`](@ref) searches: an `FMDatabase`, `LoadedSequences` or a collection of sequences.
 The format of files is detected if it is `nothing`.
 """
 function dna_targets(input::Input; format=nothing)
@@ -280,11 +280,11 @@ function dna_targets(input::Input; format=nothing)
     if fmt === :fmindex || isnothing(fmt) && is_fm_database(data)
         return FMDatabase(data)
     end
-    return SequenceFile(data, input isa IO ? "" : input, fmt)
+    return LoadedSequences(data, input isa IO ? "" : input, fmt)
 end
 dna_targets(sequences) = sequences
 
-sequence_source(file::SequenceFile, abc::Alphabet) = SequenceReader(file.data, file.source; file.format, abc)
+sequence_source(file::LoadedSequences, abc::Alphabet) = SequenceReader(file.data, file.source; file.format, abc)
 sequence_source(sequences, ::Alphabet) = sequences
 
 function search_dna_batch(hmms, sequences, options::DNAOptions, threads::Int)

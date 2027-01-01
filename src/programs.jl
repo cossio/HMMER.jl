@@ -23,6 +23,9 @@ end
 "Two inputs can't both come from the standard input."
 check_standard_input(a, b) = a == b == "-" && fail("Either input may be '-' (to read from stdin), but not both.")
 
+check_sequence_file(input) =
+    input isa IO || input == "-" || isfile(input) || fail("Failed to open sequence file ", input, " for reading")
+
 write_settings(io::IO, width::Int, settings) = foreach(settings) do (what, value)
     isnothing(value) || print(io, padright("# $what:", width), value, '\n')
 end
@@ -319,9 +322,11 @@ function write_build_row(io::IO, idx::Int, msa::MSA, b::BuildResult, bg::Backgro
 end
 
 """
-    hmmsearch(hmmfile, seqdb; cpu=nothing, acc=false, noali=false, notextw=false, textw=nothing, options...)
+    hmmsearch(hmmfile, seqdb; cpu=nothing, tformat=nothing, acc=false, noali=false, notextw=false, textw=nothing, options...)
 
 Search the sequence database `seqdb` with the profile HMMs in `hmmfile`.
+
+One of them can be `"-"`, the standard input. But `seqdb` can't if there are several profiles.
 
 Returns a named tuple with the paths of the output files:
 - `o`: the main report, with alignments
@@ -332,6 +337,7 @@ Returns a named tuple with the paths of the output files:
 
 Keyword arguments mirror the command-line options of the `hmmsearch` program:
 - `cpu`: number of threads to use; by default, all the threads of the Julia session
+- `tformat`: format of `seqdb`; by default it is detected
 - `acc`: if `true`, show accessions instead of names in the main report, where available
 - `noali`: if `true`, leave out the alignments of the main report
 - `textw`: maximum width of the lines of the main report; 120 by default, which is the minimum
@@ -341,16 +347,22 @@ Keyword arguments mirror the command-line options of the `hmmsearch` program:
 
 To get the hits as Julia objects, see [`search`](@ref).
 """
-function hmmsearch(hmmfile, seqdb; cpu=nothing, acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...)
+function hmmsearch(hmmfile, seqdb; cpu=nothing, tformat=nothing, acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...)
     text = text_options(; acc, noali, notextw, textw)
     search_options = SearchOptions(; options...)
+    check_standard_input(hmmfile, seqdb)
     hmms = HMMReader(hmmfile)
-    isfile(seqdb) || fail("Failed to open sequence file ", seqdb, " for reading")
+    if seqdb == "-"
+        hmms = collect(hmms)
+        length(hmms) > 1 && fail("Target sequence file - isn't rewindable; can't search it with multiple queries")
+    end
+    check_sequence_file(seqdb)
+    database = SequenceFile(seqdb, tformat)
     paths = with_output_files(5) do files, io, alignment, tblout, domtblout, pfamtblout
         write_banner(io, "hmmsearch", "search profile(s) against a sequence database")
         write_settings(io, 35, (
-            "query HMM file" => hmmfile,
-            "target sequence database" => seqdb,
+            "query HMM file" => input_name(hmmfile),
+            "target sequence database" => input_name(seqdb),
             "output directed to file" => files[1],
             "MSA of all hits saved to file" => files[2],
             "per-seq hits tabular output" => files[3],
@@ -358,11 +370,11 @@ function hmmsearch(hmmfile, seqdb; cpu=nothing, acc::Bool=false, noali::Bool=fal
             "pfam-style tabular hit output" => files[5],
         ))
         write_search_settings(io, "sequence", text, options)
-        write_settings(io, 35, ("number of worker threads" => cpu,))
+        write_settings(io, 35, ("targ <seqfile> format asserted" => tformat, "number of worker threads" => cpu))
         print(io, RULE, "\n\n")
         header = true
         threads = something(cpu, Threads.nthreads())
-        search(hmms, seqdb, search_options, threads) do result
+        search(hmms, database, search_options, threads) do result
             write_results(io, result; text...)
             msa = MSA(result)
             if isnothing(msa)
@@ -378,8 +390,8 @@ function hmmsearch(hmmfile, seqdb; cpu=nothing, acc::Bool=false, noali::Bool=fal
         end
         println(io, "[ok]")
         outputs = (:o, :A, :tblout, :domtblout, :pfamtblout) .=> files
-        command = command_line("hmmsearch", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :cpu => cpu), hmmfile, seqdb)
-        foreach(table -> write_table_tail(table, "hmmsearch", "SEARCH", hmmfile, seqdb, command), (tblout, domtblout, pfamtblout))
+        command = command_line("hmmsearch", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :tformat => tformat, :cpu => cpu), input_name(hmmfile), input_name(seqdb))
+        foreach(table -> write_table_tail(table, "hmmsearch", "SEARCH", input_name(hmmfile), input_name(seqdb), command), (tblout, domtblout, pfamtblout))
     end
     o, A, tblout, domtblout, pfamtblout = paths
     return (; o, A, tblout, domtblout, pfamtblout)
@@ -401,6 +413,7 @@ the `hmmpress` program:
 - `f`: if `true`, replace the files if they exist; otherwise that is an error
 """
 function hmmpress(hmmfile; f::Bool=false)
+    hmmfile == "-" && fail("Can't use - for <hmmfile> argument: can't index standard input")
     hmms = HMMReader(hmmfile)
     open(io -> read(io, 2), hmmfile) == [0x1f, 0x8b] && fail("HMM file ", hmmfile, " must be a normal file, not gzipped or a stdin pipe")
     h3m, h3i, h3f, h3p = map(suffix -> hmmfile * suffix, PRESSED_SUFFIXES)
@@ -421,7 +434,7 @@ end
     hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc=false, noali=false, notextw=false, textw=nothing, options...)
 
 Search the profile HMMs in `hmmdb`, which [`hmmpress`](@ref) must have prepared, for those that
-match each of the sequences in `seqfile`.
+match each of the sequences in `seqfile`, which can be `"-"` for the standard input.
 
 Returns a named tuple with the paths of the output files:
 - `o`: the main report, with alignments
@@ -438,14 +451,15 @@ To get the hits as Julia objects, see [`scan`](@ref).
 function hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...)
     text = text_options(; acc, noali, notextw, textw)
     search_options = SearchOptions(; options...)
+    hmmdb == "-" && fail("hmmscan cannot read <hmm database> from stdin stream, because it must have hmmpress'ed auxfiles")
     isfile(hmmdb) || fail("HMM file ", hmmdb, " not found")
     db = PressedDatabase(hmmdb)
-    isfile(seqfile) || fail("Failed to open sequence file ", seqfile, " for reading")
+    check_sequence_file(seqfile)
     sequences = SequenceReader(seqfile; format=qformat, db.abc)
     paths = with_output_files(4) do files, io, tblout, domtblout, pfamtblout
         write_banner(io, "hmmscan", "search sequence(s) against a profile database")
         write_settings(io, 35, (
-            "query sequence file" => seqfile,
+            "query sequence file" => input_name(seqfile),
             "target HMM database" => hmmdb,
             "output directed to file" => files[1],
             "per-seq hits tabular output" => files[2],
@@ -468,10 +482,10 @@ function hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc::Bool=false, 
         end
         println(io, "[ok]")
         outputs = (:o, :tblout, :domtblout, :pfamtblout) .=> files
-        command = command_line("hmmscan", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :qformat => qformat, :cpu => cpu), hmmdb, seqfile)
+        command = command_line("hmmscan", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :qformat => qformat, :cpu => cpu), hmmdb, input_name(seqfile))
         # HMMER gives the wrong mode in the last one
         for (table, mode) in ((tblout, "SCAN"), (domtblout, "SCAN"), (pfamtblout, "SEARCH"))
-            write_table_tail(table, "hmmscan", mode, seqfile, hmmdb, command)
+            write_table_tail(table, "hmmscan", mode, input_name(seqfile), hmmdb, command)
         end
     end
     o, tblout, domtblout, pfamtblout = paths

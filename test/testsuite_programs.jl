@@ -92,7 +92,7 @@ end
         (; E=0.01), (; T=20), (; domE=0.01), (; domT=20),
         (; incE=0.01), (; incT=20), (; incdomE=0.01), (; incdomT=20),
         (; max=true), (; F1=0.03), (; F2=0.002), (; F3=0.0002), (; nobias=true), (; nonull2=true),
-        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; cpu=0), (; cpu=2),
+        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; tformat="fasta"), (; cpu=0), (; cpu=2),
     )
     for kws in exercises
         result = hmmsearch(hmmfile, db; kws...)
@@ -406,6 +406,28 @@ with_stdin(f, path) = open(io -> redirect_stdin(f, io), path)
     fetched = contents(hmmfetch(hmms, "Caudal_act").o)
     @test contents(with_stdin(() -> hmmfetch("-", "Caudal_act"), hmms).o) == fetched
     @test contents(open(io -> hmmfetch(io, "Caudal_act"), hmms).o) == fetched
+    # searches
+    same(a, b; fields=(:o, :tblout, :domtblout)) = all(f -> without_comments(a[f]) == without_comments(b[f]), fields)
+    hmm = HMMER.read_hmm(hmmfile)
+    rng = HMMER.MersenneRNG(42)
+    db = write_sequences([
+        emit_fragments(rng, hmm, 10);
+        [text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 400)) for i in 1:100]
+    ])
+    found = hmmsearch(hmmfile, db)
+    @test !isempty(tblout(found))
+    @test same(with_stdin(() -> hmmsearch("-", db), hmmfile), found)
+    @test same(with_stdin(() -> hmmsearch(hmmfile, "-"), db), found)
+    @test same(open(io -> hmmsearch(hmmfile, io), db), found)
+    @test_throws r"not both" hmmsearch("-", "-")
+    @test_throws r"multiple queries" with_stdin(() -> hmmsearch(hmms, "-"), db)
+    @test_throws r"Can't use - for <hmmfile>" with_stdin(() -> hmmpress("-"), hmms)
+    hmmdb = pressed(write_file(contents(hmmfile) * contents(data("Caudal_act.hmm"))))
+    found = hmmscan(hmmdb, seqs)
+    @test !isempty(tblout(found))
+    @test same(with_stdin(() -> hmmscan(hmmdb, "-"), seqs), found)
+    @test same(open(io -> hmmscan(hmmdb, io), seqs), found)
+    @test_throws r"hmmscan cannot read" with_stdin(() -> hmmscan("-", seqs), hmmdb)
     # without a name in the alignment, the model needs one
     @test_throws HMMERError hmmbuild(IOBuffer(ALI20))
     @test HMMER.read_hmm(hmmbuild(IOBuffer(ALI20); n="foo").hmmout).name == "foo"
