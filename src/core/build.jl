@@ -294,13 +294,8 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     return BuildResult(hmm, msa, traces)
 end
 
-function copy_for_editing(msa::MSA)
-    fields = Any[getfield(msa, f) for f in fieldnames(MSA)]
-    new = MSA(fields...)
-    new.rows = copy.(msa.rows)
-    new.weights = copy(msa.weights)
-    return new
-end
+"A copy of an alignment whose rows and weights can be changed."
+copy_for_editing(msa::MSA) = with_fields(msa; rows=copy.(msa.rows), weights=copy(msa.weights))
 
 "The current time in the format of C's `ctime`."
 function c_time(t::DateTime=now())

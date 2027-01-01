@@ -235,11 +235,7 @@ function nucleic_model(hmm::ProfileHMM, options::DNAOptions)
     max_length = !isnothing(w_length) ? w_length :
         something(w_beta, 0) > 0 ? maximum_length(hmm, w_beta) :
         hmm.max_length < 0 ? maximum_length(hmm) : hmm.max_length
-    if max_length != hmm.max_length
-        hmm = shallow_copy(hmm)
-        hmm.max_length = max_length
-    end
-    return hmm
+    return max_length == hmm.max_length ? hmm : with_fields(hmm; max_length)
 end
 
 "The contents of a file of sequences. Unlike a `SequenceReader`, it can be read several times."

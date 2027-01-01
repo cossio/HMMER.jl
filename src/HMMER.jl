@@ -31,6 +31,8 @@ using PrecompileTools: @compile_workload, @setup_workload
 using Printf: @printf, @sprintf
 using SIMD: Vec, shufflevector, vifelse, vload, vstore
 
+include("utils.jl")
+
 include("easel/alphabet.jl")
 include("easel/random.jl")
 include("easel/types.jl")

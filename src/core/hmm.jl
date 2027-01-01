@@ -15,43 +15,36 @@ Parameters are probabilities. Node `k` (`0 ≤ k ≤ M`) is column `k + 1` of
 
 Annotation that is absent is `nothing`. `length(hmm)` is the number of match states `M`.
 """
-mutable struct ProfileHMM
+Base.@kwdef mutable struct ProfileHMM
     M::Int
     abc::Alphabet
-    transitions::Matrix{Float32}
-    match::Matrix{Float32}
-    insert::Matrix{Float32}
-    name::String
-    acc::Union{String,Nothing}
-    desc::Union{String,Nothing}
+    transitions::Matrix{Float32} = zeros(Float32, 7, M + 1)
+    match::Matrix{Float32} = zeros(Float32, abc.K, M + 1)
+    insert::Matrix{Float32} = zeros(Float32, abc.K, M + 1)
+    name::String = ""
+    acc::Union{String,Nothing} = nothing
+    desc::Union{String,Nothing} = nothing
     # one byte per match state
-    rf::OptAnnotation
-    mm::OptAnnotation
-    consensus::OptAnnotation
-    cs::OptAnnotation
-    map::Union{Vector{Int},Nothing}           # alignment column of each match state
-    comlog::Union{String,Nothing}
-    date::Union{String,Nothing}
-    nseq::Int                                 # -1 when unknown
-    eff_nseq::Float32                         # -1 when unknown
-    max_length::Int                           # -1 when unknown
-    checksum::Union{UInt32,Nothing}
-    composition::Union{Vector{Float32},Nothing}
+    rf::OptAnnotation = nothing
+    mm::OptAnnotation = nothing
+    consensus::OptAnnotation = nothing
+    cs::OptAnnotation = nothing
+    map::Union{Vector{Int},Nothing} = nothing # alignment column of each match state
+    comlog::Union{String,Nothing} = nothing
+    date::Union{String,Nothing} = nothing
+    nseq::Int = -1                            # -1 when unknown
+    eff_nseq::Float32 = -1                    # -1 when unknown
+    max_length::Int = -1                      # -1 when unknown
+    checksum::Union{UInt32,Nothing} = nothing
+    composition::Union{Vector{Float32},Nothing} = nothing
     # MSV mu, lambda; Viterbi mu, lambda; Forward tau, lambda
-    evparam::Union{NTuple{6,Float32},Nothing}
+    evparam::Union{NTuple{6,Float32},Nothing} = nothing
     # Pfam score thresholds, (per-sequence, per-domain)
-    ga::Union{NTuple{2,Float32},Nothing}
-    tc::Union{NTuple{2,Float32},Nothing}
-    nc::Union{NTuple{2,Float32},Nothing}
+    ga::Union{NTuple{2,Float32},Nothing} = nothing
+    tc::Union{NTuple{2,Float32},Nothing} = nothing
+    nc::Union{NTuple{2,Float32},Nothing} = nothing
 end
-
-function ProfileHMM(M::Integer, abc::Alphabet; name="")
-    return ProfileHMM(
-        M, abc, zeros(Float32, 7, M + 1), zeros(Float32, abc.K, M + 1), zeros(Float32, abc.K, M + 1),
-        name, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing,
-        -1, -1f0, -1, nothing, nothing, nothing, nothing, nothing, nothing,
-    )
-end
+ProfileHMM(M::Integer, abc::Alphabet; fields...) = ProfileHMM(; M, abc, fields...)
 
 Base.length(hmm::ProfileHMM) = hmm.M
 function Base.show(io::IO, hmm::ProfileHMM)

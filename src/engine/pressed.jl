@@ -231,16 +231,17 @@ function SearchProfile(db::PressedDatabase, m::PressedModel)
     vit_transitions = read_values!(c, Vector{Int16}(undef, 8W * Q))
     vit_scores = read_values!(c, Vector{Int16}(undef, W * Q * abc.Kp))
     advance!(c, 16 + 4 + 2) # special states and units
-    ddbound = Int(read_value!(c, Int16))
+    ddbound_w = Int(read_value!(c, Int16))
     advance!(c, 4)
     Q = nsegments(M, 4)
     fwd_transitions = read_values!(c, Vector{Float32}(undef, 32Q))
     fwd_odds = read_values!(c, Vector{Float32}(undef, 4Q * abc.Kp))
     advance!(c, 4 * (8 + 6 + 3))
     read_value!(c, UInt32) == PROFILE_MAGIC || fail("bad sentinel magic; ", c.path, " file corrupted?")
-    return SearchProfile(
-        hmm, M, abc, m.evparam, hmm.composition, nothing, 0, Int8[], m.bias_b, m.tbm_b, m.tec_b, UInt8[],
-        restripe_emissions(vit_scores, M), restripe_transitions(vit_transitions, M), ddbound, fwd_odds, fwd_transitions,
+    return SearchProfile(;
+        hmm, m.evparam, m.bias_b, m.tbm_b, m.tec_b,
+        vit_scores=restripe_emissions(vit_scores, M), vit_transitions=restripe_transitions(vit_transitions, M),
+        ddbound_w, fwd_odds, fwd_transitions,
     )
 end
 

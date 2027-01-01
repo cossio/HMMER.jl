@@ -11,9 +11,6 @@ end
 Base.showerror(io::IO, e::HMMERError) = print(io, "HMMERError: ", e.msg)
 fail(msg...) = throw(HMMERError(string(msg...)))
 
-"`f(x)`, unless `x` is `nothing`."
-maybe(f, x) = isnothing(x) ? nothing : f(x)
-
 """
     Sequence
 
@@ -59,48 +56,42 @@ annotation that is absent is `nothing`.
 
 Make an alignment from strings of equal length.
 """
-mutable struct MSA
+Base.@kwdef mutable struct MSA
     rows::Vector{Vector{UInt8}}
     names::Vector{String}
-    weights::Vector{Float64}
-    alen::Int
-    abc::Union{Alphabet,Nothing}
-    has_weights::Bool                      # weights were given in the file (or computed)
-    name::Union{String,Nothing}
-    desc::Union{String,Nothing}
-    acc::Union{String,Nothing}
-    author::Union{String,Nothing}
+    weights::Vector{Float64} = ones(length(rows))
+    alen::Int = isempty(rows) ? 0 : length(first(rows))
+    abc::Union{Alphabet,Nothing} = nothing
+    has_weights::Bool = false              # weights were given in the file (or computed)
+    name::Union{String,Nothing} = nothing
+    desc::Union{String,Nothing} = nothing
+    acc::Union{String,Nothing} = nothing
+    author::Union{String,Nothing} = nothing
     # per-column annotation
-    ss_cons::OptAnnotation
-    sa_cons::OptAnnotation
-    pp_cons::OptAnnotation
-    rf::OptAnnotation
-    mm::OptAnnotation
+    ss_cons::OptAnnotation = nothing
+    sa_cons::OptAnnotation = nothing
+    pp_cons::OptAnnotation = nothing
+    rf::OptAnnotation = nothing
+    mm::OptAnnotation = nothing
     # per-sequence annotation; `nothing`, or one entry per sequence
-    sqacc::Union{Vector{Union{String,Nothing}},Nothing}
-    sqdesc::Union{Vector{Union{String,Nothing}},Nothing}
-    ss::Union{Vector{OptAnnotation},Nothing}
-    sa::Union{Vector{OptAnnotation},Nothing}
-    pp::Union{Vector{OptAnnotation},Nothing}
+    sqacc::Union{Vector{Union{String,Nothing}},Nothing} = nothing
+    sqdesc::Union{Vector{Union{String,Nothing}},Nothing} = nothing
+    ss::Union{Vector{OptAnnotation},Nothing} = nothing
+    sa::Union{Vector{OptAnnotation},Nothing} = nothing
+    pp::Union{Vector{OptAnnotation},Nothing} = nothing
     # Pfam cutoffs, in the order TC1 TC2 GA1 GA2 NC1 NC2
-    cutoffs::Vector{Union{Float32,Nothing}}
+    cutoffs::Vector{Union{Float32,Nothing}} = fill(nothing, 6)
     # everything else in a Stockholm file, in order of appearance
-    comments::Vector{String}
-    gf::Vector{Pair{String,String}}
-    gs::Vector{Pair{String,Vector{Union{String,Nothing}}}}
-    gc::Vector{Pair{String,Annotation}}
-    gr::Vector{Pair{String,Vector{OptAnnotation}}}
+    comments::Vector{String} = []
+    gf::Vector{Pair{String,String}} = []
+    gs::Vector{Pair{String,Vector{Union{String,Nothing}}}} = []
+    gc::Vector{Pair{String,Annotation}} = []
+    gr::Vector{Pair{String,Vector{OptAnnotation}}} = []
 end
 
 function MSA(rows::Vector{Vector{UInt8}}, names::Vector{String}, abc=nothing)
-    nseq = length(rows)
-    alen = nseq == 0 ? 0 : length(first(rows))
-    all(r -> length(r) == alen, rows) || throw(ArgumentError("aligned sequences differ in length"))
-    return MSA(
-        rows, names, ones(nseq), alen, abc, false, nothing, nothing, nothing, nothing,
-        nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing,
-        Union{Float32,Nothing}[nothing for _ in 1:6], String[], [], [], [], [],
-    )
+    allequal(length, rows) || throw(ArgumentError("aligned sequences differ in length"))
+    return MSA(; rows, names, abc)
 end
 
 function MSA(rows::AbstractVector{<:AbstractString}, names::AbstractVector{<:AbstractString}; name=nothing)

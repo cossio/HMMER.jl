@@ -30,7 +30,7 @@ Workspace(seed::Integer=42) = Workspace(
 An alignment of (part of) a sequence to a model: annotated lines of equal length, with the
 coordinates of their ends.
 """
-struct Alignment
+Base.@kwdef struct Alignment
     hmm_name::String
     hmm_from::Int
     hmm_to::Int
@@ -56,20 +56,21 @@ E-value given that the sequence is a true hit, and `i_evalue` (independent) that
 on its own. `alignment` is an [`Alignment`](@ref). `reported` and `included` tell whether the
 domain satisfies the reporting and inclusion thresholds.
 """
-mutable struct Domain
+Base.@kwdef mutable struct Domain
     env_from::Int               # envelope: the region of the sequence with the domain
     env_to::Int
     envelope_score::Float32     # nats, before corrections
     correction::Float32         # for biased composition, in nats
     accuracy::Float64           # expected fraction of correctly aligned residues
     alignment::Alignment
-    score::Float32              # bits
-    bias::Float64               # bits
-    log_pvalue::Float64
-    c_evalue::Float64
-    i_evalue::Float64
-    reported::Bool
-    included::Bool
+    # these are known later
+    score::Float32 = 0          # bits
+    bias::Float64 = 0           # bits
+    log_pvalue::Float64 = 0
+    c_evalue::Float64 = 0
+    i_evalue::Float64 = 0
+    reported::Bool = false
+    included::Bool = false
 end
 
 struct DomainSummary
@@ -195,10 +196,7 @@ function align_domain!(ws::Workspace, p::SearchProfile, lm::LengthModel, sq::Seq
     for pos in i:j
         correction += ws.null2_scores[pos]
     end
-    return Domain(
-        i, j, envelope_score, correction, expected / (1.0 + (j - i)), alignment,
-        0f0, 0.0, 0.0, 0.0, 0.0, false, false,
-    )
+    return Domain(; env_from=i, env_to=j, envelope_score, correction, accuracy=expected / (1.0 + (j - i)), alignment)
 end
 
 "The display of the first domain in `tr`, whose residues are offset by `offset`."
@@ -232,9 +230,11 @@ function domain_alignment(p::SearchProfile, sq::Sequence, tr::Trace, offset::Int
     end
     annotation(::Nothing) = nothing
     annotation(line) = String([tr.st[z] == State.I ? UInt8('.') : line[tr.k[z]] for z in z1:z2])
-    return Alignment(
-        hmm.name, tr.k[z1], tr.k[z2], p.M, sq.name, offset + tr.i[z1], offset + tr.i[z2], length(sq),
-        String(model), String(match), String(seq), String(pp), annotation(hmm.rf), annotation(hmm.cs),
+    return Alignment(;
+        hmm_name=hmm.name, hmm_from=tr.k[z1], hmm_to=tr.k[z2], model_length=p.M,
+        seq_name=sq.name, seq_from=offset + tr.i[z1], seq_to=offset + tr.i[z2], seq_length=length(sq),
+        model=String(model), match=String(match), sequence=String(seq), posterior=String(pp),
+        rf=annotation(hmm.rf), cs=annotation(hmm.cs),
     )
 end
 
