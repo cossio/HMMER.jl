@@ -16,7 +16,8 @@
             outputs = [
                 values(pressed)..., values(hmmscan(built.hmmout, fasta))...,
                 values(built)..., values(hmmsearch(built.hmmout, fasta))..., hmmfetch(built.hmmout, "precompile").o,
-                hmmalign(built.hmmout, fasta).o, esl_reformat("afa", msafile).o, esl_reformat("fasta", msafile).o,
+                hmmalign(built.hmmout, fasta).o,
+                values(phmmer(fasta, fasta))..., values(jackhmmer(fasta, fasta; N=2))..., esl_reformat("afa", msafile).o, esl_reformat("fasta", msafile).o,
             ]
             foreach(rm, outputs)
             hmm = build(read_msa(msafile))

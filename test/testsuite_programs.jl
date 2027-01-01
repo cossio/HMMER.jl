@@ -2,15 +2,15 @@
 # `testsuite.sqc`, the integration tests `i*.pl` and `i*.sh`, and `src/hmmpress.itest.pl`.
 #
 # Not here, for lack of the programs or options that they test:
-# - i3 (phmmer), i14 (hmmemit), i15 (hmmconvert), i18 and iss159 (nhmmer), i19 and i22
-#   (hmmpgmd), i20 (makehmmerdb) and i6 (hmmalign --mapali);
-# - the parts of i10 (phmmer, jackhmmer), i11 (--mapali), i17 (jackhmmer and others) and i21 (phmmer,
-#   nhmmer, NCBI databases) for other programs and options;
+# - i14 (hmmemit), i15 (hmmconvert), i18 and iss159 (nhmmer), i19 and i22 (hmmpgmd),
+#   i20 (makehmmerdb) and i6 (hmmalign --mapali);
+# - the parts of i11 (--mapali), i17 (nhmmer and others) and i21 (nhmmer, NCBI databases) for
+#   other programs and options;
 # - the exercises of other options.
 
 using Test: @test, @test_throws, @testset
 import HMMER
-using HMMER: HMMERError, MSA, Sequence, esl_reformat, hmmalign, hmmbuild, hmmfetch, hmmpress, hmmscan, hmmsearch
+using HMMER: HMMERError, MSA, Sequence, esl_reformat, hmmalign, hmmbuild, hmmfetch, hmmpress, hmmscan, hmmsearch, jackhmmer, phmmer
 using Main.HMMERSampling: emit_profile, random_residues, text_sequence
 
 const DATA = joinpath(@__DIR__, "data")
@@ -110,6 +110,38 @@ end
     end
 end
 
+@testset "exercise phmmer and jackhmmer" begin
+    rng = HMMER.MersenneRNG(42)
+    query = tutorial("HBB_HUMAN")
+    db = write_sequences([text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 100)) for i in 1:2])
+    both = (
+        (;), (; acc=true), (; noali=true), (; notextw=true), (; textw=256),
+        (; popen=0.4), (; pextend=0.6), (; mxfile=data("formats.BLOSUM62")),
+        (; E=0.01), (; T=20), (; domE=0.01), (; domT=20), (; incE=0.01), (; incT=20), (; incdomE=0.01), (; incdomT=20),
+        (; max=true), (; F1=0.03), (; F2=0.002), (; F3=0.0002), (; nobias=true), (; nonull2=true),
+        (; EmL=100), (; EmN=250), (; EvL=100), (; EvN=250), (; EfL=100), (; EfN=250), (; Eft=0.045),
+        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; qformat="fasta"), (; tformat="fasta"),
+    )
+    for (program, exercises) in (phmmer => both, jackhmmer => (both..., (; N=2))), kws in exercises
+        result = program(query, db; EmL=10, EvL=10, EfL=10, kws...)
+        @test occursin(r"^Target sequences: +2 +\(200 residues searched\)$"m, contents(result.o))
+        @test endswith(contents(result.o), "//\n[ok]\n") || endswith(contents(result.o), r"//\n# .*\n\[ok\]\n")
+        @test all(isfile, result)
+    end
+    prefix = tempname()
+    jackhmmer(query, db; EmL=10, EvL=10, EfL=10, chkhmm=prefix, chkali=prefix)
+    @test HMMER.read_hmm("$prefix-1.hmm").M == length(only(HMMER.read_sequences(query))) == HMMER.read_msa("$prefix-1.sto").alen
+    for program in (phmmer, jackhmmer), kws in (
+        (; E=1, T=1), (; incE=1, incT=1), (; max=true, F1=0.1), (; mx="BLOSUM62", mxfile=data("formats.BLOSUM62")),
+        (; popen=0.5), (; textw=10), (; cut_ga=true), (; hand=true),
+    )
+        @test_throws Union{ArgumentError,MethodError} program(query, db; kws...)
+    end
+    @test_throws ArgumentError jackhmmer(query, db; N=0)
+    @test_throws HMMERError phmmer(query, db; mx="BLOSUM1")
+    @test_throws HMMERError phmmer(query, tempname())
+end
+
 "The path of a copy of `hmmfile`, prepared for `hmmscan`."
 function pressed(hmmfile)
     path = write_file(contents(hmmfile), ".hmm")
@@ -205,6 +237,25 @@ end
     @test without_comments(hmmsearch(hmmfile, db; seed=2).o) != without_comments(hmmsearch(hmmfile, db; seed=3).o)
 end
 
+@testset "i3: reproducible searches with sequences" begin
+    query = write_file(""">LAR_DROME/418-503 P16621.2
+        SAPRNVQVRTLSSSTMVITWEPPETPNGQVTGYKVYYTTNSNQPEASWNSQMVDNSELTT
+        VSELTPHAIYTVRVQAYTSMGAGPMS
+        """)
+    # a fragment whose domains are hard to resolve
+    target = write_file(""">sp|Q3UH53|SDK1_MOUSE/1564-1772 Protein sidekick-1 OS=Mus musculus OX=10090 GN=Sdk1 PE=1 SV=1
+        PGSVSATPHTTSSVLIQWQPPRDESLNGLLQGYRIYYRELESETGMSPEPKTLKSPSALR
+        AELTAQSSFKTVNSSSSLTTYELTHLKKYRRYEVIMTAYNIIGESPASVPVEVFVGEAAP
+        AMAPQNVQVTPLTASQLEVTWDPPPPESQNGNIQGYKVYYWEADSRNETEKMKVLFLPEP
+        VVKIKDLTSHTKYLISISAFNAAGDGPKS
+        """)
+    for program in (phmmer, jackhmmer)
+        output(; options...) = without_comments(program(query, target; options...).o)
+        @test output() == output()
+        @test output(; seed=1) != output(; seed=2)
+    end
+end
+
 @testset "i4: sequences of zero length" begin
     minifam = hmmbuild(data("minifam")).hmmout
     db = write_file(">foo\n>bar\nYYYYY\n")
@@ -213,6 +264,9 @@ end
     @test count("Query sequence(s): ", contents(hmmscan(pressed(minifam), db).o)) == 2
     aligned_to(key) = hmmalign(hmmfetch(minifam, key).o, db).o
     @test occursin(r"^foo +[-.]+$"m, contents(aligned_to("Caudal_act")))
+    for program in (phmmer, jackhmmer)
+        @test only(eachmatch(r"^Query: +(\S+)"m, contents(program(db, db).o)))[1] == "bar"
+    end
 end
 
 @testset "i5: names of models" begin
@@ -304,7 +358,10 @@ end
     longer = replace(SEQ20, 'L' => "LL")
     alignment(seq) = "# STOCKHOLM 1.0\n#=GF ID ali\nseq1 $seq\nseq2 $seq\nseq3 $seq\n//\n"
     hmmfile = hmmbuild(write_file(alignment(SEQ20) * alignment(longer))).hmmout
-    @test length(tblout(hmmsearch(hmmfile, write_file(">seq\n$SEQ20\n>seq\n$longer\n")))) == 4
+    sequences = write_file(">seq\n$SEQ20\n>seq\n$longer\n")
+    for result in (hmmsearch(hmmfile, sequences), phmmer(sequences, sequences), jackhmmer(sequences, sequences))
+        @test length(tblout(result)) == 4
+    end
     @test_throws r"primary keys not unique: 'ali'" hmmpress(hmmfile)
     @test !any(isfile, hmmfile .* (".h3m", ".h3i", ".h3f", ".h3p"))
 end
@@ -428,6 +485,17 @@ with_stdin(f, path) = open(io -> redirect_stdin(f, io), path)
     @test same(with_stdin(() -> hmmscan(hmmdb, "-"), seqs), found)
     @test same(open(io -> hmmscan(hmmdb, io), seqs), found)
     @test_throws r"hmmscan cannot read" with_stdin(() -> hmmscan("-", seqs), hmmdb)
+    # queries that are sequences
+    records = split(contents(seqs), r"^(?=>)"m; keepempty=false)
+    query, queries = write_file(records[1]), write_file(join(records[2:3]))
+    expected = without_comments(phmmer(query, seqs).o)
+    @test without_comments(with_stdin(() -> phmmer("-", seqs), query).o) == expected
+    @test without_comments(with_stdin(() -> phmmer(query, "-"), seqs).o) == expected
+    @test without_comments(with_stdin(() -> phmmer(queries, "-"), seqs).o) == without_comments(phmmer(queries, seqs).o) # not in HMMER
+    @test_throws HMMERError phmmer("-", "-")
+    expected = without_comments(jackhmmer(query, seqs; enone=true, N=2).o)
+    @test without_comments(with_stdin(() -> jackhmmer("-", seqs; enone=true, N=2), query).o) == expected
+    @test_throws HMMERError jackhmmer(query, "-"; enone=true, N=2)
     # without a name in the alignment, the model needs one
     @test_throws HMMERError hmmbuild(IOBuffer(ALI20))
     @test HMMER.read_hmm(hmmbuild(IOBuffer(ALI20); n="foo").hmmout).name == "foo"
@@ -444,6 +512,11 @@ end
     hmmfile = write_file(contents(data("20aa.hmm"))^2)
     for suffix in ("fa", "sto")
         output = contents(hmmsearch(hmmfile, data("20aa-alitest.$suffix")).o)
+        @test [m[1] for m in eachmatch(r"Domain search space  \(domZ\): +(\d+)", output)] == ["4", "4"]
+    end
+    queries = write_file(">query\n$SEQ20\n"^2)
+    for (suffix, format) in (("fa", "fasta"), ("afa", "afa"), ("sto", "stockholm"))
+        output = contents(phmmer(queries, data("20aa-alitest.$suffix"); tformat=format).o)
         @test [m[1] for m in eachmatch(r"Domain search space  \(domZ\): +(\d+)", output)] == ["4", "4"]
     end
     for (suffix, format) in (("fa", "fasta"), ("afa", "afa"), ("sto", "stockholm"))

@@ -222,7 +222,7 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
             t -= VS
             c -= 3VS
         end
-        propagate_deletes_back!(cur, ddlast, Q, dcv)
+        propagate_deletes_back!(cur, ddlast, Q, dcv, xE)
         add_match_to_delete!(cur, t0, Q)
         scale = special(fwd, X_SCALE, L)
         if scale > 1
@@ -281,7 +281,7 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
                 t -= VS
                 c -= 3VS
             end
-            propagate_deletes_back!(cur, ddlast, Q, dcv)
+            propagate_deletes_back!(cur, ddlast, Q, dcv, xE)
             add_match_to_delete!(cur, t0, Q)
 
             xB > 1.0e16 && (own_scales = true)
@@ -315,12 +315,18 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
     return Float32(log_scale + log(Float64(xN)))
 end
 
-"Three more passes of D->D transitions, to cover paths that cross lanes."
-@inline function propagate_deletes_back!(cur::Ptr{Float32}, ddlast::Ptr{Float32}, Q::Int, dcv::VecF)
+"""
+Three more passes of D->D transitions, to cover paths that cross lanes. All values in D are at
+least `xE`, and `dcv` can only decrease, because transitions are probabilities. Once it is less
+than half a unit in the last place of `xE` the rest of the passes would change nothing.
+"""
+@inline function propagate_deletes_back!(cur::Ptr{Float32}, ddlast::Ptr{Float32}, Q::Int, dcv::VecF, xE::Float32)
+    negligible = VecF(xE * 2f0^-26)
     for _ in 1:3
         dcv = shift_down(dcv)
         c, t = cur + 3VS * (Q - 1) + VS, ddlast
-        for _ in 1:Q
+        for q in 1:Q
+            q % 4 == 1 && all(dcv <= negligible) && return nothing
             dcv = dcv * vload(VecF, t)
             vstore(vload(VecF, c) + dcv, c)
             t -= VS

@@ -17,6 +17,8 @@ hmmbuild
 hmmsearch
 hmmpress
 hmmscan
+phmmer
+jackhmmer
 hmmfetch
 hmmalign
 ```
@@ -43,6 +45,8 @@ write_hmm
 
 ```@docs
 search
+search_iteratively
+SearchRound
 scan
 SearchResult
 Hit

@@ -5,11 +5,11 @@ with profile hidden Markov models.
 module HMMER
 
 # programs
-public hmmbuild, hmmsearch, hmmpress, hmmscan, hmmfetch, hmmalign, esl_reformat
+public hmmbuild, hmmsearch, hmmpress, hmmscan, phmmer, jackhmmer, hmmfetch, hmmalign, esl_reformat
 # profile HMMs
 public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
 # searches
-public search, scan, SearchResult, Hit, Domain, Alignment
+public search, search_iteratively, SearchRound, scan, SearchResult, Hit, Domain, Alignment
 public write_results, write_target_table, write_domain_table, write_pfam_table
 # sequences and alignments
 public align, Sequence, MSA, Alphabet, AMINO, DNA, RNA, HMMERError
@@ -59,9 +59,11 @@ include("engine/search.jl")
 include("engine/pressed.jl")
 include("engine/scan.jl")
 include("engine/report.jl")
+include("engine/iterate.jl")
 include("core/calibrate.jl")
 
 include("programs.jl")
+include("sequence_programs.jl")
 include("precompile.jl")
 
 end

@@ -1,5 +1,6 @@
 # The API with Julia objects.
 
+using Printf: @sprintf
 using Test: @test, @test_throws, @testset
 import HMMER
 using HMMER: MSA, Sequence
@@ -86,6 +87,42 @@ end
     @test_throws HMMER.HMMERError HMMER.align(dna, [protein])
 end
 
+@testset "search with sequences" begin
+    query = Sequence("query", "MKVLSPADKTNVKAAWGKVGAHAGEYGAEALERM"; desc="a globin")
+    sequences = HMMER.read_sequences(data("globins45.fa"))
+    result = HMMER.search(query, sequences)
+    @test result isa HMMER.SearchResult{Sequence}
+    @test result.query.name == "query"
+    @test !isempty(result)
+    @test startswith(sprint(HMMER.write_results, result), "Query:       query  [L=34]\nDescription: a globin\n")
+    # the same as with the model
+    @test [h.score for h in result] == [h.score for h in HMMER.search(HMMER.build(query), sequences)]
+    @test length.(HMMER.search([query, query], sequences; threads=2)) == fill(length(result), 2)
+    @test HMMER.search(query, sequences; popen=0.1, mx="PAM30")[1].score != result[1].score
+    msa = MSA(HMMER.search(query, sequences; incE=10); with_query=true)
+    @test first(msa.names) == "query"
+    @test_throws ArgumentError HMMER.search(query, sequences; popen=1)
+end
+
+@testset "iterative search" begin
+    query = first(HMMER.read_sequences(data("HBB_HUMAN")))
+    rounds = HMMER.search_iteratively(query, data("globins45.fa"))
+    @test [r.iteration for r in rounds] == eachindex(rounds)
+    @test [r.converged for r in rounds] == [fill(false, length(rounds) - 1); true]
+    @test first(rounds).new_targets == first(rounds).targets > 0
+    @test last(rounds).new_targets == 0
+    @test all(r -> r.hmm.M == length(query), rounds)
+    @test first(last(rounds).msa.names) == query.name
+    @test occursin("converged", sprint(show, last(rounds)))
+    @test length(HMMER.search_iteratively(query, data("globins45.fa"); N=1)) == 1
+    # few targets are included in the first round, if the threshold is strict
+    strict = HMMER.search_iteratively(query, data("globins45.fa"); N=2, incT=150, weights=:none)
+    @test first(strict).targets < first(rounds).targets
+    @test_throws ArgumentError HMMER.search_iteratively(query, data("globins45.fa"); N=0)
+    @test_throws ArgumentError HMMER.search_iteratively(query, data("globins45.fa"); incE=1, incT=1)
+    @test_throws ArgumentError HMMER.search_iteratively(query, data("globins45.fa"); cut_ga=true)
+end
+
 @testset "scan" begin
     hmms = [HMMER.build(HMMER.read_msa(data("$name.sto")); name) for name in ("globins4", "fn3")]
     hmms[1].acc = "ACC1"
@@ -144,6 +181,21 @@ end
         @test scores(HMMER.search(hmm, HMMER.SequenceReader(path; abc))) == expected
     end
     @test_throws HMMER.HMMERError HMMER.search(hmm, HMMER.SequenceReader(data("MADE1.sto"); abc=HMMER.DNA))
+end
+
+@testset "numbers in reports" begin
+    # these have their own code for speed; compare them with Printf
+    for e in -289:7:289, m in (1.0, 1.05, 2.5, 3.14159, 9.4999, 9.5, 9.95, 9.96)
+        x = m * exp10(e)
+        @test HMMER.general_format(x, 2) == HMMER.exact_format(x, 2)
+    end
+    for x in (0.0, 0.25, 0.125, 9.5e-5, 0.0001, 0.099, 0.0995, 1.0, 9.95, 10.5, 99.5, 100.0, Inf)
+        @test HMMER.general_format(x, 2) == HMMER.exact_format(x, 2)
+    end
+    for x in (0f0, -0f0, -0.04f0, 0.05f0, 0.25f0, 0.35f0, 9.96f0, -12.34f0, 99.95f0, 123456.7f0, 3f12, Inf32, -Inf32, NaN32, 0.15, 2.45)
+        @test HMMER.fixed(x, 1, 6) == @sprintf("%6.1f", x)
+        @test HMMER.fixed(x, 2, 4) == @sprintf("%4.2f", x)
+    end
 end
 
 @testset "overlapping envelopes" begin
