@@ -112,7 +112,7 @@ function justify_insertions!(msa::MSA, abc::Alphabet, inserted, column, used, M:
     code(c) = abc.inmap[c + 1]
     for idx in eachindex(msa.rows)
         row = msa.rows[idx]
-        pp = isnothing(msa.pp) ? nothing : msa.pp[idx]
+        pp = maybe(pp -> pp[idx], msa.pp)
         for k in 0:(M - 1)
             inserted[k + 1] > 1 || continue
             left = column[k + 1] + 1

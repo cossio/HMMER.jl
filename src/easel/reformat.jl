@@ -19,8 +19,7 @@ format, a map from sequence numbers to names is also written to `seqfile * ".map
 """
 function esl_reformat(format, seqfile::AbstractString; informat=nothing)
     fmt = output_format(format)
-    isnothing(informat) || !isnothing(format_symbol(ALL_FORMATS, informat)) ||
-        fail(informat, " is not a recognized input seqfile format")
+    isnothing(informat) || known_format(ALL_FORMATS, informat, "input seqfile")
     if haskey(MSA_FORMATS, fmt)
         return esl_reformat(fmt, MSAReader(seqfile; format=informat))
     end
@@ -57,8 +56,7 @@ end
 esl_reformat(format, msa::MSA; kws...) = esl_reformat(format, (msa,); kws...)
 
 function output_format(format)
-    fmt = format_symbol(ALL_FORMATS, format)
-    isnothing(fmt) && fail(format, " is not a recognized output seqfile format")
+    fmt = known_format(ALL_FORMATS, format, "output seqfile")
     haskey(MSA_FORMATS, fmt) || fmt in (:fasta, :hmmpgmd) || fail("can't write files in ", format, " format")
     return fmt
 end

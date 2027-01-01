@@ -241,10 +241,10 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     hmm.nseq = nseq(msa)
 
     cols = findall(ismatch)
-    pick(a) = isnothing(a) ? nothing : a[cols]
+    pick(a) = maybe(a -> a[cols], a)
     hmm.map = cols
     hmm.rf = pick(msa.rf)
-    hmm.mm = isnothing(msa.mm) ? nothing : replace(msa.mm[cols], UInt8('.') => UInt8('-'))
+    hmm.mm = maybe(mm -> replace(mm[cols], UInt8('.') => UInt8('-')), msa.mm)
     hmm.cs = pick(msa.ss_cons)
     !isnothing(hmm.rf) && UInt8(' ') in hmm.rf && fail("input alignment contains an RF line with spaces")
 
@@ -269,7 +269,7 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     hmm.insert .*= scale
     estimate_parameters!(hmm, prior)
 
-    clean(s) = isnothing(s) ? nothing : String(rstrip(s))
+    clean(s) = maybe(String ∘ rstrip, s)
     hmm.name = clean(msa.name)
     hmm.acc = clean(msa.acc)
     hmm.desc = clean(msa.desc)
@@ -277,7 +277,7 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     set_composition!(hmm)
     set_consensus!(hmm)
     tc1, tc2, ga1, ga2, nc1, nc2 = msa.cutoffs
-    cutoff(a, b) = isnothing(a) ? nothing : (a, something(b, -99999f0))
+    cutoff(a, b) = maybe(a -> (a, something(b, -99999f0)), a)
     hmm.ga = cutoff(ga1, ga2)
     hmm.tc = cutoff(tc1, tc2)
     hmm.nc = cutoff(nc1, nc2)

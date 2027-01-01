@@ -2,15 +2,15 @@
 # and `-` is the standard input.
 
 """
-Call `f` with `n` streams open for writing to temporary files; returns the paths. If `f`
-fails, the files are deleted.
+Call `f(files, paths)` with temporary files open for writing, and return their paths. All of these are
+named tuples with the given `names`. If `f` fails, the files are deleted.
 """
-function with_output_files(f, n::Int)
-    paths = [tempname() for _ in 1:n]
+function with_output_files(f, names::Symbol...)
+    paths = NamedTuple{names}(map(_ -> tempname(), names))
     files = IOStream[]
     try
         foreach(path -> push!(files, open(path, "w")), paths)
-        f(paths, files...)
+        f(NamedTuple{names}(files), paths)
     catch
         foreach(close, files)
         foreach(path -> rm(path; force=true), paths)
@@ -19,6 +19,9 @@ function with_output_files(f, n::Int)
     foreach(close, files)
     return paths
 end
+
+"Number of threads to use, given the option `cpu` of a program."
+thread_count(cpu) = max(1, something(cpu, Threads.nthreads()))
 
 "Two inputs can't both come from the standard input."
 check_standard_input(a, b) = a == b == "-" && fail("Either input may be '-' (to read from stdin), but not both.")
@@ -62,17 +65,18 @@ function given(options, name::Symbol, default=nothing)
     return x == default ? nothing : x
 end
 
+"The `text` for an option without argument, or `nothing` if it is not set."
+flag(options, name::Symbol, text="on") = get(values(options), name, false) === true ? text : nothing
+
+six_decimals(x) = @sprintf("%f", x)
+
 function write_threshold_settings(
     io::IO, target, options; default_incE=DEFAULT_INCE, from=">=",
     first_filter="MSV", thresholds=(MSV_THRESHOLD, VITERBI_THRESHOLD, FORWARD_THRESHOLD),
 )
-    function real(name, default=nothing; prefix="")
-        x = given(options, name, default)
-        return isnothing(x) ? nothing : prefix * general_format(x, 6)
-    end
+    real(name, default=nothing; prefix="") = maybe(x -> prefix * general_format(x, 6), given(options, name, default))
     evalue(name, default) = real(name, default; prefix="E-value <= ")
     score(name, from=">=") = real(name; prefix="score $from ")
-    flag(name, text) = isnothing(given(options, name, false)) ? nothing : text
     write_settings(io, 35, (
         "$target reporting threshold" => evalue(:E, DEFAULT_E),
         "$target reporting threshold" => score(:T, from),
@@ -82,23 +86,23 @@ function write_threshold_settings(
         "$target inclusion threshold" => score(:incT),
         "domain inclusion threshold" => evalue(:incdomE, default_incE),
         "domain inclusion threshold" => score(:incdomT),
-        "model-specific thresholding" => flag(:cut_ga, "GA cutoffs"),
-        "model-specific thresholding" => flag(:cut_nc, "NC cutoffs"),
-        "model-specific thresholding" => flag(:cut_tc, "TC cutoffs"),
-        "Max sensitivity mode" => flag(:max, "on [all heuristic filters off]"),
+        "model-specific thresholding" => flag(options, :cut_ga, "GA cutoffs"),
+        "model-specific thresholding" => flag(options, :cut_nc, "NC cutoffs"),
+        "model-specific thresholding" => flag(options, :cut_tc, "TC cutoffs"),
+        "Max sensitivity mode" => flag(options, :max, "on [all heuristic filters off]"),
     ))
     write_settings(io, 32, (
         "$first_filter filter P threshold" => real(:F1, thresholds[1]; prefix="<= "),
         "Vit filter P threshold" => real(:F2, thresholds[2]; prefix="<= "),
         "Fwd filter P threshold" => real(:F3, thresholds[3]; prefix="<= "),
     ))
-    write_settings(io, 35, ("biased composition HMM filter" => flag(:nobias, "off"),))
+    write_settings(io, 35, ("biased composition HMM filter" => flag(options, :nobias, "off"),))
 end
 
 function write_scoring_settings(io::IO, options)
-    size(name) = (x = given(options, name); isnothing(x) ? nothing : @sprintf("%.0f", x))
+    size(name) = maybe(x -> @sprintf("%.0f", x), given(options, name))
     write_settings(io, 35, (
-        "null2 bias corrections" => isnothing(given(options, :nonull2, false)) ? nothing : "off",
+        "null2 bias corrections" => flag(options, :nonull2, "off"),
         "sequence search space set to" => size(:Z),
         "domain search space set to" => size(:domZ),
     ))
@@ -113,15 +117,51 @@ function write_seed_setting(io::IO, options)
     ))
 end
 
-"The command that would run a program, given pairs of options and values."
+"The command that would run a program, given collections of options with their values."
 function command_line(program, options, arguments...)
     words = Any[program]
-    for (name, value) in options
+    for group in options, (name, value) in pairs(group)
         (isnothing(value) || value === false) && continue
         push!(words, length(String(name)) == 1 ? "-$name" : "--$name")
         value === true || push!(words, value)
     end
     return join((words..., arguments...), ' ')
+end
+
+"""
+Write each result that `search(f)` passes to `f` in the report and the tables of a program, which are
+named like its options. `text` is from [`text_options`](@ref).
+"""
+function write_reports(search, files, paths, text)
+    header = true
+    search() do result
+        write_results(files.o, result; text...)
+        haskey(files, :A) && write_hits_alignment(files.o, files.A, MSA(result), text, paths.A)
+        write_target_table(files.tblout, result; header)
+        haskey(files, :domtblout) && write_domain_table(files.domtblout, result; header)
+        haskey(files, :pfamtblout) && write_pfam_table(files.pfamtblout, result)
+        haskey(files, :dfamtblout) && write_dfam_table(files.dfamtblout, result)
+        header = false
+    end
+end
+
+"Save the alignment of the hits of a search, if there are any, and say so in the report."
+function write_hits_alignment(io::IO, alignment::IO, msa::Union{MSA,Nothing}, text, path)
+    isnothing(msa) && return println(io, "# No hits satisfy inclusion thresholds; no alignment saved")
+    write_msa(alignment, msa, isnothing(text.textw) ? "pfam" : "stockholm")
+    println(io, "# Alignment of ", nseq(msa), " hits satisfying inclusion thresholds saved to: ", path)
+end
+
+"Write the end of the report and the tables. `options` are collections of them, as for [`command_line`](@ref)."
+function finish_reports(files, program, query, target, options...)
+    println(files.o, "[ok]")
+    scan = endswith(program, "scan")
+    command = command_line(program, options, (scan ? (target, query) : (query, target))...)
+    for name in filter(in((:tblout, :domtblout, :pfamtblout)), keys(files))
+        # HMMER gives the wrong mode in the last one
+        mode = scan && name !== :pfamtblout ? "SCAN" : "SEARCH"
+        write_table_tail(files[name], program, mode, query, target, command)
+    end
 end
 
 """
@@ -166,12 +206,14 @@ function asserted_alphabet(amino::Bool, dna::Bool, rna::Bool)
     return amino ? AMINO : dna ? DNA : rna ? RNA : nothing
 end
 
+"What reports call an alphabet that was asserted, if it was."
+asserted_name(abc) = abc === AMINO ? "protein" : abc === DNA ? "DNA" : abc === RNA ? "RNA" : nothing
+
 "The lines that `hmmbuild` prints about the options that differ from the defaults."
 function build_settings(o::BuildOptions, cpu; singlemx::Bool=false, mx=nothing, mxfile=nothing)
     d = BuildOptions()
     used(name, show=string) = (x = getfield(o, name); x == getfield(d, name) ? nothing : show(x))
     fitted(name, show=string) = (x = o.calibration[name]; x == d.calibration[name] ? nothing : show(x))
-    fixed(x) = @sprintf("%f", x)
     short(x) = @sprintf("%.3f", x)
     bits(x) = @sprintf("%f bits", x)
     return (
@@ -179,12 +221,12 @@ function build_settings(o::BuildOptions, cpu; singlemx::Bool=false, mx=nothing, 
         "sym fraction for model structure" => used(:symfrac, short),
         "seq called frag if L <= x*alen" => used(:fragthresh, short),
         "relative weighting scheme" => used(:weights, x -> (gsc="G/S/C", blosum="BLOSUM filter", none="none")[x]),
-        "frac id cutoff for BLOSUM wgts" => used(:wid, fixed),
+        "frac id cutoff for BLOSUM wgts" => used(:wid, six_decimals),
         "effective seq number scheme" => o.neff === :clusters ? "single linkage clusters" : o.neff === :none ? "none" : nothing,
-        "effective seq number" => o.neff isa Float64 ? "set to " * fixed(o.neff) : nothing,
+        "effective seq number" => o.neff isa Float64 ? "set to " * six_decimals(o.neff) : nothing,
         "minimum rel entropy target" => used(:ere, bits),
         "entropy target sigma parameter" => used(:esigma, bits),
-        "frac id cutoff for --eclust" => used(:eid, fixed),
+        "frac id cutoff for --eclust" => used(:eid, six_decimals),
         "prior scheme" => used(:prior, x -> (none="none", laplace="Laplace +1")[x]),
         "seq length for MSV Gumbel mu fit" => fitted(:EmL),
         "seq number for MSV Gumbel mu fit" => fitted(:EmN),
@@ -192,10 +234,10 @@ function build_settings(o::BuildOptions, cpu; singlemx::Bool=false, mx=nothing, 
         "seq number for Vit Gumbel mu fit" => fitted(:EvN),
         "seq length for Fwd exp tau fit" => fitted(:EfL),
         "seq number for Fwd exp tau fit" => fitted(:EfN),
-        "tail mass for Fwd exp tau fit" => fitted(:Eft, fixed),
+        "tail mass for Fwd exp tau fit" => fitted(:Eft, six_decimals),
         "use score matrix for 1-seq MSAs" => singlemx ? "on" : nothing,
-        "gap open probability" => used(:popen, fixed),
-        "gap extend probability" => used(:pextend, fixed),
+        "gap open probability" => used(:popen, six_decimals),
+        "gap extend probability" => used(:pextend, six_decimals),
         "subst score matrix (built-in)" => mx,
         "subst score matrix (file)" => mxfile,
         "max insert length" => used(:maxinsertlen),
@@ -276,16 +318,17 @@ function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::B
     isnothing(mx) || isnothing(mxfile) || throw(ArgumentError("`mx` and `mxfile` are mutually exclusive"))
     abc = something(asserted_alphabet(amino, dna, rna), :guess)
     msas = MSAReader(msafile; format=informat, abc)
-    threads = max(1, something(cpu, Threads.nthreads()))
-    paths = with_output_files(3) do (hmmout, o, O), hmmfile, io, processed
+    threads = thread_count(cpu)
+    return with_output_files(:hmmout, :o, :O) do files, paths
+        io = files.o
         write_banner(io, "hmmbuild", "profile HMM construction from multiple sequence alignments")
         write_settings(io, 36, (
             "input alignment file" => input_name(msafile),
-            "output HMM file" => hmmout,
+            "output HMM file" => paths.hmmout,
             "name (the single) HMM" => n,
-            "output directed to file" => o,
-            "processed alignment resaved to" => O,
-            "input alignment is asserted as" => amino ? "protein" : dna ? "DNA" : rna ? "RNA" : nothing,
+            "output directed to file" => paths.o,
+            "processed alignment resaved to" => paths.O,
+            "input alignment is asserted as" => asserted_name(abc),
             build_settings(options, cpu; singlemx, mx, mxfile)...,
         ))
         print(io, RULE, "\n\n")
@@ -307,16 +350,14 @@ function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::B
             for (msa, b) in zip(batch, built)
                 count += 1
                 write_build_row(io, count, msa, b, bg)
-                write_hmm(hmmfile, b.hmm)
-                isempty(b.traces) || write_msa(processed, processed_alignment(b), "stockholm")
+                write_hmm(files.hmmout, b.hmm)
+                isempty(b.traces) || write_msa(files.O, processed_alignment(b), "stockholm")
             end
         end
         count == 0 && fail("Alignment input appears empty?")
-        elapsed = time() - started
-        @printf(io, "\n# CPU time: %.2fu 0.00s %s Elapsed: %s\n", elapsed, time_string(elapsed), time_string(elapsed))
+        println(io)
+        write_times(io, time() - started)
     end
-    hmmout, o, O = paths
-    return (; hmmout, o, O)
 end
 
 "The model of an alignment that has only one sequence, from a score matrix."
@@ -393,44 +434,25 @@ function hmmsearch(hmmfile, seqdb; cpu=nothing, tformat=nothing, acc::Bool=false
     end
     check_sequence_file(seqdb)
     database = SequenceFile(seqdb, tformat)
-    paths = with_output_files(5) do files, io, alignment, tblout, domtblout, pfamtblout
+    query, target = input_name(hmmfile), input_name(seqdb)
+    return with_output_files(:o, :A, :tblout, :domtblout, :pfamtblout) do files, paths
+        io = files.o
         write_banner(io, "hmmsearch", "search profile(s) against a sequence database")
         write_settings(io, 35, (
-            "query HMM file" => input_name(hmmfile),
-            "target sequence database" => input_name(seqdb),
-            "output directed to file" => files[1],
-            "MSA of all hits saved to file" => files[2],
-            "per-seq hits tabular output" => files[3],
-            "per-dom hits tabular output" => files[4],
-            "pfam-style tabular hit output" => files[5],
+            "query HMM file" => query,
+            "target sequence database" => target,
+            "output directed to file" => paths.o,
+            "MSA of all hits saved to file" => paths.A,
+            "per-seq hits tabular output" => paths.tblout,
+            "per-dom hits tabular output" => paths.domtblout,
+            "pfam-style tabular hit output" => paths.pfamtblout,
         ))
         write_search_settings(io, "sequence", text, options)
         write_settings(io, 35, ("targ <seqfile> format asserted" => tformat, "number of worker threads" => cpu))
         print(io, RULE, "\n\n")
-        header = true
-        threads = something(cpu, Threads.nthreads())
-        search(hmms, database, search_options, threads) do result
-            write_results(io, result; text...)
-            write_hits_alignment(io, alignment, MSA(result), text, files[2])
-            write_target_table(tblout, result; header)
-            write_domain_table(domtblout, result; header)
-            write_pfam_table(pfamtblout, result)
-            header = false
-        end
-        println(io, "[ok]")
-        outputs = (:o, :A, :tblout, :domtblout, :pfamtblout) .=> files
-        command = command_line("hmmsearch", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :tformat => tformat, :cpu => cpu), input_name(hmmfile), input_name(seqdb))
-        foreach(table -> write_table_tail(table, "hmmsearch", "SEARCH", input_name(hmmfile), input_name(seqdb), command), (tblout, domtblout, pfamtblout))
+        write_reports(f -> search(f, hmms, database, search_options, thread_count(cpu)), files, paths, text)
+        finish_reports(files, "hmmsearch", query, target, paths, (; acc, noali, notextw, textw), options, (; tformat, cpu))
     end
-    o, A, tblout, domtblout, pfamtblout = paths
-    return (; o, A, tblout, domtblout, pfamtblout)
-end
-
-"Save the alignment of the hits of a search, if there are any, and say so in the report."
-function write_hits_alignment(io::IO, alignment::IO, msa::Union{MSA,Nothing}, text, path)
-    isnothing(msa) && return println(io, "# No hits satisfy inclusion thresholds; no alignment saved")
-    write_msa(alignment, msa, isnothing(text.textw) ? "pfam" : "stockholm")
-    println(io, "# Alignment of ", nseq(msa), " hits satisfying inclusion thresholds saved to: ", path)
 end
 
 """
@@ -456,15 +478,17 @@ function hmmpress(hmmfile; f::Bool=false)
     for (what, path) in (("SSI index file", h3i), ("Binary HMM file", h3m), ("Binary MSV filter file", h3f), ("Binary profile file", h3p))
         !f && isfile(path) && fail(what, " ", path, " already exists;\nDelete old hmmpress indices first")
     end
-    o, = with_output_files(1) do _, io
+    (; o) = with_output_files(:o) do (; o), _
         models, accessions = press(hmms, hmmfile)
-        print(io, "Working...    done.\nPressed and indexed ", models, " HMMs (", models, " names",
-            accessions > 0 ? " and $accessions accessions" : "", ").\n",
-            "Models pressed into binary file:   ", h3m, "\nSSI index for binary model file:   ", h3i,
+        write_index_summary(o, "Pressed and indexed", models, accessions)
+        print(o, "Models pressed into binary file:   ", h3m, "\nSSI index for binary model file:   ", h3i,
             "\nProfiles (MSV part) pressed into:  ", h3f, "\nProfiles (remainder) pressed into: ", h3p, '\n')
     end
     return (; o, h3m, h3i, h3f, h3p)
 end
+
+write_index_summary(io::IO, action, models, accessions) = println(io, "Working...    done.\n", action, ' ', models,
+    " HMMs (", models, " names", accessions > 0 ? " and $accessions accessions" : "", ").")
 
 """
     hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc=false, noali=false, notextw=false, textw=nothing, options...)
@@ -492,41 +516,30 @@ function hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc::Bool=false, 
     db = PressedDatabase(hmmdb)
     check_sequence_file(seqfile)
     sequences = SequenceReader(seqfile; format=qformat, db.abc)
-    paths = with_output_files(4) do files, io, tblout, domtblout, pfamtblout
+    query = input_name(seqfile)
+    return with_output_files(:o, :tblout, :domtblout, :pfamtblout) do files, paths
+        io = files.o
         write_banner(io, "hmmscan", "search sequence(s) against a profile database")
         write_settings(io, 35, (
-            "query sequence file" => input_name(seqfile),
+            "query sequence file" => query,
             "target HMM database" => hmmdb,
-            "output directed to file" => files[1],
-            "per-seq hits tabular output" => files[2],
-            "per-dom hits tabular output" => files[3],
-            "pfam-style tabular hit output" => files[4],
+            "output directed to file" => paths.o,
+            "per-seq hits tabular output" => paths.tblout,
+            "per-dom hits tabular output" => paths.domtblout,
+            "pfam-style tabular hit output" => paths.pfamtblout,
         ))
         write_search_settings(io, "profile", text, options)
         write_settings(io, 35, (
             "input seqfile format asserted" => qformat,
-            "multithread parallelization" => isnothing(cpu) || cpu == 0 ? nothing : "$cpu workers", # 0 is the default of HMMER
+            "multithread parallelization" => worker_setting(cpu),
         ))
         print(io, RULE, "\n\n")
-        header = true
-        scan(sequences, db, search_options, something(cpu, Threads.nthreads())) do result
-            write_results(io, result; text...)
-            write_target_table(tblout, result; header)
-            write_domain_table(domtblout, result; header)
-            write_pfam_table(pfamtblout, result)
-            header = false
-        end
-        println(io, "[ok]")
-        outputs = (:o, :tblout, :domtblout, :pfamtblout) .=> files
-        command = command_line("hmmscan", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :qformat => qformat, :cpu => cpu), hmmdb, input_name(seqfile))
-        # HMMER gives the wrong mode in the last one
-        for (table, mode) in ((tblout, "SCAN"), (domtblout, "SCAN"), (pfamtblout, "SEARCH"))
-            write_table_tail(table, "hmmscan", mode, input_name(seqfile), hmmdb, command)
-        end
+        write_reports(f -> scan(f, sequences, db, search_options, thread_count(cpu)), files, paths, text)
+        finish_reports(files, "hmmscan", query, hmmdb, paths, (; acc, noali, notextw, textw), options, (; qformat, cpu))
     end
-    o, tblout, domtblout, pfamtblout = paths
-    return (; o, tblout, domtblout, pfamtblout)
 end
+
+worker_setting(cpu) = something(cpu, 0) == 0 ? nothing : "$cpu workers" # 0 is the default of HMMER
 
 """
     hmmfetch(hmmfile, key; O=false)
@@ -553,9 +566,9 @@ function hmmfetch(hmmfile, key=nothing; f::Bool=false, O::Bool=false, index::Boo
     if index
         models, accessions = index_hmms(hmmfile)
         ssi = string(hmmfile, ".ssi")
-        o, = with_output_files(1) do _, io
-            print(io, "Working...    done.\nIndexed ", models, " HMMs (", models, " names",
-                accessions > 0 ? " and $accessions accessions" : "", ").\nSSI index written to file ", ssi, '\n')
+        (; o) = with_output_files(:o) do (; o), _
+            write_index_summary(o, "Indexed", models, accessions)
+            println(o, "SSI index written to file ", ssi)
         end
         return (; o, ssi)
     end
@@ -565,8 +578,7 @@ function hmmfetch(hmmfile, key=nothing; f::Bool=false, O::Bool=false, index::Boo
         write_hmm(key, hmms)
         return (; o=key)
     end
-    o, = with_output_files((_, io) -> write_hmm(io, hmms), 1)
-    return (; o)
+    return with_output_files((files, _) -> write_hmm(files.o, hmms), :o)
 end
 
 "The names in a file of keys: the first word of each line, without comments."
@@ -603,15 +615,13 @@ function hmmalign(
     informat=nothing, outformat=nothing,
 )
     check_standard_input(hmmfile, seqfile)
-    format = format_symbol(MSA_FORMATS, something(outformat, "stockholm"))
-    isnothing(format) && fail(outformat, " is not a recognized output MSA file format")
+    format = known_format(MSA_FORMATS, something(outformat, "stockholm"), "output MSA file")
     abc = asserted_alphabet(amino, dna, rna)
     hmm = read_hmm(hmmfile)
     isnothing(abc) || hmm.abc === abc ||
         fail("HMM in ", input_name(hmmfile), " is not in the expected ", alphabet_name(abc), " alphabet")
     msa = align(hmm, seqfile; format=informat, mapali, trim)
-    o, = with_output_files((_, io) -> write_msa(io, msa, format), 1)
-    return (; o)
+    return with_output_files((files, _) -> write_msa(files.o, msa, format), :o)
 end
 
 """
@@ -654,7 +664,8 @@ function hmmemit(
     end
     mode = unilocal ? :unilocal : glocal ? :glocal : uniglocal ? :uniglocal : :local
     rng = KnuthRNG(seed)
-    o, = with_output_files(1) do _, io
+    return with_output_files(:o) do files, _
+        io = files.o
         for hmm in HMMReader(hmmfile)
             if a
                 write_msa(io, emit_alignment(rng, hmm, n), "stockholm")
@@ -667,7 +678,6 @@ function hmmemit(
             end
         end
     end
-    return (; o)
 end
 
 """
@@ -688,8 +698,7 @@ function hmmconvert(hmmfile; a::Bool=false, b::Bool=false, var"2"::Bool=false, o
     exclusive(; a, b, var"2")
     exclusive(; var"2", outfmt=!isnothing(outfmt))
     format = var"2" ? "2" : something(outfmt, "3/f")
-    o, = with_output_files((_, io) -> write_hmm(io, HMMReader(hmmfile); format, binary=b), 1)
-    return (; o)
+    return with_output_files((files, _) -> write_hmm(files.o, HMMReader(hmmfile); format, binary=b), :o)
 end
 
 """
@@ -703,7 +712,8 @@ from, its length, and the statistics described in [`model_statistics`](@ref), wh
 numbers.
 """
 function hmmstat(hmmfile)
-    o, = with_output_files(1) do _, io
+    return with_output_files(:o) do files, _
+        io = files.o
         write_banner(io, "hmmstat", "display summary statistics for a profile file")
         columns = ("idx", "name", "accession", "nseq", "eff_nseq", "M", "relent", "info", "p relE", "compKL")
         widths = (-4, -20, -12, 8, 8, 6, 6, 6, 6, 6)
@@ -717,7 +727,6 @@ function hmmstat(hmmfile)
                 s.relent, s.info, s.position_relent, s.composition_kld)
         end
     end
-    return (; o)
 end
 
 """
@@ -746,7 +755,8 @@ function hmmlogo(
     hmm = next_hmm!(HMMReader(hmmfile))
     isnothing(hmm) && fail("no HMM found in ", input_name(hmmfile))
     l = logo(hmm; height=height_score ? :score : height_relent_abovebg ? :relent_abovebg : :relent_all)
-    o, = with_output_files(1) do _, io
+    return with_output_files(:o) do files, _
+        io = files.o
         number(x) = isinf(x) ? "  -inf" : @sprintf("%6.3f", x)
         height_score || @printf(io, "max expected height = %.2f\n", l.max_height)
         println(io, "Residue heights")
@@ -763,7 +773,6 @@ function hmmlogo(
             end
         end
     end
-    return (; o)
 end
 
 "Ranges from a string such as `10-20,30-40`; from and to can be separated by any text."
@@ -822,31 +831,30 @@ function alimask(
         throw(ArgumentError("give one of `modelrange`, `alirange`, `model2ali` and `ali2model`"))
     ranges = parse_ranges(only(values(given)))
     options = build_options(; fast, hand, symfrac, fragthresh, wpb, wgsc, wblosum, wnone, wid, seed)
-    format = format_symbol(MSA_FORMATS, something(outformat, "stockholm"))
-    isnothing(format) && fail(outformat, " is not a recognized output MSA file format")
+    format = known_format(MSA_FORMATS, something(outformat, "stockholm"), "output MSA file")
     abc = asserted_alphabet(amino, dna, rna)
     msafile == "-" && isnothing(informat) && fail("Must specify informat to read the alignment from stdin ('-')")
     msa = read_msa(msafile; format=informat, abc=something(abc, :guess))
     masks = !isnothing(modelrange) || !isnothing(alirange)
-    shown(r) = isnothing(r) ? nothing : show_ranges(r)
-    paths = with_output_files(masks ? 2 : 1) do paths, io, files...
+    return with_output_files((masks ? (:postmsafile, :o) : (:o,))...) do files, paths
+        io = files.o
         write_banner(io, "alimask", "append modelmask line to a multiple sequence alignment")
         write_settings(io, 36, (
             "input alignment file" => input_name(msafile),
-            "output alignment file" => masks ? paths[2] : nothing,
-            "alignment range" => shown(alirange),
-            "model range" => shown(modelrange),
+            "output alignment file" => get(paths, :postmsafile, nothing),
+            "alignment range" => maybe(show_ranges, alirange),
+            "model range" => maybe(show_ranges, modelrange),
             "add to existing mask" => appendmask ? "[on]" : nothing,
         ))
-        write_settings(io, 35, ("ali ranges for model range" => shown(model2ali), "model ranges for ali range" => shown(ali2model)))
+        write_settings(io, 35, ("ali ranges for model range" => maybe(show_ranges, model2ali), "model ranges for ali range" => maybe(show_ranges, ali2model)))
         write_settings(io, 36, (
-            "output directed to file" => paths[1],
-            "input alignment is asserted as" => amino ? "protein" : dna ? "DNA" : rna ? "RNA" : nothing,
+            "output directed to file" => paths.o,
+            "input alignment is asserted as" => asserted_name(abc),
             build_settings(options, nothing)...,
         ))
         print(io, RULE, "\n\n")
         if masks
-            write_msa(only(files), mask!(msa, ranges, isnothing(modelrange) ? nothing : options, appendmask), format)
+            write_msa(files.postmsafile, mask!(msa, ranges, isnothing(modelrange) ? nothing : options, appendmask), format)
         else
             isnothing(ali2model) || check_ranges(ranges, msa.alen, "alignment length")
             columns = match_columns!(msa, options)
@@ -854,7 +862,6 @@ function alimask(
             isnothing(ali2model) ? write_model2ali(io, ranges, columns) : write_ali2model(io, ranges, columns)
         end
     end
-    return masks ? (; postmsafile=paths[2], o=paths[1]) : (; o=paths[1])
 end
 
 function write_model2ali(io::IO, ranges, columns)
@@ -939,8 +946,7 @@ function hmmsim(
     )
     masses = tail_masses(tmin, tmax, tpoints, tlinear)
     rng = MersenneRNG(seed)
-    names = (:o, :efile, :ffile, :pfile, :xfile, (a ? (:afile,) : ())...)
-    paths = with_output_files(length(names)) do _, io, efile, ffile, pfile, xfile, afile...
+    return with_output_files(:o, :efile, :ffile, :pfile, :xfile, (a ? (:afile,) : ())...) do files, _
         for hmm in HMMReader(hmmfile)
             seed!(rng, seed) # so that the results for a model don't depend on others
             bg = simulation_background(hmm, options)
@@ -958,16 +964,14 @@ function hmmsim(
             # the hybrid algorithm has no estimate of its location
             surv = fwd || hyb ? exp_surv : gumbel_surv
             passing = count(x -> surv(x, location, lambda) <= pthresh, scores)
-            @printf(ffile, "%s\t%d\t%.4f\n", hmm.name, passing, passing / N)
-            a && foreach((len, x) -> @printf(only(afile), "%d  %.3f\n", len, x), lengths, scores)
-            v && foreach(x -> @printf(io, "%.3f\n", x), scores)
-            write(xfile, scores)
-            (fwd ? write_tail_fits : write_gumbel_fits)(io, pfile, efile, hmm.name, scores, location, lambda, fwd ? masses : lengths)
+            @printf(files.ffile, "%s\t%d\t%.4f\n", hmm.name, passing, passing / N)
+            a && foreach((len, x) -> @printf(files.afile, "%d  %.3f\n", len, x), lengths, scores)
+            v && foreach(x -> @printf(files.o, "%.3f\n", x), scores)
+            write(files.xfile, scores)
+            (fwd ? write_tail_fits : write_gumbel_fits)(files.o, files.pfile, files.efile, hmm.name, scores, location, lambda, fwd ? masses : lengths)
         end
-        elapsed = time() - started
-        @printf(io, "# CPU time: %.2fu 0.00s %s Elapsed: %s\n", elapsed, time_string(elapsed), time_string(elapsed))
+        write_times(files.o, time() - started)
     end
-    return NamedTuple{names}(Tuple(paths))
 end
 
 "Fractions of the best scores to fit."

@@ -19,6 +19,10 @@ function format_symbol(formats, name)
     return haskey(formats, fmt) ? fmt : nothing
 end
 
+"Likewise, but an unknown format is an error; `kind` says what of."
+known_format(formats, name, kind) =
+    @something format_symbol(formats, name) fail(name, " is not a recognized ", kind, " format")
+
 "Can files of this alignment format hold more than one alignment?"
 ismultirecord(format::Symbol) = format in (:stockholm, :pfam, :phylip, :phylips)
 
@@ -203,8 +207,7 @@ function MSAReader(data::Vector{UInt8}, source::AbstractString; format=nothing, 
         guess isa String && openfail(guess)
         fmt, namewidth = guess
     else
-        fmt = format_symbol(MSA_FORMATS, format)
-        isnothing(fmt) && fail(format, " is not a recognized alignment file format")
+        fmt = known_format(MSA_FORMATS, format, "alignment file")
     end
     if abc === :guess
         abc = guess_msa_alphabet(data, fmt, namewidth)
@@ -1277,8 +1280,7 @@ Write an alignment to a file or `IO` in any of the formats of [`MSAReader`](@ref
 """
 write_msa(path::AbstractString, msa::MSA, format) = open(io -> write_msa(io, msa, format), path, "w")
 function write_msa(io::IO, msa::MSA, format)
-    fmt = format_symbol(MSA_FORMATS, format)
-    isnothing(fmt) && fail(format, " is not a recognized alignment file format")
+    fmt = known_format(MSA_FORMATS, format, "alignment file")
     buffer = IOBuffer()
     rows = isnothing(msa.abc) ? msa.rows : [textize(msa.abc, row) for row in msa.rows]
     if fmt in (:stockholm, :pfam)

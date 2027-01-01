@@ -11,6 +11,9 @@ end
 Base.showerror(io::IO, e::HMMERError) = print(io, "HMMERError: ", e.msg)
 fail(msg...) = throw(HMMERError(string(msg...)))
 
+"`f(x)`, unless `x` is `nothing`."
+maybe(f, x) = isnothing(x) ? nothing : f(x)
+
 """
     Sequence
 

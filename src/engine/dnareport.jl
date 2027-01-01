@@ -85,7 +85,7 @@ function write_statistics(io::IO, r::DNASearchResult)
     end
     covered = sum(h -> last(span(h)) - first(span(h)) + 1, r; init=0)
     @printf(io, "Total number of hits:        %15d  (%s)\n", length(r), fraction(covered))
-    @printf(io, "# CPU time: %.2fu 0.00s %s Elapsed: %s\n", r.cpu_seconds, time_string(r.cpu_seconds), time_string(r.elapsed_seconds))
+    write_times(io, r.cpu_seconds, r.elapsed_seconds)
     @printf(io, "# Mc/sec: %.2f\n", c.residues * Float64(c.nodes) / (r.elapsed_seconds * 1.0e6))
 end
 

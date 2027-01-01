@@ -253,8 +253,7 @@ end
 What [`search_dna`](@ref) searches: `LoadedSequences` or a collection of sequences. The format of files is detected if it is `nothing`.
 """
 function dna_targets(input::Input; format=nothing)
-    fmt = isnothing(format) ? nothing : format_symbol(ALL_FORMATS, format)
-    isnothing(fmt) == isnothing(format) || fail(format, " is not a recognized sequence database file format")
+    fmt = maybe(f -> known_format(ALL_FORMATS, f, "sequence database file"), format)
     data = input isa IO ? maybe_gunzip(read(input)) : read_file(input)
     return LoadedSequences(data, input isa IO ? "" : input, fmt)
 end

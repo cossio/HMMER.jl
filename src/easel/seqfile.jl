@@ -42,8 +42,7 @@ function SequenceReader(data::Vector{UInt8}, source::AbstractString; format=noth
     if isnothing(format)
         fmt = guess_sequence_format(data, source)
     else
-        fmt = format_symbol(ALL_FORMATS, format)
-        isnothing(fmt) && fail(format, " is not a recognized sequence file format")
+        fmt = known_format(ALL_FORMATS, format, "sequence file")
         haskey(UNSUPPORTED_FORMATS, fmt) && fail(
             fmt === :ncbi ? "NCBI BLAST databases" : "fmindex files",
             " are not supported; use a FASTA file instead",
@@ -331,11 +330,11 @@ function Sequence(msa::MSA, i::Integer)
     row = msa.rows[i]
     abc = msa.abc
     keep = isnothing(abc) ? [c ∉ codeunits("-_.~") for c in row] : [!isgap(abc, x) && !ismissingdata(abc, x) for x in row]
-    annotation(v) = isnothing(v) ? nothing : v[i]
+    annotation(v) = maybe(v -> v[i], v)
     ss = annotation(msa.ss)
     return Sequence(
         msa.names[i], something(annotation(msa.sqacc), ""), something(annotation(msa.sqdesc), ""),
-        row[keep], abc, isnothing(ss) ? nothing : ss[keep], -1,
+        row[keep], abc, maybe(ss -> ss[keep], ss), -1,
     )
 end
 

@@ -133,7 +133,7 @@ function write_query(io::IO, query, symbol)
 end
 
 "Space for the description, if other fields take `used` columns."
-description_width(textw, used) = isnothing(textw) ? nothing : max(32, textw - used)
+description_width(textw, used) = maybe(w -> max(32, w - used), textw)
 
 function write_targets(io::IO, r::SearchResult, acc::Bool, textw)
     w = max(8, acc ? r.shown_width : r.name_width)
@@ -252,6 +252,9 @@ function time_string(seconds)
     return @sprintf("%02d:%02d:%02d.%02d", s ÷ 3600, s ÷ 60 % 60, s % 60, cs)
 end
 
+write_times(io::IO, cpu, elapsed=cpu) =
+    @printf(io, "# CPU time: %.2fu 0.00s %s Elapsed: %s\n", cpu, time_string(cpu), time_string(elapsed))
+
 function write_statistics(io::IO, r::SearchResult)
     c = r.counts
     print(io, "Internal pipeline statistics summary:\n-------------------------------------\n")
@@ -270,7 +273,7 @@ function write_statistics(io::IO, r::SearchResult)
     end
     @printf(io, "Initial search space (Z):    %15.0f  %s\n", r.Z, isnothing(o.Z) ? "[actual number of targets]" : "[as set by --Z on cmdline]")
     @printf(io, "Domain search space  (domZ): %15.0f  %s\n", r.domZ, isnothing(o.domZ) ? "[number of targets reported over threshold]" : "[as set by --domZ on cmdline]")
-    @printf(io, "# CPU time: %.2fu 0.00s %s Elapsed: %s\n", r.cpu_seconds, time_string(r.cpu_seconds), time_string(r.elapsed_seconds))
+    write_times(io, r.cpu_seconds, r.elapsed_seconds)
     @printf(io, "# Mc/sec: %.2f\n", c.residues * Float64(c.nodes) / (r.elapsed_seconds * 1.0e6))
 end
 
