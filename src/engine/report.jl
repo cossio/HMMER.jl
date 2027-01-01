@@ -16,18 +16,22 @@ padleft(s, w) = string(" "^max(0, w - ncodeunits(s)), s)
 truncated(s::String, ::Nothing) = s
 truncated(s::String, n::Int) = ncodeunits(s) <= n ? s : String(codeunits(s)[1:n])
 
+# made once, as this takes longer than using them
+const EXPONENT_FORMATS = [Printf.Format("%.$(n)e") for n in 0:5]
+const FIXED_FORMATS = [Printf.Format("%.$(n)f") for n in 0:9]
+
 """
-Format `x` with `digits` significant digits, as C's `%g` does. (Julia's `%g` chooses the
+Format `x` with `digits` significant digits (at most 6), as C's `%g` does. (Julia's `%g` chooses the
 notation before rounding: it prints 9.99e-5 as `1e-04` rather than `0.0001`.)
 """
 function general_format(x::Real, digits::Int)
     isfinite(x) || return isnan(x) ? "nan" : x > 0 ? "inf" : "-inf"
-    s = Printf.format(Printf.Format("%.$(digits - 1)e"), x)
+    s = Printf.format(EXPONENT_FORMATS[digits], x)
     mantissa, exponent = split(s, 'e')
     e = parse(Int, exponent)
     trim(s) = '.' in s ? rstrip(rstrip(s, '0'), '.') : s
     -4 <= e < digits || return string(trim(mantissa), 'e', exponent)
-    return String(trim(Printf.format(Printf.Format("%.$(digits - 1 - e)f"), x)))
+    return String(trim(Printf.format(FIXED_FORMATS[digits - e], x)))
 end
 evalue_string(x) = lpad(general_format(x, 2), 9)
 or_dash(s) = isempty(s) ? "-" : s
