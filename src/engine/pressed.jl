@@ -267,13 +267,13 @@ function restripe(x::Vector{T}, M::Int, ntables::Int, stride::Int, V::Int, W::In
     from = reshape(x, V, stride, P, ntables)
     to = fill(padding, W, stride, Q, ntables)
     @inbounds for t in 1:ntables
-        p = v = q = w = 1
+        p, v, q, w = 1, 1, 1, 1 # where the scores of a node are
         for _ in 1:M
             for s in 1:stride
                 to[w, s, q, t] = from[v, s, p, t]
             end
-            (p, v) = p == P ? (1, v + 1) : (p + 1, v)
-            (q, w) = q == Q ? (1, w + 1) : (q + 1, w)
+            p == P ? (p = 1; v += 1) : (p += 1)
+            q == Q ? (q = 1; w += 1) : (q += 1)
         end
     end
     return vec(to)
