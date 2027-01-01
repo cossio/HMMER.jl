@@ -312,7 +312,7 @@ function align_hits(r, program; all_consensus::Bool)
         push!(descs, string("[subseq from] ", isempty(h.desc) ? h.name : h.desc))
     end
     isempty(seqs) && return nothing
-    msa = align_traces(seqs, names, traces, M, abc; all_consensus, haspp=true)
+    msa = align_traces(seqs, names, traces, M, abc; all_consensus, pp_from=1)
     all(isnothing, accs) || (msa.sqacc = accs)
     msa.sqdesc = descs
     nonempty(s) = isnothing(s) || isempty(s) ? nothing : s

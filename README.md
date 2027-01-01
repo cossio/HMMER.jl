@@ -7,7 +7,7 @@ A Julia port of [HMMER](http://hmmer.org) 3.4, software to search and align biol
 
 There are two ways to use it:
 
-- Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmpress`, `hmmscan`, `nhmmer`, `nhmmscan`, `makehmmerdb`, `hmmfetch`, `hmmalign`) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
+- Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmalign` and [others](https://cossio.github.io/HMMER.jl/dev/reference/)) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
 - `build`, `search`, `scan`, `search_dna`, `scan_dna` and `align` work with Julia objects, without files.
 
 ## Installation
@@ -109,8 +109,6 @@ hits = nhmmer(query, genome) # in both strands
 
 read(hits.tblout, String)
 ```
-
-`nhmmer` also searches the databases made by `makehmmerdb`, which can be faster with short queries.
 
 ### Fetch a profile and align sequences to it
 

@@ -4,15 +4,14 @@ A Julia port of [HMMER](http://hmmer.org) 3.4, software to search and align biol
 
 There are two ways to use it:
 
-- Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmpress`, `hmmscan`, `nhmmer`, `nhmmscan`, `makehmmerdb`, `hmmfetch`, `hmmalign`) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
+- Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmscan`, `hmmalign` and [others](reference.md)) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
 - `build`, `search`, `scan`, `search_dna`, `scan_dna` and `align` work with Julia objects, without files.
 
 ## Differences from the original programs
 
 - Errors throw an exception, usually a [`HMMER.HMMERError`](@ref).
 - Searches use all the threads of the Julia session, unless told otherwise.
-- HMM files from HMMER2 and NCBI BLAST databases are not supported.
-- Searches of databases made by `makehmmerdb` find hits at the ends of sequences that HMMER 3.4 misses.
+- NCBI BLAST databases and FM-index files are not supported.
 - On platforms other than x86-64 Linux, the last digit of a score can differ from what the original programs give there, since those depend on the platform.
 
 ## Installation

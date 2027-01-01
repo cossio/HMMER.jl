@@ -196,3 +196,68 @@ end
     @test filter(c -> isletter(Char(c)), msa.rows[2]) == b"ACDEGHIKww"
     @test_throws HMMER.HMMERError HMMER.align(hmm, Sequence[])
 end
+
+@testset "align together with the alignment that the model was built from" begin
+    msa = HMMER.read_msa(data("globins4.sto"))
+    hmm = HMMER.build(msa; name="globins4")
+    sequence = Sequence("a", "WW" * String(HMMER.consensus(hmm)))
+    aligned = HMMER.align(hmm, [sequence]; mapali=msa)
+    @test aligned.names == [msa.names; "a"]
+    @test HMMER.align(hmm, [sequence]; mapali=data("globins4.sto")).rows == aligned.rows
+    @test count(c -> isletter(Char(c)), only(HMMER.align(hmm, [sequence]).rows)) == hmm.M + 2
+    @test count(c -> isletter(Char(c)), only(HMMER.align(hmm, [sequence]; trim=true).rows)) == hmm.M
+    @test_throws HMMER.HMMERError HMMER.align(hmm, [sequence]; mapali=TINY)
+end
+
+@testset "sequences from a model" begin
+    hmm = HMMER.build(HMMER.read_msa(data("fn3.sto")); name="fn3")
+    sequences = HMMER.emit(hmm, 20; seed=1)
+    @test first(sequences).name == "fn3-sample1"
+    @test String.(sequences) == String.(HMMER.emit(hmm, 20; seed=1))
+    @test length(HMMER.search(hmm, sequences)) == 20
+    mean_length(mode; L) = sum(length, HMMER.emit(hmm, 100; seed=1, profile=true, mode, L)) / 100
+    @test mean_length(:uniglocal; L=1000) > 800 + mean_length(:uniglocal; L=0)
+    @test_throws ArgumentError HMMER.emit(hmm; profile=true, mode=:other)
+    msa = HMMER.emit_alignment(hmm, 5; seed=1)
+    @test [uppercase(filter(isletter, String(copy(row)))) for row in msa.rows] == uppercase.(String.(sequences[1:5]))
+    @test String(HMMER.consensus(HMMER.build(TINY); minl=0.5, minu=1.0)) == "acdexghik"
+end
+
+@testset "statistics and logo" begin
+    hmm = HMMER.build(HMMER.read_msa(data("fn3.sto")); name="fn3")
+    logo = HMMER.logo(hmm)
+    @test size(logo.heights) == (20, hmm.M)
+    @test vec(sum(logo.heights; dims=1)) ≈ logo.relent rtol = 1.0e-4
+    @test HMMER.model_statistics(hmm).relent ≈ sum(logo.relent) / hmm.M rtol = 1.0e-4
+    @test minimum(HMMER.logo(hmm; height=:score).heights) < 0
+    @test_throws ArgumentError HMMER.logo(hmm; height=:other)
+end
+
+@testset "simulated scores" begin
+    hmm = HMMER.build(HMMER.read_msa(data("fn3.sto")); name="fn3")
+    for algorithm in (:viterbi, :forward, :msv)
+        scores(; kws...) = HMMER.simulate_scores(hmm; n=50, algorithm, seed=1, kws...)
+        exact = scores()
+        @test scores(; threads=1) == exact
+        # the filters take the cost of the residues that aren't aligned as 3 nats
+        @test maximum(abs, scores(; fast=true) - exact) < (algorithm === :forward ? 0.01 : 3 / log(2))
+        @test all(scores(; mode=:uniglocal) .< 0) || algorithm === :msv
+    end
+    @test all(HMMER.simulate_scores(hmm; n=50, seed=1) .<= HMMER.simulate_scores(hmm; n=50, seed=1, algorithm=:forward))
+    @test_throws ArgumentError HMMER.simulate_scores(hmm; algorithm=:other)
+    @test_throws ArgumentError HMMER.simulate_scores(hmm; algorithm=:hybrid, fast=true)
+end
+
+@testset "mask" begin
+    msa = MSA(["AC-DEFGHIK", "ACWDEYGHIK", "AC-DEWGHIK"], ["a", "b", "c"]; name="masked")
+    @test HMMER.match_columns(msa) == [1:2; 4:10]
+    masked(ranges; kws...) = String(copy(HMMER.mask(msa, ranges; kws...).mm))
+    @test masked([2:5]) == ".mmmm....."
+    @test masked([2:5, 10:10]; model=true, symfrac=0.1) == ".mmmm....m"
+    @test masked([3:4]; model=true) == "...mm....."
+    @test String(copy(HMMER.mask(HMMER.mask(msa, [1:1]), [3:3]; append=true).mm)) == "m.m......."
+    @test isnothing(msa.mm)
+    hmm = HMMER.build(HMMER.mask(msa, [1:3]))
+    @test hmm.match[:, 2] ≈ HMMER.Background(hmm.abc).f atol = 1.0e-3
+    @test_throws HMMER.HMMERError HMMER.mask(msa, [5:11])
+end

@@ -57,28 +57,31 @@ function write_probabilities(io::IO, buf::Vector{UInt8}, p::AbstractVector{Float
 end
 
 """
-    write_hmm(file, hmm)
-    write_hmm(io, hmm)
+    write_hmm(file, hmm; format="3/f")
+    write_hmm(io, hmm; format="3/f")
 
-Write one [`ProfileHMM`](@ref), or an iterable of them, in the current HMMER ASCII format
-(`HMMER3/f`).
+Write one [`ProfileHMM`](@ref), or an iterable of them, in an ASCII format of HMMER: the current one,
+`"3/f"`, an older one, from `"3/a"` to `"3/e"`, or that of HMMER2, `"2"`.
 """
-write_hmm(path::AbstractString, hmm) = open(io -> write_hmm(io, hmm), path, "w")
-write_hmm(io::IO, hmms) = foreach(hmm -> write_hmm(io, hmm), hmms)
+write_hmm(path::AbstractString, hmm; kws...) = open(io -> write_hmm(io, hmm; kws...), path, "w")
+write_hmm(io::IO, hmms; kws...) = foreach(hmm -> write_hmm(io, hmm; kws...), hmms)
 
-function write_hmm(io::IO, hmm::ProfileHMM)
+function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString="3/f")
+    format == "2" && return write_hmmer2(io, hmm)
+    format in ("3/a", "3/b", "3/c", "3/d", "3/e", "3/f") || fail("No such 3.x output format code ", format, ".")
+    version = last(format)
     K = hmm.abc.K
     yesno(x) = isnothing(x) ? "no" : "yes"
-    println(io, "HMMER3/f [", HMMER_VERSION, " | ", HMMER_DATE, "]")
+    println(io, "HMMER", format, " [", HMMER_VERSION, " | ", HMMER_DATE, version == 'f' ? "]" : "; reverse compatibility mode]")
     println(io, "NAME  ", hmm.name)
     isnothing(hmm.acc) || println(io, "ACC   ", hmm.acc)
     isnothing(hmm.desc) || println(io, "DESC  ", hmm.desc)
     println(io, "LENG  ", hmm.M)
-    hmm.max_length > 0 && println(io, "MAXL  ", hmm.max_length)
+    version >= 'c' && hmm.max_length > 0 && println(io, "MAXL  ", hmm.max_length)
     println(io, "ALPH  ", alphabet_name(hmm.abc))
     println(io, "RF    ", yesno(hmm.rf))
-    println(io, "MM    ", yesno(hmm.mm))
-    println(io, "CONS  ", yesno(hmm.consensus))
+    version >= 'f' && println(io, "MM    ", yesno(hmm.mm))
+    version >= 'e' && println(io, "CONS  ", yesno(hmm.consensus))
     println(io, "CS    ", yesno(hmm.cs))
     println(io, "MAP   ", yesno(hmm.map))
     isnothing(hmm.date) || println(io, "DATE  ", hmm.date)
@@ -101,9 +104,15 @@ function write_hmm(io::IO, hmm::ProfileHMM)
     if !isnothing(hmm.evparam)
         ev = hmm.evparam
         location(x) = isfinite(x) ? @sprintf("%8.4f", x) : lpad(general_format(x, 4), 8) # as in C
-        @printf(io, "STATS LOCAL MSV      %s %8.5f\n", location(ev[1]), ev[2])
-        @printf(io, "STATS LOCAL VITERBI  %s %8.5f\n", location(ev[3]), ev[4])
-        @printf(io, "STATS LOCAL FORWARD  %s %8.5f\n", location(ev[5]), ev[6])
+        if version == 'a'
+            @printf(io, "STATS LOCAL     VLAMBDA %f\n", ev[2])
+            @printf(io, "STATS LOCAL         VMU %f\n", ev[1])
+            @printf(io, "STATS LOCAL        FTAU %f\n", ev[5])
+        else
+            @printf(io, "STATS LOCAL MSV      %s %8.5f\n", location(ev[1]), ev[2])
+            @printf(io, "STATS LOCAL VITERBI  %s %8.5f\n", location(ev[3]), ev[4])
+            @printf(io, "STATS LOCAL FORWARD  %s %8.5f\n", location(ev[5]), ev[6])
+        end
     end
     print(io, "HMM     ")
     for x in 0:(K - 1)
@@ -124,14 +133,13 @@ function write_hmm(io::IO, hmm::ProfileHMM)
             print(io, ' ', lpad(k, 6), ' ')
             write_probabilities(io, buf, view(hmm.match, :, k + 1))
             print(io, ' ', lpad(isnothing(hmm.map) ? "-" : string(hmm.map[k]), 6))
-            masked = !isnothing(hmm.mm) && hmm.mm[k] == UInt8('m')
-            for c in (
-                masked ? unknown : annotation(hmm.consensus, k),
-                annotation(hmm.rf, k), annotation(hmm.mm, k), annotation(hmm.cs, k),
-            )
-                write(io, UInt8(' '), c)
+            if version >= 'e'
+                masked = version >= 'f' && !isnothing(hmm.mm) && hmm.mm[k] == UInt8('m')
+                write(io, ' ', masked ? unknown : annotation(hmm.consensus, k))
             end
-            println(io)
+            write(io, ' ', annotation(hmm.rf, k))
+            version >= 'f' && write(io, ' ', annotation(hmm.mm, k))
+            write(io, ' ', annotation(hmm.cs, k), '\n')
         end
         print(io, "        ")
         write_probabilities(io, buf, view(hmm.insert, :, k + 1))
@@ -148,9 +156,9 @@ end
 """
     HMMReader(input)
 
-Iterate over the [`ProfileHMM`](@ref)s of a file or `IO`; `"-"` is the standard input. Reads all
-HMMER3 ASCII formats (`HMMER3/a` to `HMMER3/f`) and binary formats (`.h3m`), optionally
-gzip-compressed (`.gz`).
+Iterate over the [`ProfileHMM`](@ref)s of a file or `IO`; `"-"` is the standard input. Reads all ASCII
+formats of HMMER3 (`HMMER3/a` to `HMMER3/f`), its binary formats (`.h3m`) and the ASCII format of
+HMMER2, optionally gzip-compressed (`.gz`).
 """
 mutable struct HMMReader
     bytes::Vector{UInt8}
@@ -301,11 +309,8 @@ function next_hmm!(r::HMMReader)
     next_line!(r) || return nothing
     tag = next_token!(r)
     m = match(r"^HMMER3/([a-f])$", tag)
-    if isnothing(m)
-        startswith(tag, "HMMER2") &&
-            format_error(r, "HMMER2 models are not supported; convert them with HMMER's hmmconvert")
-        format_error(r, "format tag is '", tag, "', expected one of HMMER3/a to HMMER3/f")
-    end
+    tag == "HMMER2.0" && return read_hmmer2!(r)
+    isnothing(m) && format_error(r, "format tag is '", tag, "', expected HMMER2.0 or one of HMMER3/a to HMMER3/f")
     version = only(m[1])
 
     header = ProfileHMM(0, AMINO)
@@ -332,21 +337,14 @@ function next_hmm!(r::HMMReader)
             name = require_token!(r, "alphabet")
             abc = alphabet_from_name(name)
             isnothing(abc) && format_error(r, "unsupported alphabet ", name)
-            if isnothing(r.abc)
-                r.abc = abc
-            elseif r.abc !== abc
-                format_error(r, "the file contains different alphabets")
-            end
+            check_alphabet!(r, abc)
         elseif tag in ("RF", "MM", "CONS", "CS", "MAP")
-            value = lowercase(require_token!(r, "yes/no"))
-            value in ("yes", "no") || format_error(r, tag, " line must say yes or no")
-            flags[tag] = value == "yes"
+            flags[tag] = read_flag!(r, tag)
         elseif tag == "DATE"
             header.date = rest_of_line!(r)
         elseif tag == "COM"
             require_token!(r, "command number")
-            line = rest_of_line!(r)
-            header.comlog = isnothing(header.comlog) ? line : string(header.comlog, '\n', line)
+            log_command!(header, rest_of_line!(r))
         elseif tag == "NSEQ"
             header.nseq = require_number!(Int, r, "number of sequences")
         elseif tag == "EFFN"
@@ -426,6 +424,22 @@ function next_hmm!(r::HMMReader)
     return hmm
 end
 
+"All models of a file must have the same alphabet."
+function check_alphabet!(r::HMMReader, abc::Alphabet)
+    isnothing(r.abc) && (r.abc = abc)
+    r.abc === abc || format_error(r, "the file contains different alphabets")
+    return nothing
+end
+
+function read_flag!(r::HMMReader, tag)
+    value = lowercase(require_token!(r, "yes/no"))
+    value in ("yes", "no") || format_error(r, tag, " line must say yes or no")
+    return value == "yes"
+end
+
+log_command!(hmm::ProfileHMM, line) =
+    hmm.comlog = isnothing(hmm.comlog) ? line : string(hmm.comlog, '\n', line)
+
 function next_binary_hmm!(r::HMMReader)
     c = ByteCursor(r.bytes, r.pos, r.path)
     hmm = read_binary_hmm!(c)
@@ -474,3 +488,6 @@ function fetch_hmm(path::Input, key::AbstractString)
     end
     return fail("HMM ", key, " not found in file ", input_name(path))
 end
+
+"The profile HMMs of an input that have a name or accession in `keys`."
+fetch_hmms(path::Input, keys) = [hmm for hmm in HMMReader(path) if hmm.name in keys || hmm.acc in keys]

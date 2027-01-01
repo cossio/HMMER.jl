@@ -16,6 +16,7 @@ struct Trace
 end
 Trace() = Trace(UInt8[], Int32[], Int32[], Float32[])
 Base.length(tr::Trace) = length(tr.st)
+Base.sizehint!(tr::Trace, n::Integer) = (foreach(x -> sizehint!(x, n), (tr.st, tr.k, tr.i, tr.pp)); tr)
 Base.empty!(tr::Trace) = (foreach(empty!, (tr.st, tr.k, tr.i, tr.pp)); tr)
 
 function append_state!(tr::Trace, st::UInt8, k::Integer, i::Integer, pp::Float32=0f0)
@@ -52,10 +53,10 @@ end
 
 """
 Trace of an aligned sequence, given which alignment columns are consensus columns. Residues
-are numbered by alignment column. D→I and I→D transitions, which the model lacks, are
-replaced by match states.
+are numbered by alignment column. With `repair`, D→I and I→D transitions, which the model lacks,
+are replaced by match states.
 """
-function trace_from_alignment(row::Vector{UInt8}, isconsensus::AbstractVector{Bool}, abc::Alphabet)
+function trace_from_alignment(row::Vector{UInt8}, isconsensus::AbstractVector{Bool}, abc::Alphabet; repair::Bool=true)
     tr = Trace()
     append_state!(tr, State.B, 0, 0)
     k = 0
@@ -71,7 +72,7 @@ function trace_from_alignment(row::Vector{UInt8}, isconsensus::AbstractVector{Bo
         end
     end
     append_state!(tr, State.E, 0, 0)
-    return repair_trace!(tr)
+    return repair ? repair_trace!(tr) : tr
 end
 
 function repair_trace!(tr::Trace)

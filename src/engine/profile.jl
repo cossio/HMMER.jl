@@ -26,18 +26,27 @@ struct LogOdds
     msc::Matrix{Float32}     # [digital code + 1, node]
 end
 
-function LogOdds(hmm::ProfileHMM, bg::Background)
+function LogOdds(hmm::ProfileHMM, bg::Background; islocal::Bool=true)
     M = hmm.M
     abc = hmm.abc
     tsc = fill(-Inf32, 8, M + 1)
-    # local entry, with probability proportional to occupancy
-    occ, _ = occupancy(hmm)
     Z = 0f0
-    for k in 1:M
-        Z += occ[k + 1] * Float32(M - k + 1)
-    end
-    for k in 1:M
-        tsc[T_BM + 1, k] = log32(occ[k + 1] / Z)
+    if islocal # entry with probability proportional to occupancy
+        occ, _ = occupancy(hmm)
+        for k in 1:M
+            Z += occ[k + 1] * Float32(M - k + 1)
+        end
+        for k in 1:M
+            tsc[T_BM + 1, k] = log32(occ[k + 1] / Z)
+        end
+    else # entry through deletions from the first node
+        t = hmm.transitions
+        Z = Float32(log(Float64(t[MD, 1])))
+        tsc[T_BM + 1, 1] = log(1.0 - t[MD, 1])
+        for k in 1:(M - 1)
+            tsc[T_BM + 1, k + 1] = Z + log(Float64(t[DM, k + 1]))
+            Z = Float32(Z + log(Float64(t[DD, k + 1])))
+        end
     end
     for k in 1:(M - 1)
         for (t, h) in ((T_MM, MM), (T_MI, MI), (T_MD, MD), (T_IM, IM), (T_II, II), (T_DM, DM), (T_DD, DD))

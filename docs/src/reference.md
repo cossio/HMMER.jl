@@ -22,6 +22,12 @@ nhmmscan
 makehmmerdb
 hmmfetch
 hmmalign
+hmmemit
+hmmconvert
+hmmstat
+hmmlogo
+hmmsim
+alimask
 ```
 
 ## Easel miniapps
@@ -40,6 +46,12 @@ read_hmms
 fetch_hmm
 HMMReader
 write_hmm
+emit
+emit_alignment
+consensus
+model_statistics
+logo
+simulate_scores
 ```
 
 ## Searches
@@ -82,6 +94,8 @@ read_msa
 read_msas
 MSAReader
 write_msa
+mask
+match_columns
 ```
 
 ## Errors
