@@ -29,6 +29,39 @@ hmm_file(hmm) = (path = tempname(); HMMER.write_hmm(path, hmm); path)
     @test_throws HMMER.HMMERError HMMER.read_hmm(path) # there are two
 end
 
+@testset "build from a sequence" begin
+    hmm = HMMER.build(Sequence("one", "ACDEFGHIKWX"))
+    @test (hmm.name, hmm.M, hmm.abc) == ("one", 11, HMMER.AMINO)
+    @test uppercase(String(copy(hmm.consensus))) == "ACDEFGHIKWX"
+    @test only(HMMER.search(hmm, [Sequence("a", "ACDEFGHIKW"^2)]; E=1000)).name == "a"
+    dna = HMMER.build(Sequence("one", "ACGTACGTNN"); abc=HMMER.DNA)
+    @test dna.abc === HMMER.DNA && dna.max_length >= 10
+    @test HMMER.build(Sequence("one", "ACGU", HMMER.RNA)).abc === HMMER.RNA
+    gaps = HMMER.build(Sequence("one", "ACDEF"); popen=0.1, pextend=0.5)
+    @test gaps.transitions[:, 3] ≈ [0.8, 0.1, 0.1, 0.5, 0.5, 0.5, 0.5]
+    for bad in ((; popen=0.5), (; popen=-0.1), (; pextend=1), (; mx="PAM30", mxfile="file"))
+        @test_throws ArgumentError HMMER.build(Sequence("one", "ACDEF"); bad...)
+    end
+    @test_throws HMMER.HMMERError HMMER.build(Sequence("one", ""))
+    for bad in ((; mx="PAM31"), (; mx="DNA1"), (; mxfile=tempname()))
+        @test_throws HMMER.HMMERError HMMER.build(Sequence("one", "ACDEF"); bad...)
+    end
+end
+
+@testset "score matrix files" begin
+    read_matrix(text, abc=HMMER.DNA) = (path = tempname(); write(path, text); HMMER.read_score_matrix(path, abc))
+    good = "# comment\n\n  T C G A N # order\nT 4 1 2 3 0\n 1 5 1 1 0\nG 2 1 6 7 0\nA 3 1 7 8 0\nN 0 0 0 0 0\n"
+    @test read_matrix(good) == [8 1 7 3; 1 5 1 1; 7 1 6 2; 3 1 2 4]
+    @test HMMER.read_score_matrix(data("testsuite/formats.BLOSUM62"), HMMER.AMINO) == HMMER.SCORE_MATRICES["BLOSUM62"]
+    for bad in ("", "A C G T\n", "A C G\n1 2 3\n1 2 3\n1 2 3\n", "A C G 1\n", "AC G T\n", good * "A 1 2 3 4 5\n",
+                replace(good, "7 8 0" => "7 8"), replace(good, "7 8 0" => "7 8 0 1"), replace(good, "8" => "x"))
+        @test_throws HMMER.HMMERError read_matrix(bad)
+    end
+    path = tempname()
+    write(path, "A C G T\n" * "-1 -1 -1 -1\n"^4)
+    @test_throws HMMER.HMMERError HMMER.ScoreSystem(HMMER.DNA; mxfile=path)
+end
+
 @testset "search" begin
     hmm = HMMER.build(TINY)
     result = HMMER.search(hmm, TARGETS; E=1000, Z=3)

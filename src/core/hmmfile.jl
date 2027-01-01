@@ -100,9 +100,10 @@ function write_hmm(io::IO, hmm::ProfileHMM)
     end
     if !isnothing(hmm.evparam)
         ev = hmm.evparam
-        @printf(io, "STATS LOCAL MSV      %8.4f %8.5f\n", ev[1], ev[2])
-        @printf(io, "STATS LOCAL VITERBI  %8.4f %8.5f\n", ev[3], ev[4])
-        @printf(io, "STATS LOCAL FORWARD  %8.4f %8.5f\n", ev[5], ev[6])
+        location(x) = isfinite(x) ? @sprintf("%8.4f", x) : lpad(general_format(x, 4), 8) # as in C
+        @printf(io, "STATS LOCAL MSV      %s %8.5f\n", location(ev[1]), ev[2])
+        @printf(io, "STATS LOCAL VITERBI  %s %8.5f\n", location(ev[3]), ev[4])
+        @printf(io, "STATS LOCAL FORWARD  %s %8.5f\n", location(ev[5]), ev[6])
     end
     print(io, "HMM     ")
     for x in 0:(K - 1)
