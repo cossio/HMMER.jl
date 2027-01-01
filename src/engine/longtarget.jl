@@ -3,20 +3,38 @@
 # Instead of whole sequences, the filters select short windows around candidate matches.
 # Every alignment found in a window is a hit on its own.
 
-"Thresholds and settings of a search of DNA."
-Base.@kwdef struct DNASearchOptions
-    E::Float64 = 10.0
-    T::Union{Float64,Nothing} = nothing         # score threshold, instead of E
-    incE::Float64 = 0.01
-    incT::Union{Float64,Nothing} = nothing
-    cutoff::Union{Symbol,Nothing} = nothing     # :ga, :nc or :tc, thresholds from the model
-    F1::Float64 = 0.02                          # P-value thresholds of the filters
-    F2::Float64 = 3e-3
-    F3::Float64 = 3e-5
-    bias_filter::Bool = true
-    null2::Bool = true                          # correct scores for biased composition
-    Z::Union{Float64,Nothing} = nothing         # size of the database in megabases
-    strand::Symbol = :both                      # or :watson or :crick
+"Thresholds and settings of a search of DNA; see [`search_dna`](@ref)."
+struct DNASearchOptions
+    E::Float64
+    T::Union{Float64,Nothing}
+    incE::Float64
+    incT::Union{Float64,Nothing}
+    cutoff::Union{Symbol,Nothing}   # field of the model with the thresholds: :ga, :nc or :tc
+    F1::Float64                     # P-value thresholds of the filters
+    F2::Float64
+    F3::Float64
+    bias_filter::Bool
+    null2::Bool                     # correct scores for biased composition
+    Z::Union{Float64,Nothing}       # size of the database in megabases
+    strand::Symbol                  # :both, :watson or :crick
+    seed::Int
+end
+
+function DNASearchOptions(;
+    E::Real=10.0, T::Union{Real,Nothing}=nothing, incE::Real=0.01, incT::Union{Real,Nothing}=nothing,
+    cut_ga::Bool=false, cut_nc::Bool=false, cut_tc::Bool=false,
+    max::Bool=false, F1::Real=0.02, F2::Real=max ? 1.0 : 3e-3, F3::Real=max ? 1.0 : 3e-5,
+    nobias::Bool=false, nonull2::Bool=false, Z::Union{Real,Nothing}=nothing,
+    watson::Bool=false, crick::Bool=false, seed::Integer=42,
+)
+    exclusive(; cut_ga, cut_nc, cut_tc)
+    exclusive(; watson, crick)
+    all(>(0), (E, incE, something(Z, 1))) || throw(ArgumentError("E-value thresholds and `Z` must be positive"))
+    0 <= seed <= typemax(UInt32) || throw(ArgumentError("`seed` must be at least 0, and fit in 32 bits"))
+    return DNASearchOptions(
+        E, T, incE, incT, cut_ga ? :ga : cut_nc ? :nc : cut_tc ? :tc : nothing, F1, F2, F3,
+        !(nobias || max), !nonull2, Z, watson ? :watson : crick ? :crick : :both, seed,
+    )
 end
 
 # The bias filter is scaled down in windows longer than these

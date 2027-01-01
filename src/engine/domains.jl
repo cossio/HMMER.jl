@@ -18,9 +18,9 @@ struct Workspace
     trace::Trace
     rng::KnuthRNG
 end
-Workspace() = Workspace(
+Workspace(seed::Integer=42) = Workspace(
     UInt8[], Int16[], DPMatrix(), DPMatrix(), DPMatrix(), DPMatrix(),
-    Float32[], Float32[], Float32[], Float32[], Float32[], Trace(), KnuthRNG(42),
+    Float32[], Float32[], Float32[], Float32[], Float32[], Trace(), KnuthRNG(seed),
 )
 
 """

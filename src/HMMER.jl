@@ -5,12 +5,13 @@ with profile hidden Markov models.
 module HMMER
 
 # programs
-public hmmbuild, hmmsearch, hmmfetch, hmmalign, esl_reformat
+public hmmbuild, hmmsearch, hmmfetch, hmmalign, esl_reformat, nhmmer
 # profile HMMs
 public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
 # searches
 public search, SearchResult, Hit, Domain, Alignment
 public write_results, write_target_table, write_domain_table
+public search_dna, DNASearchResult, write_dfam_table, write_alignment_scores, alignment_scores
 # sequences and alignments
 public align, Sequence, MSA, Alphabet, AMINO, DNA, RNA, HMMERError
 public read_sequences, write_fasta, SequenceReader, read_msa, read_msas, write_msa, MSAReader
@@ -57,9 +58,11 @@ include("engine/align.jl")
 include("engine/search.jl")
 include("engine/dnasearch.jl")
 include("engine/report.jl")
+include("engine/dnareport.jl")
 include("core/calibrate.jl")
 
 include("programs.jl")
+include("dnaprograms.jl")
 include("precompile.jl")
 
 end

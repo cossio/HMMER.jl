@@ -1,5 +1,21 @@
 # Searching DNA databases, on several threads.
 
+"Widths for the columns of a report. As in HMMER, hits below the thresholds count too."
+struct HitWidths
+    name::Int
+    acc::Int
+    shown::Int                  # accessions, or names where there are none
+    position::Int
+end
+function HitWidths(hits::Vector{Hit})
+    width(f) = maximum(f, hits; init=0)
+    return HitWidths(
+        width(h -> ncodeunits(h.name)), width(h -> ncodeunits(h.acc)),
+        width(h -> ncodeunits(shown_name(h, true))), width(h -> ndigits(span(h)[2])),
+    )
+end
+shown_name(h::Hit, acc::Bool) = acc && !isempty(h.acc) ? h.acc : h.name
+
 """
     DNASearchResult
 
@@ -20,6 +36,7 @@ struct DNASearchResult <: AbstractVector{Hit}
     counts::SearchCounts
     residues::Int
     options::DNASearchOptions
+    widths::HitWidths
     cpu_seconds::Float64
     elapsed_seconds::Float64
 end
@@ -42,18 +59,20 @@ function DNASearchResult(hmm::ProfileHMM, hits::Vector{Hit}, counts::SearchCount
         h.evalue = h.domains[1].i_evalue = h.domains[1].c_evalue = exp(h.log_pvalue)
     end
     sort!(hits; by=h -> (h.index, !forward_strand(h), span(h)[1], -span(h)[2]), alg=Base.Sort.MergeSort)
+    widths = HitWidths(hits)
     hits = without_duplicates(hits)
     sort!(hits; by=h -> (h.log_pvalue, h.name, !forward_strand(h), h.domains[1].alignment.seq_from), alg=Base.Sort.MergeSort)
-    options = with_model_cutoffs(options, hmm)
+    T, incT = options.T, options.incT
+    if !isnothing(options.cutoff)
+        T = incT = first(getfield(hmm, options.cutoff))
+    end
     for h in hits
         d = h.domains[1]
-        h.reported = d.reported = isnothing(options.T) ? h.evalue <= options.E : h.score >= options.T
-        h.included = d.included = h.reported && (isnothing(options.incT) ? h.evalue <= options.incE : h.score >= options.incT)
+        h.reported = d.reported = isnothing(T) ? h.evalue <= options.E : h.score >= T
+        h.included = d.included = h.reported && (isnothing(incT) ? h.evalue <= options.incE : h.score >= incT)
     end
-    return DNASearchResult(hmm, filter(h -> h.reported, hits), counts, residues, options, cpu_seconds, elapsed_seconds)
+    return DNASearchResult(hmm, filter(h -> h.reported, hits), counts, residues, options, widths, cpu_seconds, elapsed_seconds)
 end
-
-with_model_cutoffs(options::DNASearchOptions, hmm::ProfileHMM) = options
 
 """
 Of the hits that are essentially the same, keep the best. They come from windows that
@@ -80,7 +99,7 @@ function same_hit(a::Hit, b::Hit, previous::Hit)
     x, y = a.domains[1].alignment, b.domains[1].alignment
     min(x.hmm_to, y.hmm_to) >= max(x.hmm_from, y.hmm_from) || return false
     (from_a, to_a), (from_b, to_b) = span(a), span(b)
-    abs(from_a - from_b) <= 3 || abs(to_a - to_b) <= 3 && return true
+    (abs(from_a - from_b) <= 3 || abs(to_a - to_b) <= 3) && return true
     overlap = min(to_a, to_b) - max(from_a, from_b) + 1
     return overlap >= 0.95 * (to_a - from_a + 1) || overlap >= 0.95 * (to_b - from_b + 1)
 end
@@ -157,7 +176,28 @@ end
 
 Search nucleic `sequences`, of any length, for matches to a nucleic profile HMM, as `nhmmer`
 does. Returns a [`DNASearchResult`](@ref): a vector of the [`Hit`](@ref)s, best first. With a
-vector of models, returns a vector of results.
+vector of models, returns a vector of results, and `search_dna(f, hmms, sequences; kws...)`
+calls `f(result)` for each model in turn.
+
+`sequences` is a vector of [`Sequence`](@ref)s, or a file or `IO`.
+
+The options are those of `nhmmer`:
+- `E=10`: report hits with E-values up to this one. `T`: report those with at least this score
+  in bits, instead.
+- `incE=0.01`, `incT`: likewise, for the hits to consider significant.
+- `cut_ga`, `cut_nc`, `cut_tc`: use the gathering, noise or trusted cutoff of the model for all
+  thresholds.
+- `F1=0.02`, `F2=3e-3`, `F3=3e-5`: P-value thresholds of the SSV, Viterbi and Forward filters.
+  `nobias` turns off the filter for biased composition, and `max` all the filters after the
+  first one.
+- `nonull2`: do not correct scores for biased composition.
+- `Z`: size in megabases to assume for the database in the calculation of E-values; by default,
+  the actual one.
+- `watson`, `crick`: search only the given strand of the sequences, or only the reverse one.
+- `w_length`: upper bound on the length of hits. With `w_beta`, it is such that the model emits
+  longer sequences with this probability. By default it is taken from the model.
+- `seed=42`: seeds the sampling that separates overlapping hits; 0 picks an arbitrary seed.
+- `threads`: number of threads to use.
 """
 function search_dna(hmms::AbstractVector{ProfileHMM}, sequences; kws...)
     results = DNASearchResult[]
@@ -166,27 +206,42 @@ function search_dna(hmms::AbstractVector{ProfileHMM}, sequences; kws...)
 end
 search_dna(hmm::ProfileHMM, sequences; kws...) = only(search_dna([hmm], sequences; kws...))
 
-function search_dna(f, hmms, sequences; threads::Integer=Threads.nthreads(), kws...)
+function search_dna(f, hmms, sequences; w_beta=nothing, w_length=nothing, threads::Integer=Threads.nthreads(), kws...)
     options = DNASearchOptions(; kws...)
+    isnothing(w_beta) || 0 <= w_beta <= 1 || throw(ArgumentError("`w_beta` must be between 0 and 1"))
+    isnothing(w_length) || w_length >= 4 || throw(ArgumentError("`w_length` must be at least 4"))
     for batch in Iterators.partition(hmms, 64)
-        prepared = [nucleic_model(hmm) for hmm in batch]
+        prepared = [nucleic_model(hmm, options, w_beta, w_length) for hmm in batch]
         foreach(f, search_dna_batch(prepared, sequences, options, max(1, Int(threads))))
     end
     return nothing
 end
 
-"Check that `hmm` can be used to search DNA, and complete it if needed."
-function nucleic_model(hmm::ProfileHMM)
-    isnucleic(hmm.abc) || fail("model ", hmm.name, " is not for nucleic acids")
+"Check that `hmm` can be used to search DNA, and set the maximum length of hits."
+function nucleic_model(hmm::ProfileHMM, options::DNASearchOptions, w_beta, w_length)
+    isnucleic(hmm.abc) || fail("Invalid alphabet type in query ", hmm.name, ". Expect DNA or RNA.")
     isnothing(hmm.evparam) && fail("model ", hmm.name, " is not calibrated")
-    if hmm.max_length < 0
+    isnothing(options.cutoff) || !isnothing(getfield(hmm, options.cutoff)) ||
+        fail(uppercase(String(options.cutoff)), " bit thresholds unavailable on model ", hmm.name)
+    max_length = !isnothing(w_length) ? Int(w_length) :
+        something(w_beta, 0) > 0 ? maximum_length(hmm, Float64(w_beta)) :
+        hmm.max_length < 0 ? maximum_length(hmm) : hmm.max_length
+    if max_length != hmm.max_length
         hmm = shallow_copy(hmm)
-        hmm.max_length = maximum_length(hmm)
+        hmm.max_length = max_length
     end
     return hmm
 end
 
-sequence_source(path::AbstractString, abc::Alphabet) = SequenceReader(path; abc)
+"A file or `IO` with the database, of the given format."
+struct DNATargets
+    input::Input
+    format::Union{AbstractString,Symbol,Nothing}
+end
+DNATargets(input::Input; format=nothing) = DNATargets(input, format)
+
+sequence_source(input::Input, abc::Alphabet) = sequence_source(DNATargets(input), abc)
+sequence_source(targets::DNATargets, abc::Alphabet) = SequenceReader(targets.input; targets.format, abc)
 sequence_source(sequences, ::Alphabet) = sequences
 
 function search_dna_batch(hmms, sequences, options::DNASearchOptions, threads::Int)
@@ -196,7 +251,7 @@ function search_dna_batch(hmms, sequences, options::DNASearchOptions, threads::I
     counts = [SearchCounts() for _ in hmms]
     seconds = zeros(length(hmms))
     pool = Channel{Any}(threads)
-    foreach(_ -> put!(pool, (Workspace(), LongTargetState.(models))), 1:threads)
+    foreach(_ -> put!(pool, (Workspace(options.seed), LongTargetState.(models))), 1:threads)
     started = time()
     offset = 0
     each_batch(sequence_source(sequences, abc), abc, threads) do seqs

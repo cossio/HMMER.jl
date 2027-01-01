@@ -103,8 +103,9 @@ function write_domains(io::IO, r::SearchResult)
     isempty(r) && print(io, "\n   [No targets detected that satisfy reporting thresholds]\n")
 end
 
-function write_alignment(io::IO, a::Alignment, width::Int=TEXT_WIDTH)
-    namew = max(ncodeunits(a.hmm_name), ncodeunits(a.seq_name))
+function write_alignment(io::IO, a::Alignment, width::Integer=TEXT_WIDTH; hmm_name=a.hmm_name, seq_name=a.seq_name)
+    namew = max(ncodeunits(hmm_name), ncodeunits(seq_name))
+    step = a.seq_from < a.seq_to ? 1 : -1 # on the reverse strand, coordinates decrease
     coordw = maximum(ndigits, (a.hmm_from, a.hmm_to, a.seq_from, a.seq_to))
     n = length(a)
     block = width - namew - 2coordw - 5
@@ -119,13 +120,13 @@ function write_alignment(io::IO, a::Alignment, width::Int=TEXT_WIDTH)
         ni = count(!=(UInt8('-')), view(codeunits(a.sequence), cols))
         isnothing(a.cs) || println(io, margin, ' ', part(a.cs), " CS")
         isnothing(a.rf) || println(io, margin, ' ', part(a.rf), " RF")
-        println(io, "  ", padleft(a.hmm_name, namew), ' ', lpad(k, coordw), ' ', part(a.model), ' ', rpad(k + nk - 1, coordw))
+        println(io, "  ", padleft(hmm_name, namew), ' ', lpad(k, coordw), ' ', part(a.model), ' ', rpad(k + nk - 1, coordw))
         println(io, margin, ' ', part(a.match))
-        first, last = ni > 0 ? (lpad(i, coordw), rpad(i + ni - 1, coordw)) : (lpad('-', coordw), lpad('-', coordw))
-        println(io, "  ", padleft(a.seq_name, namew), ' ', first, ' ', part(a.sequence), ' ', last)
+        first, last = ni > 0 ? (lpad(i, coordw), rpad(i + step * (ni - 1), coordw)) : (lpad('-', coordw), lpad('-', coordw))
+        println(io, "  ", padleft(seq_name, namew), ' ', first, ' ', part(a.sequence), ' ', last)
         println(io, margin, ' ', part(a.posterior), " PP")
         k += nk
-        i += ni
+        i += step * ni
     end
 end
 Base.show(io::IO, ::MIME"text/plain", a::Alignment) = write_alignment(io, a, max(displaysize(io)[2], 40))
@@ -205,9 +206,9 @@ function write_domain_table(io::IO, r::SearchResult; header::Bool=true)
 end
 
 "The comments at the end of a table."
-function write_table_tail(io::IO, hmmfile, seqdb, command)
-    print(io, "#\n# Program:         hmmsearch\n# Version:         ", HMMER_VERSION, " (", HMMER_DATE, ")\n",
-        "# Pipeline mode:   SEARCH\n# Query file:      ", hmmfile, "\n# Target file:     ", seqdb,
+function write_table_tail(io::IO, hmmfile, seqdb, command; program="hmmsearch", mode="SEARCH")
+    print(io, "#\n# Program:         ", program, "\n# Version:         ", HMMER_VERSION, " (", HMMER_DATE, ")\n",
+        "# Pipeline mode:   ", mode, "\n# Query file:      ", hmmfile, "\n# Target file:     ", seqdb,
         "\n# Option settings: ", command, "\n# Current dir:     ", pwd(), "\n# Date:            ", c_time(now()), "\n# [ok]\n")
 end
 
@@ -216,7 +217,9 @@ end
 
 Multiple alignment of the significant domains to the model, or `nothing` if there are none.
 """
-function MSA(r::SearchResult)
+MSA(r::SearchResult) = significant_alignment(r, "hmmsearch")
+
+function significant_alignment(r, program)
     abc = r.hmm.abc
     seqs, traces, names = Vector{UInt8}[], Trace[], String[]
     accs, descs = Union{String,Nothing}[], Union{String,Nothing}[]
@@ -234,7 +237,7 @@ function MSA(r::SearchResult)
     all(isnothing, accs) || (msa.sqacc = accs)
     msa.sqdesc = descs
     msa.name, msa.acc, msa.desc = r.hmm.name, r.hmm.acc, r.hmm.desc
-    msa.author = "hmmsearch (HMMER $HMMER_VERSION)"
+    msa.author = "$program (HMMER $HMMER_VERSION)"
     return msa
 end
 
