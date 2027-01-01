@@ -181,7 +181,7 @@ detected from the file name and contents.
 Sequences are kept as text by default. If `abc` is an [`Alphabet`](@ref) they are digitized,
 and with `abc=:guess` the alphabet is guessed first, and is then found in the field `abc`.
 """
-struct MSAReader
+struct MSAReader <: RecordReader{MSA}
     lines::LineReader
     source::String              # file name, or an empty string
     format::Symbol
@@ -219,12 +219,6 @@ function MSAReader(data::Vector{UInt8}, source::AbstractString; format=nothing, 
     return MSAReader(LineReader(data), source, fmt, abc, msa_inmap(fmt, abc), namewidth)
 end
 
-Base.IteratorSize(::Type{MSAReader}) = Base.SizeUnknown()
-Base.eltype(::Type{MSAReader}) = MSA
-function Base.iterate(r::MSAReader, _=nothing)
-    msa = read_next(r)
-    return isnothing(msa) ? nothing : (msa, nothing)
-end
 Base.show(io::IO, r::MSAReader) = print(io, "MSAReader(", repr(r.source), ", ", repr(r.format), ")")
 
 """

@@ -87,7 +87,7 @@ function set_consensus!(hmm::ProfileHMM)
     hmm.consensus = map(1:hmm.M) do k
         p, x = findmax(view(hmm.match, :, k + 1))
         c = symbol(hmm.abc, x - 1)
-        p >= threshold ? c : UInt8(lowercase(Char(c)))
+        p >= threshold ? c : lowerbyte(c)
     end
     return hmm
 end

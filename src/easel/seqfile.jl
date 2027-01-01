@@ -25,7 +25,7 @@ contents.
 Sequences are kept as text by default. If `abc` is an [`Alphabet`](@ref) they are digitized,
 and with `abc=:guess` the alphabet is guessed first, and is then found in the field `abc`.
 """
-mutable struct SequenceReader
+mutable struct SequenceReader <: RecordReader{Sequence}
     const lines::LineReader
     const source::String                   # file name, or an empty string
     const format::Symbol
@@ -68,12 +68,6 @@ function SequenceReader(data::Vector{UInt8}, source::AbstractString; format=noth
     return SequenceReader(r.lines, source, fmt, abc, sequence_inmap(fmt, abc), nothing, nothing, 0)
 end
 
-Base.IteratorSize(::Type{SequenceReader}) = Base.SizeUnknown()
-Base.eltype(::Type{SequenceReader}) = Sequence
-function Base.iterate(r::SequenceReader, _=nothing)
-    sq = read_next(r)
-    return isnothing(sq) ? nothing : (sq, nothing)
-end
 Base.show(io::IO, r::SequenceReader) = print(io, "SequenceReader(", repr(r.source), ", ", repr(r.format), ")")
 
 """

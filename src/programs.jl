@@ -68,8 +68,6 @@ end
 "The `text` for an option without argument, or `nothing` if it is not set."
 flag(options, name::Symbol, text="on") = get(values(options), name, false) === true ? text : nothing
 
-six_decimals(x) = @sprintf("%f", x)
-
 function write_threshold_settings(
     io::IO, target, options; default_incE=DEFAULT_INCE, from=">=",
     first_filter="MSV", thresholds=(MSV_THRESHOLD, VITERBI_THRESHOLD, FORWARD_THRESHOLD),
@@ -752,7 +750,7 @@ function hmmlogo(
     hmmfile; height_relent_all::Bool=false, height_relent_abovebg::Bool=false, height_score::Bool=false, no_indel::Bool=false,
 )
     exclusive(; height_relent_all, height_relent_abovebg, height_score)
-    hmm = next_hmm!(HMMReader(hmmfile))
+    hmm = read_next(HMMReader(hmmfile))
     isnothing(hmm) && fail("no HMM found in ", input_name(hmmfile))
     l = logo(hmm; height=height_score ? :score : height_relent_abovebg ? :relent_abovebg : :relent_all)
     return with_output_files(:o) do files, _

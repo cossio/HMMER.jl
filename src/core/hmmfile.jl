@@ -73,36 +73,20 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString="3/f", binary
     version = last(format)
     binary && return write_binary_hmm(io, hmm; version)
     K = hmm.abc.K
-    yesno(x) = isnothing(x) ? "no" : "yes"
     println(io, "HMMER", format, " [", HMMER_VERSION, " | ", HMMER_DATE, version == 'f' ? "]" : "; reverse compatibility mode]")
-    println(io, "NAME  ", hmm.name)
-    isnothing(hmm.acc) || println(io, "ACC   ", hmm.acc)
-    isnothing(hmm.desc) || println(io, "DESC  ", hmm.desc)
-    println(io, "LENG  ", hmm.M)
-    version >= 'c' && hmm.max_length > 0 && println(io, "MAXL  ", hmm.max_length)
-    println(io, "ALPH  ", alphabet_name(hmm.abc))
-    println(io, "RF    ", yesno(hmm.rf))
-    version >= 'f' && println(io, "MM    ", yesno(hmm.mm))
-    version >= 'e' && println(io, "CONS  ", yesno(hmm.consensus))
-    println(io, "CS    ", yesno(hmm.cs))
-    println(io, "MAP   ", yesno(hmm.map))
-    isnothing(hmm.date) || println(io, "DATE  ", hmm.date)
-    if !isnothing(hmm.comlog)
-        for (i, line) in enumerate(eachsplit(hmm.comlog, '\n'))
-            println(io, "COM   [", i, "] ", line)
-        end
-    end
-    hmm.nseq > 0 && println(io, "NSEQ  ", hmm.nseq)
-    hmm.eff_nseq >= 0 && @printf(io, "EFFN  %f\n", hmm.eff_nseq)
-    isnothing(hmm.checksum) || println(io, "CKSUM ", Int(hmm.checksum))
-    for (tag, cutoff) in (("GA", hmm.ga), ("TC", hmm.tc), ("NC", hmm.nc))
-        isnothing(cutoff) && continue
-        if isnucleic(hmm.abc)
-            @printf(io, "%s    %.2f\n", tag, cutoff[1])
-        else
-            @printf(io, "%s    %.2f %.2f\n", tag, cutoff[1], cutoff[2])
-        end
-    end
+    write_header(
+        io, "NAME" => hmm.name, "ACC" => hmm.acc, "DESC" => hmm.desc, "LENG" => hmm.M,
+        "MAXL" => version >= 'c' && hmm.max_length > 0 ? hmm.max_length : nothing,
+        "ALPH" => alphabet_name(hmm.abc), "RF" => yesno(hmm.rf), "MM" => version >= 'f' ? yesno(hmm.mm) : nothing,
+        "CONS" => version >= 'e' ? yesno(hmm.consensus) : nothing, "CS" => yesno(hmm.cs), "MAP" => yesno(hmm.map), "DATE" => hmm.date,
+    )
+    commands = isnothing(hmm.comlog) ? () : eachsplit(hmm.comlog, '\n')
+    write_header(io, ("COM" => "[$i] $line" for (i, line) in enumerate(commands))...)
+    cutoff(x) = maybe(c -> isnucleic(hmm.abc) ? @sprintf("%.2f", c[1]) : @sprintf("%.2f %.2f", c...), x)
+    write_header(
+        io, "NSEQ" => hmm.nseq > 0 ? hmm.nseq : nothing, "EFFN" => hmm.eff_nseq >= 0 ? six_decimals(hmm.eff_nseq) : nothing,
+        "CKSUM" => maybe(Int, hmm.checksum), "GA" => cutoff(hmm.ga), "TC" => cutoff(hmm.tc), "NC" => cutoff(hmm.nc),
+    )
     if !isnothing(hmm.evparam)
         ev = hmm.evparam
         location(x) = isfinite(x) ? @sprintf("%8.4f", x) : lpad(general_format(x, 4), 8) # as in C
@@ -128,7 +112,7 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString="3/f", binary
         write_probabilities(io, buf, hmm.composition)
         println(io)
     end
-    unknown = UInt8(lowercase(Char(symbol(hmm.abc, unknowncode(hmm.abc)))))
+    unknown = lowerbyte(symbol(hmm.abc, unknowncode(hmm.abc)))
     annotation(a, k) = isnothing(a) ? UInt8('-') : a[k]
     for k in 0:(hmm.M)
         if k > 0
@@ -153,6 +137,12 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString="3/f", binary
     return nothing
 end
 
+"Write lines of the header of a model, without those that have no value."
+write_header(io::IO, lines::Pair...) = foreach(lines) do (tag, value)
+    isnothing(value) || println(io, rpad(tag, 6), value)
+end
+yesno(x) = isnothing(x) ? "no" : "yes"
+
 # --- reading --------------------------------------------------------------------------
 
 """
@@ -162,7 +152,7 @@ Iterate over the [`ProfileHMM`](@ref)s of a file or `IO`; `"-"` is the standard 
 formats of HMMER3 (`HMMER3/a` to `HMMER3/f`), its binary formats (`.h3m`) and the ASCII format of
 HMMER2, optionally gzip-compressed (`.gz`).
 """
-mutable struct HMMReader
+mutable struct HMMReader <: RecordReader{ProfileHMM}
     bytes::Vector{UInt8}
     path::String
     pos::Int              # start of the next line
@@ -184,13 +174,6 @@ function HMMReader(bytes::Vector{UInt8}, path::AbstractString)
     return r
 end
 
-Base.IteratorSize(::Type{HMMReader}) = Base.SizeUnknown()
-Base.eltype(::Type{HMMReader}) = ProfileHMM
-function Base.iterate(r::HMMReader, _=nothing)
-    hmm = next_hmm!(r)
-    return isnothing(hmm) ? nothing : (hmm, nothing)
-end
-
 """
     read_hmms(input) -> Vector{ProfileHMM}
 
@@ -205,9 +188,9 @@ Read a file or `IO` that has exactly one profile HMM.
 """
 function read_hmm(path::Input)
     r = HMMReader(path)
-    hmm = next_hmm!(r)
+    hmm = read_next(r)
     isnothing(hmm) && fail("no HMM found in ", r.path)
-    isnothing(next_hmm!(r)) || fail("HMM file ", r.path, " does not contain just one HMM")
+    isnothing(read_next(r)) || fail("HMM file ", r.path, " does not contain just one HMM")
     return hmm
 end
 
@@ -306,7 +289,7 @@ function read_probabilities!(r::HMMReader, p::AbstractVector{Float32})
     return p
 end
 
-function next_hmm!(r::HMMReader)
+function read_next(r::HMMReader)
     isnothing(binary_hmm_version(r.bytes, r.pos)) || return next_binary_hmm!(r)
     next_line!(r) || return nothing
     tag = next_token!(r)
@@ -314,80 +297,9 @@ function next_hmm!(r::HMMReader)
     tag == "HMMER2.0" && return read_hmmer2!(r)
     isnothing(m) && format_error(r, "format tag is '", tag, "', expected HMMER2.0 or one of HMMER3/a to HMMER3/f")
     version = only(m[1])
-
-    header = ProfileHMM(0, AMINO)
-    abc = nothing
-    M = 0
-    ev = fill(NaN32, 6)
-    flags = Dict{String,Bool}()
-    cutoffs = Dict{String,NTuple{2,Float32}}()
-    while true
-        require_line!(r)
-        tag = next_token!(r)
-        if tag == "NAME"
-            header.name = require_token!(r, "name")
-        elseif tag == "ACC"
-            header.acc = require_token!(r, "accession")
-        elseif tag == "DESC"
-            header.desc = String(rstrip(rest_of_line!(r)))
-        elseif tag == "LENG"
-            M = require_number!(Int, r, "model length")
-            M > 0 || format_error(r, "invalid model length ", M)
-        elseif tag == "MAXL" && version >= 'c'
-            header.max_length = require_number!(Int, r, "maximum length")
-        elseif tag == "ALPH"
-            name = require_token!(r, "alphabet")
-            abc = alphabet_from_name(name)
-            isnothing(abc) && format_error(r, "unsupported alphabet ", name)
-            check_alphabet!(r, abc)
-        elseif tag in ("RF", "MM", "CONS", "CS", "MAP")
-            flags[tag] = read_flag!(r, tag)
-        elseif tag == "DATE"
-            header.date = rest_of_line!(r)
-        elseif tag == "COM"
-            require_token!(r, "command number")
-            log_command!(header, rest_of_line!(r))
-        elseif tag == "NSEQ"
-            header.nseq = require_number!(Int, r, "number of sequences")
-        elseif tag == "EFFN"
-            header.eff_nseq = require_number!(Float64, r, "effective number of sequences")
-            header.eff_nseq > 0 || format_error(r, "invalid effective number of sequences")
-        elseif tag == "CKSUM"
-            header.checksum = require_number!(Int, r, "checksum") % UInt32
-        elseif tag == "STATS"
-            read_stats!(ev, r, version)
-        elseif tag in ("GA", "TC", "NC")
-            isnothing(abc) && format_error(r, tag, " line precedes ALPH line")
-            c1 = require_number!(Float64, r, "score threshold")
-            c2 = isnucleic(abc) ? c1 : require_number!(Float64, r, "score threshold")
-            cutoffs[tag] = (c1, c2)
-        elseif tag == "HMM"
-            break
-        end # unknown tags are ignored, as in HMMER
-    end
-    isempty(header.name) && format_error(r, "no NAME found for HMM")
-    M > 0 || format_error(r, "no LENG found for HMM")
-    isnothing(abc) && format_error(r, "no ALPH found for HMM")
-    if !all(isnan, ev)
-        any(isnan, ev) && format_error(r, "missing one or more STATS parameter lines")
-        header.evparam = Tuple(ev)
-    end
-
-    hmm = ProfileHMM(M, abc)
+    hmm, _ = read_header!(r, version)
+    (; M, abc) = hmm
     hmm.match[1, 1] = 1 # node 0 is not used, but is still a distribution
-    for field in (:name, :acc, :desc, :max_length, :date, :comlog, :nseq, :eff_nseq, :checksum, :evparam)
-        setfield!(hmm, field, getfield(header, field))
-    end
-    hmm.ga = get(cutoffs, "GA", nothing)
-    hmm.tc = get(cutoffs, "TC", nothing)
-    hmm.nc = get(cutoffs, "NC", nothing)
-    has(f) = get(flags, f, false)
-    blank() = fill(UInt8('-'), M)
-    has("RF") && (hmm.rf = blank())
-    has("MM") && version >= 'f' && (hmm.mm = blank())
-    has("CONS") && version >= 'e' && (hmm.consensus = blank())
-    has("CS") && (hmm.cs = blank())
-    has("MAP") && (hmm.map = zeros(Int, M))
 
     require_line!(r) # column headings of the transitions
     require_line!(r)
@@ -426,6 +338,84 @@ function next_hmm!(r::HMMReader)
     return hmm
 end
 
+"""
+Read the lines before the parameters of a model, in the given version of the format: from `a` to `f`,
+or `2` for HMMER2. Returns the model with what they say, and the background of HMMER2 models.
+"""
+function read_header!(r::HMMReader, version::Char)
+    hmmer2 = version == '2'
+    fields = Dict{Symbol,Any}()
+    abc, M = nothing, 0
+    ev = fill(NaN32, 6)
+    null = Float32[]
+    annotated = Symbol[]
+    score_threshold() = require_number!(Float64, r, "score threshold")
+    while true
+        require_line!(r)
+        tag = next_token!(r)
+        if tag == "NAME"
+            fields[:name] = require_token!(r, "name")
+        elseif tag == "ACC"
+            fields[:acc] = require_token!(r, "accession")
+        elseif tag == "DESC"
+            desc = rest_of_line!(r)
+            fields[:desc] = hmmer2 ? desc : String(rstrip(desc))
+        elseif tag == "LENG"
+            M = require_number!(Int, r, "model length")
+            M > 0 || format_error(r, "invalid model length ", M)
+        elseif tag == "MAXL" && version >= 'c'
+            fields[:max_length] = require_number!(Int, r, "maximum length")
+        elseif tag == "ALPH"
+            name = require_token!(r, "alphabet")
+            abc = hmmer2 ? get(HMMER2_ALPHABETS, lowercase(name), nothing) : alphabet_from_name(name)
+            isnothing(abc) && format_error(r, "unsupported alphabet ", name)
+            check_alphabet!(r, abc)
+        elseif haskey(ANNOTATION_TAGS, tag)
+            field, since = ANNOTATION_TAGS[tag]
+            read_flag!(r, tag) && version >= since && push!(annotated, field)
+        elseif tag == "DATE"
+            fields[:date] = rest_of_line!(r)
+        elseif tag == "COM"
+            hmmer2 || require_token!(r, "command number")
+            line = rest_of_line!(r)
+            fields[:comlog] = haskey(fields, :comlog) ? string(fields[:comlog], '\n', line) : line
+        elseif tag == "NSEQ"
+            fields[:nseq] = require_number!(Int, r, "number of sequences")
+        elseif tag == "EFFN" && !hmmer2
+            fields[:eff_nseq] = require_number!(Float64, r, "effective number of sequences")
+            fields[:eff_nseq] > 0 || format_error(r, "invalid effective number of sequences")
+        elseif tag == "CKSUM" && !hmmer2
+            fields[:checksum] = require_number!(Int, r, "checksum") % UInt32
+        elseif tag == "STATS" && !hmmer2
+            read_stats!(ev, r, version)
+        elseif tag in ("GA", "TC", "NC")
+            isnothing(abc) && !hmmer2 && format_error(r, tag, " line precedes ALPH line")
+            c = score_threshold()
+            fields[Symbol(lowercase(tag))] = (c, !hmmer2 && isnucleic(abc) ? c : score_threshold())
+        elseif tag == "NULE" && hmmer2
+            isnothing(abc) && format_error(r, "ALPH must precede NULE in HMMER2 save files")
+            null = [read_hmmer2_score!(r, Float32(1 / abc.K)) for _ in 1:(abc.K)]
+        elseif tag == "HMM"
+            break
+        end # unknown tags are ignored, as in HMMER
+    end
+    isempty(get(fields, :name, "")) && format_error(r, "no NAME found for HMM")
+    M > 0 || format_error(r, "no LENG found for HMM")
+    isnothing(abc) && format_error(r, "no ALPH found for HMM")
+    hmmer2 && isempty(null) && format_error(r, "no NULE found for HMM")
+    if !all(isnan, ev)
+        any(isnan, ev) && format_error(r, "missing one or more STATS parameter lines")
+        fields[:evparam] = Tuple(ev)
+    end
+    for field in annotated
+        fields[field] = field === :map ? zeros(Int, M) : fill(UInt8('-'), M)
+    end
+    return ProfileHMM(M, abc; fields...), null
+end
+
+# The field for each annotation of match states, and the first version of the format that has it
+const ANNOTATION_TAGS = Dict("RF" => (:rf, '2'), "MM" => (:mm, 'f'), "CONS" => (:consensus, 'e'), "CS" => (:cs, '2'), "MAP" => (:map, '2'))
+
 "All models of a file must have the same alphabet."
 function check_alphabet!(r::HMMReader, abc::Alphabet)
     isnothing(r.abc) && (r.abc = abc)
@@ -438,9 +428,6 @@ function read_flag!(r::HMMReader, tag)
     value in ("yes", "no") || format_error(r, tag, " line must say yes or no")
     return value == "yes"
 end
-
-log_command!(hmm::ProfileHMM, line) =
-    hmm.comlog = isnothing(hmm.comlog) ? line : string(hmm.comlog, '\n', line)
 
 function next_binary_hmm!(r::HMMReader)
     c = ByteCursor(r.bytes, r.pos, r.path)
@@ -520,7 +507,7 @@ function fetch_indexed(index::SSIIndex, r::HMMReader, key)
     record = find_record(index, key)
     isnothing(record) && fail("HMM ", key, " not found in SSI index for file ", r.path)
     0 <= record.offset < length(r.bytes) || fail("SSI index ", index.path, " is not for this version of ", r.path)
-    hmm = next_hmm!(HMMReader(r.bytes, r.path, record.offset + 1, record.offset + 1, 0, 0, nothing))
+    hmm = read_next(HMMReader(r.bytes, r.path, record.offset + 1, record.offset + 1, 0, 0, nothing))
     !isnothing(hmm) && has_key(hmm, key) || fail("SSI index ", index.path, " is not for this version of ", r.path)
     return hmm
 end
@@ -535,7 +522,7 @@ function index_hmms(path::AbstractString)
     while true
         # where the next model starts
         offset = something(findnext(!isspace ∘ Char, r.bytes, r.pos), r.pos) - 1
-        hmm = next_hmm!(r)
+        hmm = read_next(r)
         isnothing(hmm) && break
         push!(records, IndexedRecord(hmm.name, 1, offset))
         isnothing(hmm.acc) || push!(aliases, hmm.acc => hmm.name)
