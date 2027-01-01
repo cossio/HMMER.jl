@@ -43,8 +43,7 @@ end
 
 "How a search profile is aligned to sequences."
 function profile_mode(mode::Symbol)
-    mode in (:local, :unilocal, :glocal, :uniglocal) ||
-        throw(ArgumentError("mode must be :local, :unilocal, :glocal or :uniglocal, not $(repr(mode))"))
+    check_choice(mode, :mode, (:local, :unilocal, :glocal, :uniglocal))
     return (islocal=mode in (:local, :unilocal), multihit=mode in (:local, :glocal))
 end
 

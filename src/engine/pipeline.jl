@@ -51,16 +51,14 @@ function SearchOptions(;
     cut_ga::Bool=false, cut_nc::Bool=false, cut_tc::Bool=false, Z=nothing, domZ=nothing,
     max::Bool=false, F1=nothing, F2=nothing, F3=nothing, nobias::Bool=false, nonull2::Bool=false, seed::Integer=42,
 )
-    exclusive(options) = count(x -> !(isnothing(last(x)) || last(x) === false), options) <= 1 ||
-        throw(ArgumentError("these options are mutually exclusive: " * join(map(first, options), ", ")))
-    cuts = (:cut_ga => cut_ga, :cut_nc => cut_nc, :cut_tc => cut_tc)
-    for thresholds in ((:E => E, :T => T), (:domE => domE, :domT => domT), (:incE => incE, :incT => incT), (:incdomE => incdomE, :incdomT => incdomT))
-        exclusive((thresholds..., cuts...))
+    for thresholds in ((; E, T), (; domE, domT), (; incE, incT), (; incdomE, incdomT))
+        exclusive(; thresholds..., cut_ga, cut_nc, cut_tc)
     end
-    foreach(option -> exclusive((:max => max, option)), (:F1 => F1, :F2 => F2, :F3 => F3, :nobias => nobias))
-    all(x -> isnothing(x) || x > 0, (E, domE, incE, incdomE, Z, domZ)) ||
-        throw(ArgumentError("E-value thresholds, Z and domZ must be positive"))
-    0 <= seed <= typemax(Int32) || throw(ArgumentError("seed must be between 0 and $(typemax(Int32))"))
+    foreach(option -> exclusive(; max, option...), ((; F1), (; F2), (; F3), (; nobias)))
+    for (name, x) in pairs((; E, domE, incE, incdomE, Z, domZ))
+        check_option(isnothing(x) || x > 0, name, "positive")
+    end
+    check_option(0 <= seed <= typemax(Int32), :seed, "between 0 and $(typemax(Int32))")
     pass(F, default) = max ? 1.0 : min(1.0, something(F, default))
     return SearchOptions(
         something(E, DEFAULT_E), T, something(domE, DEFAULT_E), domT,

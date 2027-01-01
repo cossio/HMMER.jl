@@ -16,12 +16,11 @@ function SimulationOptions(;
     n::Integer=1000, L::Integer=100, algorithm::Symbol=:viterbi, mode::Symbol=:local, fast::Bool=false,
     nu::Real=2.0, length_model::Bool=true, background::Symbol=:standard,
 )
-    check(ok, name, what) = ok || throw(ArgumentError("`$name` must be $what"))
-    check(n > 0, :n, "positive")
-    check(L > 0, :L, "positive")
-    check(algorithm in (:viterbi, :forward, :hybrid, :msv), :algorithm, ":viterbi, :forward, :hybrid or :msv")
-    check(background in (:standard, :uniform, :composition), :background, ":standard, :uniform or :composition")
-    check(nu >= 1, :nu, "at least 1")
+    check_option(n > 0, :n, "positive")
+    check_option(L > 0, :L, "positive")
+    check_choice(algorithm, :algorithm, (:viterbi, :forward, :hybrid, :msv))
+    check_choice(background, :background, (:standard, :uniform, :composition))
+    check_option(nu >= 1, :nu, "at least 1")
     (; islocal) = profile_mode(mode)
     if fast
         algorithm === :hybrid && throw(ArgumentError("there is no fast implementation of the hybrid algorithm"))

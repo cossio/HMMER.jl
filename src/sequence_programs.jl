@@ -152,7 +152,7 @@ function jackhmmer(
     inclusion, others = take_options(for_search, (:incE, :incT, :incdomE, :incdomT))
     search_options = SearchOptions(; round_inclusion(; inclusion...)..., others...)
     model_options = build_options(; hand=true, formodel..., calibration..., search_options.seed)
-    N > 0 || throw(ArgumentError("`N` must be positive"))
+    check_option(N > 0, :N, "positive")
     input_name(seqdb) == "-" && fail("jackhmmer cannot read <seqdb> from stdin stream") # as it is read many times
     system = ScoreSystem(AMINO; forscores...)
     queries = read_queries(seqfile, qformat)

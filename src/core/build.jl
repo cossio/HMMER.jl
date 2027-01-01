@@ -40,24 +40,20 @@ function BuildOptions(;
     seed::Integer=42, EmL::Integer=200, EmN::Integer=200, EvL::Integer=200, EvN::Integer=200,
     EfL::Integer=100, EfN::Integer=200, Eft::Real=0.04,
 )
-    check(ok, name, what) = ok || throw(ArgumentError("`$name` must be $what"))
-    one_of(x, name, choices) = check(x in choices, name, "one of " * join(repr.(choices), ", "))
-    fraction(x, name) = check(0 <= x <= 1, name, "between 0 and 1")
-    one_of(columns, :columns, (:fast, :hand))
-    one_of(weights, :weights, (:pb, :gsc, :blosum, :none))
-    one_of(prior, :prior, (:dirichlet, :laplace, :none))
-    neff isa Symbol ? one_of(neff, :neff, (:entropy, :clusters, :none)) : check(neff >= 0, :neff, "positive")
-    foreach(fraction, (symfrac, fragthresh, wid, eid, w_beta), (:symfrac, :fragthresh, :wid, :eid, :w_beta))
-    check(isnothing(ere) || ere > 0, :ere, "positive")
-    check(esigma > 0, :esigma, "positive")
-    check(isnothing(popen) || 0 <= popen < 0.5, :popen, "at least 0 and less than 0.5")
-    check(isnothing(pextend) || 0 <= pextend < 1, :pextend, "at least 0 and less than 1")
-    check(isnothing(maxinsertlen) || maxinsertlen >= 5, :maxinsertlen, "at least 5")
-    check(0 <= seed <= typemax(UInt32), :seed, "at least 0, and fit in 32 bits")
-    for (n, name) in ((EmL, :EmL), (EmN, :EmN), (EvL, :EvL), (EvN, :EvN), (EfL, :EfL), (EfN, :EfN))
-        check(n > 0, name, "positive")
+    check_choice(columns, :columns, (:fast, :hand))
+    check_choice(weights, :weights, (:pb, :gsc, :blosum, :none))
+    check_choice(prior, :prior, (:dirichlet, :laplace, :none))
+    neff isa Symbol ? check_choice(neff, :neff, (:entropy, :clusters, :none)) : check_option(neff >= 0, :neff, "positive")
+    foreach(check_fraction, (symfrac, fragthresh, wid, eid, w_beta), (:symfrac, :fragthresh, :wid, :eid, :w_beta))
+    check_option(isnothing(ere) || ere > 0, :ere, "positive")
+    check_option(esigma > 0, :esigma, "positive")
+    check_gap_probabilities(popen, pextend)
+    check_option(isnothing(maxinsertlen) || maxinsertlen >= 5, :maxinsertlen, "at least 5")
+    check_option(0 <= seed <= typemax(UInt32), :seed, "at least 0, and fit in 32 bits")
+    for (name, n) in pairs((; EmL, EmN, EvL, EvN, EfL, EfN))
+        check_option(n > 0, name, "positive")
     end
-    check(0 < Eft < 1, :Eft, "between 0 and 1")
+    check_option(0 < Eft < 1, :Eft, "between 0 and 1")
     return BuildOptions(
         columns, symfrac, Float32(fragthresh), weights, wid, neff, ere, esigma, eid, prior, popen, pextend,
         maxinsertlen, w_beta, w_length, (; seed, EmL, EmN, EvL, EvN, EfL, EfN, Eft),

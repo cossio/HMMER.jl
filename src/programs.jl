@@ -37,8 +37,8 @@ end
 
 "Options for the text output, as [`write_results`](@ref) takes them, from those of the programs."
 function text_options(; acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing)
-    notextw && !isnothing(textw) && throw(ArgumentError("these options are mutually exclusive: notextw, textw"))
-    isnothing(textw) || textw >= TEXT_WIDTH || throw(ArgumentError("textw must be at least $TEXT_WIDTH"))
+    exclusive(; notextw, textw)
+    check_option(isnothing(textw) || textw >= TEXT_WIDTH, :textw, "at least $TEXT_WIDTH")
     return (; acc, noali, textw=notextw ? nothing : something(textw, TEXT_WIDTH))
 end
 
@@ -174,7 +174,7 @@ function build_options(;
 )
     exclusive(; fast, hand)
     exclusive(; wpb, wgsc, wblosum, wnone)
-    exclusive(; eent, eclust, enone, eset=!isnothing(eset))
+    exclusive(; eent, eclust, enone, eset)
     exclusive(; pnone, plaplace)
     requires(!hand || isnothing(symfrac), "`symfrac`", :fast)
     requires(wblosum || isnothing(wid), "`wid`", :wblosum)
@@ -188,15 +188,6 @@ function build_options(;
         given...,
     )
 end
-
-"Check that at most one of the flags is set."
-function exclusive(; flags...)
-    count(values(values(flags))) <= 1 ||
-        throw(ArgumentError(join(("`$name`" for name in keys(flags)), ", ", " and ") * " are mutually exclusive"))
-end
-
-"Check a condition for using an option: that `flag` is set."
-requires(ok::Bool, what, flag) = ok || throw(ArgumentError("$what requires `$flag=true`"))
 
 "The alphabet asserted by flags, or `nothing`."
 function asserted_alphabet(amino::Bool, dna::Bool, rna::Bool)
@@ -313,7 +304,7 @@ function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::B
                   singlemx::Bool=false, mx=nothing, mxfile=nothing, flags...)
     started = time()
     options = build_options(; flags...)
-    isnothing(mx) || isnothing(mxfile) || throw(ArgumentError("`mx` and `mxfile` are mutually exclusive"))
+    exclusive(; mx, mxfile)
     abc = something(asserted_alphabet(amino, dna, rna), :guess)
     msas = MSAReader(msafile; format=informat, abc)
     threads = thread_count(cpu)
@@ -651,15 +642,14 @@ function hmmemit(
     var"local"::Bool=false, unilocal::Bool=false, glocal::Bool=false, uniglocal::Bool=false, seed=0,
 )
     exclusive(; a, c, C, p)
-    exclusive(; N=!isnothing(N), c, C)
+    exclusive(; N, c, C)
     exclusive(; var"local", unilocal, glocal, uniglocal)
     requires(p || !(var"local" || unilocal || glocal || uniglocal) && isnothing(L), "the mode and length of the profile", :p)
     requires(C || isnothing(minl) && isnothing(minu), "`minl` and `minu`", :C)
     n = something(N, 1)
-    n > 0 || throw(ArgumentError("N must be positive"))
-    for (name, x) in (("minl", minl), ("minu", minu))
-        isnothing(x) || 0 <= x <= 1 || throw(ArgumentError("$name must be between 0 and 1"))
-    end
+    check_option(n > 0, :N, "positive")
+    check_fraction(minl, :minl)
+    check_fraction(minu, :minu)
     mode = unilocal ? :unilocal : glocal ? :glocal : uniglocal ? :uniglocal : :local
     rng = KnuthRNG(seed)
     return with_output_files(:o) do files, _
@@ -694,7 +684,7 @@ Keyword arguments mirror the command-line options of the `hmmconvert` program:
 """
 function hmmconvert(hmmfile; a::Bool=false, b::Bool=false, var"2"::Bool=false, outfmt=nothing)
     exclusive(; a, b, var"2")
-    exclusive(; var"2", outfmt=!isnothing(outfmt))
+    exclusive(; var"2", outfmt)
     format = var"2" ? "2" : something(outfmt, "3/f")
     return with_output_files((files, _) -> write_hmm(files.o, HMMReader(hmmfile); format, binary=b), :o)
 end
@@ -936,7 +926,7 @@ function hmmsim(
     exclusive(; bgflat, bgcomp)
     requires(msv || isnothing(nu), "`nu`", :msv)
     a && exclusive(; a, fwd, hyb, msv, fast)
-    N >= 10 || throw(ArgumentError("`N` must be at least 10"))
+    check_option(N >= 10, :N, "at least 10")
     options = SimulationOptions(;
         n=N, L, fast, algorithm=fwd ? :forward : hyb ? :hybrid : msv ? :msv : :viterbi,
         mode=sw ? :unilocal : ls ? :glocal : s ? :uniglocal : :local, nu=something(nu, 2.0),
@@ -975,7 +965,7 @@ end
 "Fractions of the best scores to fit."
 function tail_masses(tmin::Real, tmax::Real, tpoints::Integer, linear::Bool)
     0 < tmin <= tmax <= 1 || throw(ArgumentError("`tmin` and `tmax` must be between 0 and 1, in increasing order"))
-    tpoints > 0 || throw(ArgumentError("`tpoints` must be positive"))
+    check_option(tpoints > 0, :tpoints, "positive")
     masses = [Float64(tmin)]
     tpoints == 1 && return masses
     step = linear ? (tmax - tmin) / (tpoints - 1) : exp(log(tmax / tmin) / (tpoints - 1))
