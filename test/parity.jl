@@ -13,13 +13,14 @@ const EXACT = Sys.islinux() && Sys.ARCH === :x86_64
 const VARIABLE = ["# CPU", "# Mc/sec", "# Date", "# Option", "# output", "# processed", "# Alignment of", "# MSA of", "# per-", "DATE"]
 relevant_lines(path) = filter(l -> !any(p -> startswith(l, p), VARIABLE), readlines(path))
 
+const MAX_Z = 100_000 # in the searches below
 function similar_tokens(a, b)
     a == b && return true
     x, y = tryparse(Float64, a), tryparse(Float64, b)
     (isnothing(x) || isnothing(y)) && return false
-    # C HMMER takes numbers below the normal range as zero on x86-64, as this package does
-    # everywhere, but not on ARM
-    abs(x) < floatmin(Float64) && abs(y) < floatmin(Float64) && return true
+    # C HMMER takes P-values below the normal range as zero on x86-64, as this package does
+    # everywhere, but not on ARM. They are multiplied by the number of sequences, at most MAX_Z.
+    x == 0 && 0 < y < floatmin(Float64) * MAX_Z && return true
     # coordinates, counts and lengths must be the same
     isnothing(tryparse(Int, a)) || isnothing(tryparse(Int, b)) || return false
     # a difference of 0.1 bits in a score is one of 7% in its E-value
@@ -127,7 +128,7 @@ end
     alphabet = collect(name == "MADE1" ? "ACGT" : "ACDEFGHIKLMNPQRSTVWY")
     difficult = difficult_sequences(data("$name.sto"), alphabet, 300)
     compare_search(hmmfile, difficult; cpu=1)
-    compare_search(hmmfile, difficult; Z=100000, E=1.0e-5, cpu=1)
+    compare_search(hmmfile, difficult; Z=MAX_Z, E=1.0e-5, cpu=1)
     if name != "MADE1"
         compare_search(hmmfile, data("globins45.fa"); cpu=1)
         compare_search(hmmfile, data("7LESS_DROME"); cpu=1)
