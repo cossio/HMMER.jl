@@ -16,6 +16,7 @@ HMMER.jl is now a port of HMMER 3.4 to Julia, instead of a wrapper of its binari
 ### Added
 
 - Functions that work with Julia objects instead of files: `build`, `search`, `align`, `fetch_hmm`, and functions to read and write profiles, alignments and sequences.
+- `build` also makes models of single sequences, from a score matrix, as `phmmer` does.
 
 ## 1.5.1
 

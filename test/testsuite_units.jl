@@ -512,3 +512,15 @@ end
     @test lambda ≈ 0.4 rtol = 0.03
     @test HMMER.gumbel_fit_mu(x, 0.4) ≈ -20 rtol = 0.01
 end
+
+@testset "seqmodel: normalization" begin
+    isnormalized(p) = all(≈(1; atol=1.0e-4), sum(p; dims=1))
+    for abc in (AMINO, DNA), (name, scores) in HMMER.SCORE_MATRICES
+        size(scores, 1) == abc.K || continue
+        residues = filter(x -> HMMER.isresidue(abc, x), UInt8(0):UInt8(abc.Kp - 1))
+        hmm = HMMER.sequence_model(HMMER.Sequence("test", residues, abc), HMMER.ScoreSystem(abc; popen=0.1, mx=name))
+        @test isnormalized(hmm.match)
+        @test isnormalized(hmm.insert)
+        @test all(rows -> isnormalized(hmm.transitions[rows, :]), (1:3, 4:5, 6:7))
+    end
+end

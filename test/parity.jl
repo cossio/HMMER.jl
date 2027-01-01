@@ -70,6 +70,23 @@ end
     @test same_output(built.o, tmp("output"))
 end
 
+@testset "models of single sequences" begin
+    residues = "ACDEFGHIKLMNPQRSTVWYBJZOUXWCCCXWWWUHHHOC"
+    matrices = filter(!=("DNA1"), collect(keys(HMMER.SCORE_MATRICES)))
+    examples = [
+        residues => (; popen=0.1, pextend=0.7), "W" => (;), "X" => (;),
+        residues => (; mxfile=data("testsuite/formats.BLOSUM62")), (residues => (; mx) for mx in matrices)...,
+    ]
+    for (residues, options) in examples
+        sq = HMMER.Sequence("query", residues)
+        open(io -> HMMER.write_fasta(io, sq), tmp("query.fa"), "w")
+        flags = collect(Iterators.flatten(("--$k", string(v)) for (k, v) in pairs(options)))
+        silently(`$(HMMER_jll.jackhmmer()) $flags -N 1 --chkhmm $(tmp("round")) $(tmp("query.fa")) $(tmp("query.fa"))`)
+        HMMER.write_hmm(tmp("single"), HMMER.build(sq; options...))
+        @test same_output(tmp("single"), tmp("round-1.hmm"))
+    end
+end
+
 @testset "hmmfetch" begin
     several = tmp("several.hmm")
     write(several, join(read(path, String) for (_, path) in MODELS[1:2]))
