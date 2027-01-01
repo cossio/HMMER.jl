@@ -16,12 +16,12 @@ function pairwise_identity(abc::Alphabet, a::Vector{UInt8}, b::Vector{UInt8})
     return len == 0 ? 0.0 : identical / len
 end
 
-"Cluster of each sequence, by single linkage of those at least `maxid` identical, and the number of clusters."
-function single_linkage(msa::MSA, maxid::Float64)
-    unassigned = collect(nseq(msa):-1:1)
-    cluster = zeros(Int, nseq(msa))
-    n = 0
+"Cluster of each item, by single linkage of those that are `linked`, which must be symmetric, and the number of clusters."
+function single_linkage(linked, items::Vector)
+    cluster = zeros(Int, length(items))
+    unassigned = collect(length(items):-1:1)
     stack = Int[]
+    n = 0
     while !isempty(unassigned)
         n += 1
         push!(stack, pop!(unassigned))
@@ -30,7 +30,7 @@ function single_linkage(msa::MSA, maxid::Float64)
             cluster[v] = n
             for i in length(unassigned):-1:1
                 w = unassigned[i]
-                pairwise_identity(msa.abc, msa.rows[v], msa.rows[w]) >= maxid || continue
+                linked(items[v], items[w]) || continue
                 unassigned[i] = unassigned[end]
                 pop!(unassigned)
                 push!(stack, w)
@@ -39,6 +39,9 @@ function single_linkage(msa::MSA, maxid::Float64)
     end
     return cluster, n
 end
+
+"The same for the sequences of an alignment that are at least `maxid` identical."
+single_linkage(msa::MSA, maxid::Float64) = single_linkage((a, b) -> pairwise_identity(msa.abc, a, b) >= maxid, msa.rows)
 
 """
 A rooted binary tree. Node 1 is the root, and children come after their parents. A child `c`

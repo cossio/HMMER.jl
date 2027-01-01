@@ -2,10 +2,9 @@
 
 "Settings of the model of a single sequence, as the programs print them."
 function write_score_system_settings(io::IO, options)
-    fixed(name, default) = (x = given(options, name, default); isnothing(x) ? nothing : @sprintf("%f", x))
     write_settings(io, 35, (
-        "gap open probability" => fixed(:popen, 0.02),
-        "gap extend probability" => fixed(:pextend, 0.4),
+        "gap open probability" => maybe(six_decimals, given(options, :popen, 0.02)),
+        "gap extend probability" => maybe(six_decimals, given(options, :pextend, 0.4)),
         "subst score matrix (built-in)" => given(options, :mx, "BLOSUM62"),
         "subst score matrix (file)" => given(options, :mxfile),
     ))
@@ -22,7 +21,7 @@ function write_calibration_settings(io::IO, options)
         "seq number, Vit Gumbel mu fit" => used(:EvN),
         "seq length, Fwd exp tau fit" => used(:EfL),
         "seq number, Fwd exp tau fit" => used(:EfN),
-        "tail mass for Fwd exp tau fit" => isnothing(used(:Eft)) ? nothing : @sprintf("%f", used(:Eft)),
+        "tail mass for Fwd exp tau fit" => maybe(six_decimals, used(:Eft)),
     ))
 end
 
@@ -87,18 +86,19 @@ function phmmer(
     check_standard_input(seqfile, seqdb)
     queries = read_queries(seqfile, qformat)
     database = open_database(SequenceFile(seqdb, tformat), AMINO)
-    threads = max(1, something(cpu, Threads.nthreads()))
-    query_name, target_name = input_name(seqfile), input_name(seqdb)
-    paths = with_output_files(5) do files, io, alignment, tblout, domtblout, pfamtblout
+    threads = thread_count(cpu)
+    query, target = input_name(seqfile), input_name(seqdb)
+    return with_output_files(:o, :A, :tblout, :domtblout, :pfamtblout) do files, paths
+        io = files.o
         write_banner(io, "phmmer", "search a protein sequence against a protein database")
         write_settings(io, 35, (
-            "query sequence file" => query_name,
-            "target sequence database" => target_name,
-            "output directed to file" => files[1],
-            "MSA of hits saved to file" => files[2],
-            "per-seq hits tabular output" => files[3],
-            "per-dom hits tabular output" => files[4],
-            "pfam-style tabular hit output" => files[5],
+            "query sequence file" => query,
+            "target sequence database" => target,
+            "output directed to file" => paths.o,
+            "MSA of hits saved to file" => paths.A,
+            "per-seq hits tabular output" => paths.tblout,
+            "per-dom hits tabular output" => paths.domtblout,
+            "pfam-style tabular hit output" => paths.pfamtblout,
         ))
         write_text_settings(io, text)
         write_score_system_settings(io, forscores)
@@ -109,22 +109,10 @@ function phmmer(
         write_scoring_settings(io, sizes)
         write_input_settings(io, qformat, tformat, cpu)
         print(io, RULE, "\n\n")
-        header = true
-        search(sequence_queries(queries, system, model_calibration, threads), database, search_options, threads) do result
-            write_results(io, result; text...)
-            write_hits_alignment(io, alignment, MSA(result), text, files[2])
-            write_target_table(tblout, result; header)
-            write_domain_table(domtblout, result; header)
-            write_pfam_table(pfamtblout, result)
-            header = false
-        end
-        println(io, "[ok]")
-        outputs = (:o, :A, :tblout, :domtblout, :pfamtblout) .=> files
-        command = command_line("phmmer", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., pairs((; qformat, tformat, cpu))...), query_name, target_name)
-        foreach(table -> write_table_tail(table, "phmmer", "SEARCH", query_name, target_name, command), (tblout, domtblout, pfamtblout))
+        searched = sequence_queries(queries, system, model_calibration, threads)
+        write_reports(f -> search(f, searched, database, search_options, threads), files, paths, text)
+        finish_reports(files, "phmmer", query, target, paths, (; acc, noali, notextw, textw), options, (; qformat, tformat, cpu))
     end
-    o, A, tblout, domtblout, pfamtblout = paths
-    return (; o, A, tblout, domtblout, pfamtblout)
 end
 
 """
@@ -164,13 +152,12 @@ function jackhmmer(
     inclusion, others = take_options(for_search, (:incE, :incT, :incdomE, :incdomT))
     search_options = SearchOptions(; round_inclusion(; inclusion...)..., others...)
     model_options = build_options(; hand=true, formodel..., calibration..., search_options.seed)
-    N > 0 || throw(ArgumentError("`N` must be positive"))
+    check_option(N > 0, :N, "positive")
     input_name(seqdb) == "-" && fail("jackhmmer cannot read <seqdb> from stdin stream") # as it is read many times
     system = ScoreSystem(AMINO; forscores...)
     queries = read_queries(seqfile, qformat)
     database = open_database(SequenceFile(seqdb, tformat), AMINO)
-    threads = max(1, something(cpu, Threads.nthreads()))
-    query_name, target_name = input_name(seqfile), input_name(seqdb)
+    threads = thread_count(cpu)
     checkpoints = Set{String}()
     "Write to the checkpoint file of a round, which has the results of all queries."
     function checkpoint(write, prefix, iteration, suffix)
@@ -179,18 +166,20 @@ function jackhmmer(
         open(write, path, path in checkpoints ? "a" : "w")
         push!(checkpoints, path)
     end
-    paths = with_output_files(4) do files, io, alignment, tblout, domtblout
+    query, target = input_name(seqfile), input_name(seqdb)
+    return with_output_files(:o, :A, :tblout, :domtblout) do files, paths
+        io = files.o
         write_banner(io, "jackhmmer", "iteratively search a protein sequence against a protein database")
         write_settings(io, 35, (
-            "query sequence file" => query_name,
-            "target sequence database" => target_name,
+            "query sequence file" => query,
+            "target sequence database" => target,
             "maximum iterations set to" => N == 5 ? nothing : N,
-            "output directed to file" => files[1],
-            "MSA of hits saved to file" => files[2],
-            "per-seq hits tabular output" => files[3],
-            "per-dom hits tabular output" => files[4],
-            "HMM checkpoint files output" => isnothing(chkhmm) ? nothing : "$chkhmm-<i>.hmm",
-            "MSA checkpoint files output" => isnothing(chkali) ? nothing : "$chkali-<i>.sto",
+            "output directed to file" => paths.o,
+            "MSA of hits saved to file" => paths.A,
+            "per-seq hits tabular output" => paths.tblout,
+            "per-dom hits tabular output" => paths.domtblout,
+            "HMM checkpoint files output" => maybe(x -> "$x-<i>.hmm", chkhmm),
+            "MSA checkpoint files output" => maybe(x -> "$x-<i>.sto", chkali),
         ))
         write_text_settings(io, text)
         write_score_system_settings(io, forscores)
@@ -201,9 +190,9 @@ function jackhmmer(
         write_input_settings(io, qformat, tformat, cpu)
         print(io, RULE, "\n\n")
         header = true
-        for query in queries
+        for sequence in queries
             last = nothing
-            search_iteratively(query, database, system, model_options, search_options, N, threads) do round
+            search_iteratively(sequence, database, system, model_options, search_options, N, threads) do round
                 (; result, msa, iteration) = round
                 isnothing(last) ? (write_query(io, result.query); println(io)) : write_round_header(io, round, last)
                 checkpoint(file -> write_hmm(file, round.hmm), chkhmm, iteration, ".hmm")
@@ -212,20 +201,15 @@ function jackhmmer(
                 write_round_summary(io, round, isnothing(last) ? 1 : nseq(last.msa), N)
                 last = round
             end
-            write_target_table(tblout, last.result; header)
-            write_domain_table(domtblout, last.result; header)
+            write_target_table(files.tblout, last.result; header)
+            write_domain_table(files.domtblout, last.result; header)
             header = false
-            write_hits_alignment(io, alignment, last.msa, text, files[2])
+            write_hits_alignment(io, files.A, last.msa, text, paths.A)
             println(io, "//")
         end
-        println(io, "[ok]")
-        outputs = (:o, :A, :tblout, :domtblout) .=> files
-        given_options = (pairs((; N=N == 5 ? nothing : N))..., outputs..., pairs((; chkhmm, chkali, acc, noali, notextw, textw))..., options..., pairs((; qformat, tformat, cpu))...)
-        command = command_line("jackhmmer", given_options, query_name, target_name)
-        foreach(table -> write_table_tail(table, "jackhmmer", "SEARCH", query_name, target_name, command), (tblout, domtblout))
+        finish_reports(files, "jackhmmer", query, target, (; N=N == 5 ? nothing : N), paths,
+            (; chkhmm, chkali, acc, noali, notextw, textw), options, (; qformat, tformat, cpu))
     end
-    o, A, tblout, domtblout = paths
-    return (; o, A, tblout, domtblout)
 end
 
 # options of `hmmbuild` that `jackhmmer` has too

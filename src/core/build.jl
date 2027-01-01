@@ -40,24 +40,20 @@ function BuildOptions(;
     seed::Integer=42, EmL::Integer=200, EmN::Integer=200, EvL::Integer=200, EvN::Integer=200,
     EfL::Integer=100, EfN::Integer=200, Eft::Real=0.04,
 )
-    check(ok, name, what) = ok || throw(ArgumentError("`$name` must be $what"))
-    one_of(x, name, choices) = check(x in choices, name, "one of " * join(repr.(choices), ", "))
-    fraction(x, name) = check(0 <= x <= 1, name, "between 0 and 1")
-    one_of(columns, :columns, (:fast, :hand))
-    one_of(weights, :weights, (:pb, :gsc, :blosum, :none))
-    one_of(prior, :prior, (:dirichlet, :laplace, :none))
-    neff isa Symbol ? one_of(neff, :neff, (:entropy, :clusters, :none)) : check(neff >= 0, :neff, "positive")
-    foreach(fraction, (symfrac, fragthresh, wid, eid, w_beta), (:symfrac, :fragthresh, :wid, :eid, :w_beta))
-    check(isnothing(ere) || ere > 0, :ere, "positive")
-    check(esigma > 0, :esigma, "positive")
-    check(isnothing(popen) || 0 <= popen < 0.5, :popen, "at least 0 and less than 0.5")
-    check(isnothing(pextend) || 0 <= pextend < 1, :pextend, "at least 0 and less than 1")
-    check(isnothing(maxinsertlen) || maxinsertlen >= 5, :maxinsertlen, "at least 5")
-    check(0 <= seed <= typemax(UInt32), :seed, "at least 0, and fit in 32 bits")
-    for (n, name) in ((EmL, :EmL), (EmN, :EmN), (EvL, :EvL), (EvN, :EvN), (EfL, :EfL), (EfN, :EfN))
-        check(n > 0, name, "positive")
+    check_choice(columns, :columns, (:fast, :hand))
+    check_choice(weights, :weights, (:pb, :gsc, :blosum, :none))
+    check_choice(prior, :prior, (:dirichlet, :laplace, :none))
+    neff isa Symbol ? check_choice(neff, :neff, (:entropy, :clusters, :none)) : check_option(neff >= 0, :neff, "positive")
+    foreach(check_fraction, (symfrac, fragthresh, wid, eid, w_beta), (:symfrac, :fragthresh, :wid, :eid, :w_beta))
+    check_option(isnothing(ere) || ere > 0, :ere, "positive")
+    check_option(esigma > 0, :esigma, "positive")
+    check_gap_probabilities(popen, pextend)
+    check_option(isnothing(maxinsertlen) || maxinsertlen >= 5, :maxinsertlen, "at least 5")
+    check_option(0 <= seed <= typemax(UInt32), :seed, "at least 0, and fit in 32 bits")
+    for (name, n) in pairs((; EmL, EmN, EvL, EvN, EfL, EfN))
+        check_option(n > 0, name, "positive")
     end
-    check(0 < Eft < 1, :Eft, "between 0 and 1")
+    check_option(0 < Eft < 1, :Eft, "between 0 and 1")
     return BuildOptions(
         columns, symfrac, Float32(fragthresh), weights, wid, neff, ere, esigma, eid, prior, popen, pextend,
         maxinsertlen, w_beta, w_length, (; seed, EmL, EmN, EvL, EvN, EfL, EfN, Eft),
@@ -241,10 +237,10 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     hmm.nseq = nseq(msa)
 
     cols = findall(ismatch)
-    pick(a) = isnothing(a) ? nothing : a[cols]
+    pick(a) = maybe(a -> a[cols], a)
     hmm.map = cols
     hmm.rf = pick(msa.rf)
-    hmm.mm = isnothing(msa.mm) ? nothing : replace(msa.mm[cols], UInt8('.') => UInt8('-'))
+    hmm.mm = maybe(mm -> replace(mm[cols], UInt8('.') => UInt8('-')), msa.mm)
     hmm.cs = pick(msa.ss_cons)
     !isnothing(hmm.rf) && UInt8(' ') in hmm.rf && fail("input alignment contains an RF line with spaces")
 
@@ -269,7 +265,7 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     hmm.insert .*= scale
     estimate_parameters!(hmm, prior)
 
-    clean(s) = isnothing(s) ? nothing : String(rstrip(s))
+    clean(s) = maybe(String ∘ rstrip, s)
     hmm.name = clean(msa.name)
     hmm.acc = clean(msa.acc)
     hmm.desc = clean(msa.desc)
@@ -277,16 +273,14 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     set_composition!(hmm)
     set_consensus!(hmm)
     tc1, tc2, ga1, ga2, nc1, nc2 = msa.cutoffs
-    cutoff(a, b) = isnothing(a) ? nothing : (a, something(b, -99999f0))
+    cutoff(a, b) = maybe(a -> (a, something(b, -99999f0)), a)
     hmm.ga = cutoff(ga1, ga2)
     hmm.tc = cutoff(tc1, tc2)
     hmm.nc = cutoff(nc1, nc2)
 
     calibrate!(hmm, bg; options.calibration...)
-    if !isnothing(hmm.mm)
-        for k in 1:(M - 1)
-            hmm.mm[k] == UInt8('m') && (hmm.match[:, k + 1] .= bg.f)
-        end
+    for k in 1:(M - 1)
+        ismasked(hmm, k) && (hmm.match[:, k + 1] .= bg.f)
     end
     set_max_length!(hmm, options)
     hmm.checksum = chksum
@@ -294,13 +288,8 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     return BuildResult(hmm, msa, traces)
 end
 
-function copy_for_editing(msa::MSA)
-    fields = Any[getfield(msa, f) for f in fieldnames(MSA)]
-    new = MSA(fields...)
-    new.rows = copy.(msa.rows)
-    new.weights = copy(msa.weights)
-    return new
-end
+"A copy of an alignment whose rows and weights can be changed."
+copy_for_editing(msa::MSA) = with_fields(msa; rows=copy.(msa.rows), weights=copy(msa.weights))
 
 "The current time in the format of C's `ctime`."
 function c_time(t::DateTime=now())

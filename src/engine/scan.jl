@@ -2,21 +2,32 @@
 
 # Models prepared in memory, or a pressed database
 const ModelDatabase = Union{Vector{SearchProfile},PressedDatabase}
+const DNAModelDatabase = Union{Vector{LongTargetProfile},PressedDatabase}
 
 filter_model(db::Vector{SearchProfile}, i::Int) = db[i]
 filter_model(db::PressedDatabase, i::Int) = PressedModel(db, i)
 full_profile(::Vector{SearchProfile}, p::SearchProfile) = p
 full_profile(db::PressedDatabase, m::PressedModel) = SearchProfile(db, m)
 
-alphabet(db::Vector{SearchProfile}) = first(db).abc
 alphabet(db::PressedDatabase) = db.abc
+alphabet(db::Vector{SearchProfile}) = first(db).abc
+alphabet(db::Vector{LongTargetProfile}) = first(db).p.abc
+
+model_lengths(db::PressedDatabase) = db.lengths
+model_lengths(db::Vector{SearchProfile}) = [p.M for p in db]
+model_lengths(db::Vector{LongTargetProfile}) = [m.p.M for m in db]
+
+"Give a hit the name of the model that it is a match to."
+function name_hit!(h::Hit, hmm::ProfileHMM)
+    h.name, h.acc, h.desc = hmm.name, something(hmm.acc, ""), something(hmm.desc, "")
+    return h
+end
 
 # Blocks are divided by the memory that the MSV filter reads, so that it can stay in the cache
 # while each of several queries goes through it.
 const MODEL_BLOCK_SIZE = 2^19
 function blocks(db::ModelDatabase)
-    lengths = db isa PressedDatabase ? db.lengths : map(p -> p.M, db)
-    bytes = [2 * nsegments(M, PRESSED_LANES) * PRESSED_LANES * alphabet(db).Kp for M in lengths]
+    bytes = [2 * nsegments(M, PRESSED_LANES) * PRESSED_LANES * alphabet(db).Kp for M in model_lengths(db)]
     return blocks_of(length(db), cumsum(bytes), MODEL_BLOCK_SIZE)
 end
 
@@ -28,14 +39,9 @@ function open_models(hmms, threads::Integer)
     hmms = collect(ProfileHMM, hmms)
     isempty(hmms) && fail("there are no models to scan")
     abc = first(hmms).abc
-    for hmm in hmms
-        hmm.abc === abc || fail("models of different alphabets in one search")
-        isnothing(hmm.evparam) && fail("model ", hmm.name, " is not calibrated")
-    end
+    foreach(hmm -> check_searchable(hmm, abc), hmms)
     bg = Background(abc)
-    profiles = Vector{SearchProfile}(undef, length(hmms))
-    parallel_foreach((_, i) -> profiles[i] = SearchProfile(hmms[i], bg), () -> nothing, length(hmms), threads)
-    return profiles
+    return parallel_map(hmm -> SearchProfile(hmm, bg), hmms, threads)
 end
 
 """
@@ -124,15 +130,10 @@ function scan_models!(hits, ws::Workspace, bg::Background, sq::Sequence, db, mod
         msv_sc = GC.@preserve dsq msv_score(m, lm, ws.bytes, pointer(dsq), L)
         passes_msv(m, msv_sc, null_sc, options) || continue
         counts.msv += 1
-        p = profiles[i]
-        if isnothing(p)
-            p = profiles[i] = full_profile(db, m)
-        end
+        p = @something profiles[i] (profiles[i] = full_profile(db, m))
         set_filter!(bg, p.M, p.composition)
         hit = compare_rest!(ws, p, bg, lm, sq, msv_sc, null_sc, i, options, counts)
         isnothing(hit) && continue
-        hmm = p.hmm
-        hit.name, hit.acc, hit.desc = hmm.name, something(hmm.acc, ""), something(hmm.desc, "")
-        push!(hits, hit)
+        push!(hits, name_hit!(hit, p.hmm))
     end
 end

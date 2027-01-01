@@ -124,21 +124,21 @@ end
 A model prepared for searching. It does not depend on the target, so threads can share it;
 the parameters that depend on the length of the target are in [`LengthModel`](@ref).
 """
-struct SearchProfile
+Base.@kwdef struct SearchProfile
     hmm::ProfileHMM
-    M::Int
-    abc::Alphabet
+    M::Int = hmm.M
+    abc::Alphabet = hmm.abc
     evparam::NTuple{6,Float32}
-    composition::Vector{Float32}
-    logodds::Union{LogOdds,Nothing} # not known if the model is from a pressed database
+    composition::Vector{Float32} = hmm.composition
+    logodds::Union{LogOdds,Nothing} = nothing # not known if the model is from a pressed database, nor the tables of SSV and MSV
     # SSV: one diagonal per lane; see `filters.jl`
-    ssv_bands::Int
-    ssv_scores::Vector{Int8}
+    ssv_bands::Int = 0
+    ssv_scores::Vector{Int8} = Int8[]
     # MSV: unsigned bytes
     bias_b::Int
     tbm_b::Int
     tec_b::Int
-    msv_scores::Vector{UInt8}
+    msv_scores::Vector{UInt8} = UInt8[]
     # Viterbi filter: words
     vit_scores::Vector{Int16}
     vit_transitions::Vector{Int16}
@@ -150,20 +150,22 @@ end
 
 function SearchProfile(hmm::ProfileHMM, bg::Background)
     hmm = with_defaults(hmm)
-    lo = LogOdds(hmm, bg)
-    bias, tbm, tec, rb = byte_scores(lo)
-    ssv_bands, ssv_scores = ssv_table(rb, bias)
-    return SearchProfile(
-        hmm, hmm.M, hmm.abc, something(hmm.evparam, ntuple(_ -> NaN32, 6)), hmm.composition, lo,
-        ssv_bands, ssv_scores, bias, tbm, tec, stripe(rb, BYTE_LANES, 0xff),
-        viterbi_tables(lo, WORD_LANES)..., forward_tables(lo)...,
+    logodds = LogOdds(hmm, bg)
+    bias_b, tbm_b, tec_b, costs = byte_scores(logodds)
+    ssv_bands, ssv_scores = ssv_table(costs, bias_b)
+    vit_scores, vit_transitions, ddbound_w = viterbi_tables(logodds, WORD_LANES)
+    fwd_odds, fwd_transitions = forward_tables(logodds)
+    return SearchProfile(;
+        hmm, evparam=something(hmm.evparam, ntuple(_ -> NaN32, 6)), logodds,
+        ssv_bands, ssv_scores, bias_b, tbm_b, tec_b, msv_scores=stripe(costs, BYTE_LANES, 0xff),
+        vit_scores, vit_transitions, ddbound_w, fwd_odds, fwd_transitions,
     )
 end
 
 "The model with the optional annotation that searches need."
 function with_defaults(hmm::ProfileHMM)
-    isnothing(hmm.composition) && (hmm = set_composition!(shallow_copy(hmm)))
-    isnothing(hmm.consensus) && (hmm = set_consensus!(shallow_copy(hmm)))
+    isnothing(hmm.composition) && (hmm = set_composition!(with_fields(hmm)))
+    isnothing(hmm.consensus) && (hmm = set_consensus!(with_fields(hmm)))
     return hmm
 end
 
@@ -210,8 +212,6 @@ function forward_tables(lo::LogOdds)
     stripe_transitions!((_, sc) -> approx_exp(sc), transitions, lo.tsc, lo.M, Q)
     return stripe(approx_exp.(lo.msc), 4, 0f0), vec(transitions)
 end
-
-shallow_copy(hmm::ProfileHMM) = ProfileHMM((getfield(hmm, f) for f in fieldnames(ProfileHMM))...)
 
 """
 Lay out transitions as the kernels read them: seven vectors per segment (BM MM IM DM MD MI

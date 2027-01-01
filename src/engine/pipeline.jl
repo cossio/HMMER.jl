@@ -51,16 +51,14 @@ function SearchOptions(;
     cut_ga::Bool=false, cut_nc::Bool=false, cut_tc::Bool=false, Z=nothing, domZ=nothing,
     max::Bool=false, F1=nothing, F2=nothing, F3=nothing, nobias::Bool=false, nonull2::Bool=false, seed::Integer=42,
 )
-    exclusive(options) = count(x -> !(isnothing(last(x)) || last(x) === false), options) <= 1 ||
-        throw(ArgumentError("these options are mutually exclusive: " * join(map(first, options), ", ")))
-    cuts = (:cut_ga => cut_ga, :cut_nc => cut_nc, :cut_tc => cut_tc)
-    for thresholds in ((:E => E, :T => T), (:domE => domE, :domT => domT), (:incE => incE, :incT => incT), (:incdomE => incdomE, :incdomT => incdomT))
-        exclusive((thresholds..., cuts...))
+    for thresholds in ((; E, T), (; domE, domT), (; incE, incT), (; incdomE, incdomT))
+        exclusive(; thresholds..., cut_ga, cut_nc, cut_tc)
     end
-    foreach(option -> exclusive((:max => max, option)), (:F1 => F1, :F2 => F2, :F3 => F3, :nobias => nobias))
-    all(x -> isnothing(x) || x > 0, (E, domE, incE, incdomE, Z, domZ)) ||
-        throw(ArgumentError("E-value thresholds, Z and domZ must be positive"))
-    0 <= seed <= typemax(Int32) || throw(ArgumentError("seed must be between 0 and $(typemax(Int32))"))
+    foreach(option -> exclusive(; max, option...), ((; F1), (; F2), (; F3), (; nobias)))
+    for (name, x) in pairs((; E, domE, incE, incdomE, Z, domZ))
+        check_option(isnothing(x) || x > 0, name, "positive")
+    end
+    check_option(0 <= seed <= typemax(Int32), :seed, "between 0 and $(typemax(Int32))")
     pass(F, default) = max ? 1.0 : min(1.0, something(F, default))
     return SearchOptions(
         something(E, DEFAULT_E), T, something(domE, DEFAULT_E), domT,
@@ -113,7 +111,7 @@ A target (a sequence, or a model if it was searched with a sequence) that matche
 `score` and `bias` (the correction for biased composition that `score` includes) are in bits. `domains` has all [`Domain`](@ref)s found, and
 `best_domain` is the index of the best one. `included` hits satisfy the inclusion threshold.
 """
-mutable struct Hit
+Base.@kwdef mutable struct Hit
     index::Int                  # number of the target in the database
     name::String
     acc::String
@@ -121,16 +119,16 @@ mutable struct Hit
     score::Float32
     bias::Float32
     log_pvalue::Float64
-    evalue::Float64
-    best_domain::Int
-    expected_domains::Float32
-    nregions::Int
-    nclustered::Int
-    noverlaps::Int
-    nenvelopes::Int
+    evalue::Float64 = 0         # known at the end of the search
+    best_domain::Int = 1
+    expected_domains::Float32 = 1
+    nregions::Int = 1
+    nclustered::Int = 0
+    noverlaps::Int = 0
+    nenvelopes::Int = 1
     domains::Vector{Domain}
-    reported::Bool
-    included::Bool
+    reported::Bool = false
+    included::Bool = false
 end
 
 """
@@ -224,10 +222,10 @@ function compare_rest!(ws::Workspace, p::SearchProfile, bg::Background, lm::Leng
         d.score > domains[best].score && (best = n)
         d.reported = d.included = !isnothing(domain_cutoff) && d.score >= domain_cutoff
     end
-    return Hit(
-        index, sq.name, sq.acc, sq.desc, score, raw - score, lnp, 0.0, best, found.expected,
-        found.nregions, found.nclustered, found.noverlaps, found.nenvelopes, domains,
-        !isnothing(target_cutoff), !isnothing(target_cutoff),
+    passed = !isnothing(target_cutoff) # the thresholds of the model, if they are used
+    return Hit(;
+        index, sq.name, sq.acc, sq.desc, score, bias=raw - score, log_pvalue=lnp, best_domain=best, expected_domains=found.expected,
+        found.nregions, found.nclustered, found.noverlaps, found.nenvelopes, domains, reported=passed, included=passed,
     )
 end
 

@@ -235,11 +235,7 @@ function nucleic_model(hmm::ProfileHMM, options::DNAOptions)
     max_length = !isnothing(w_length) ? w_length :
         something(w_beta, 0) > 0 ? maximum_length(hmm, w_beta) :
         hmm.max_length < 0 ? maximum_length(hmm) : hmm.max_length
-    if max_length != hmm.max_length
-        hmm = shallow_copy(hmm)
-        hmm.max_length = max_length
-    end
-    return hmm
+    return max_length == hmm.max_length ? hmm : with_fields(hmm; max_length)
 end
 
 "The contents of a file of sequences. Unlike a `SequenceReader`, it can be read several times."
@@ -253,8 +249,7 @@ end
 What [`search_dna`](@ref) searches: `LoadedSequences` or a collection of sequences. The format of files is detected if it is `nothing`.
 """
 function dna_targets(input::Input; format=nothing)
-    fmt = isnothing(format) ? nothing : format_symbol(ALL_FORMATS, format)
-    isnothing(fmt) == isnothing(format) || fail(format, " is not a recognized sequence database file format")
+    fmt = maybe(f -> known_format(ALL_FORMATS, f, "sequence database file"), format)
     data = input isa IO ? maybe_gunzip(read(input)) : read_file(input)
     return LoadedSequences(data, input isa IO ? "" : input, fmt)
 end
@@ -275,9 +270,8 @@ function search_dna_batch(hmms, sequences, options::DNAOptions, threads::Int)
     offset = 0
     each_batch(sequence_source(sequences, abc), abc, typemax(Int), DNA_BATCH) do seqs
         jobs = dna_jobs(seqs)
-        results = Vector{Any}(undef, length(jobs))
-        parallel_foreach(() -> take!(pool), length(jobs), threads; finish=s -> put!(pool, s)) do (ws, states), j
-            results[j] = [search_chunks(ws, st, seqs, jobs[j], offset, options) for st in states]
+        results = parallel_map(() -> take!(pool), jobs, threads; finish=s -> put!(pool, s)) do (ws, states), job
+            [search_chunks(ws, st, seqs, job, offset, options) for st in states]
         end
         for job in results, (m, (found, n, elapsed)) in enumerate(job)
             append!(hits[m], found)

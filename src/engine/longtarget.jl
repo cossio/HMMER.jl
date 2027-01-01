@@ -80,8 +80,8 @@ struct LongTargetState
 end
 function LongTargetState(model::LongTargetProfile)
     p = model.p
-    fields = (f === :fwd_odds ? copy(p.fwd_odds) : getfield(p, f) for f in fieldnames(SearchProfile))
-    return LongTargetState(model, set_filter!(Background(p.abc), p.M, p.composition), SearchProfile(fields...), Window[], Window[])
+    bg = set_filter!(Background(p.abc), p.M, p.composition)
+    return LongTargetState(model, bg, with_fields(p; fwd_odds=copy(p.fwd_odds)), Window[], Window[])
 end
 
 "The order in which HMMER, with `lanes` lanes, comes across node `k`."
@@ -347,10 +347,7 @@ function find_hits!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::
         d.bias = d.correction * LOG2R
         d.log_pvalue = exp_logsurv(d.score, tau, lambda)
         place!(d, origin, from)
-        push!(hits, Hit(
-            origin.index, origin.name, origin.acc, origin.desc, d.score, d.bias, d.log_pvalue,
-            0.0, 1, 1f0, 1, 0, 0, 1, [d], false, false,
-        ))
+        push!(hits, Hit(; origin.index, origin.name, origin.acc, origin.desc, d.score, d.bias, d.log_pvalue, domains=[d]))
     end
     return true
 end
@@ -359,11 +356,8 @@ end
 function place!(d::Domain, origin::Origin, from::Int)
     at(i) = origin.complement ? origin.start - (from + i - 2) : origin.start + (from + i - 2)
     d.env_from, d.env_to = at(d.env_from), at(d.env_to)
-    a = d.alignment
-    d.alignment = Alignment(
-        a.hmm_name, a.hmm_from, a.hmm_to, a.model_length, a.seq_name, at(a.seq_from), at(a.seq_to), origin.length,
-        a.model, a.match, a.sequence, a.posterior, a.rf, a.cs,
-    )
+    (; seq_from, seq_to) = d.alignment
+    d.alignment = with_fields(d.alignment; seq_from=at(seq_from), seq_to=at(seq_to), seq_length=origin.length)
     return d
 end
 
@@ -386,13 +380,13 @@ end
 
 "Set the match odds of a profile to those of its `emissions` relative to the background `f`."
 function set_odds!(p::SearchProfile, emissions::Matrix{Float32}, f::Vector{Float32})
-    abc, M, mm = p.abc, p.M, p.hmm.mm
+    abc, M = p.abc, p.M
     K, Kp = abc.K, abc.Kp
     sc = Vector{Float32}(undef, Kp)
     Q = nsegments(M, 4)
     for k in 1:M
         fill!(sc, -Inf32)
-        masked = !isnothing(mm) && mm[k] == UInt8('m')
+        masked = ismasked(p.hmm, k)
         for x in 1:K
             sc[x] = masked ? 0f0 : Float32(log(Float64(emissions[x, k]) / f[x]))
         end
