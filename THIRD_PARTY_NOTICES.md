@@ -7,7 +7,8 @@ following software.
 
 The algorithms, parameters and output formats are ported from [HMMER](http://hmmer.org). The
 files in `test/data` are part of its tutorial and of its test suite, which is ported in
-`test/testsuite_*.jl`. HMMER is distributed under the BSD three-clause
+`test/testsuite_*.jl`. The documentation in `docs/src` follows the HMMER User's Guide, and
+adapts parts of it. HMMER and its documentation are distributed under the BSD three-clause
 license, below.
 
 ```
