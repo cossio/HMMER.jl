@@ -31,16 +31,16 @@ evalue_parameters(hmm::ProfileHMM) = collect(something(hmm.evparam, ntuple(_ -> 
 score_cutoffs(hmm::ProfileHMM) = [x for c in (hmm.ga, hmm.tc, hmm.nc) for x in something(c, (UNSET, UNSET))]
 
 """
-    write_binary_hmm(io, hmm)
+    write_binary_hmm(io, hmm; version='f')
 
-Write a [`ProfileHMM`](@ref) in the current HMMER binary format (`3/f`).
+Write a [`ProfileHMM`](@ref) in HMMER's binary format, or an older version of it, from `'a'`.
 """
-function write_binary_hmm(io::IO, hmm::ProfileHMM)
+function write_binary_hmm(io::IO, hmm::ProfileHMM; version::Char='f')
     flag(x, bit) = isnothing(x) ? 0 : bit
     flags = flag(hmm.desc, HAS_DESC) | flag(hmm.rf, HAS_RF) | flag(hmm.cs, HAS_CS) | flag(hmm.evparam, HAS_EVPARAM) |
         flag(hmm.map, HAS_MAP) | flag(hmm.acc, HAS_ACC) | flag(hmm.ga, HAS_GA) | flag(hmm.tc, HAS_TC) | flag(hmm.nc, HAS_NC) |
         flag(hmm.composition, HAS_COMPOSITION) | flag(hmm.checksum, HAS_CHECKSUM) | flag(hmm.consensus, HAS_CONSENSUS) | flag(hmm.mm, HAS_MM)
-    write(io, last(BINARY_HMM_MAGIC), Int32(flags), Int32(hmm.M), alphabet_code(hmm.abc))
+    write(io, BINARY_HMM_MAGIC[version - 'a' + 1], Int32(flags), Int32(hmm.M), alphabet_code(hmm.abc))
     write(io, hmm.match[:, 2:end], hmm.insert, hmm.transitions)
     write_string(io, hmm.name)
     isnothing(hmm.acc) || write_string(io, hmm.acc)
@@ -49,10 +49,12 @@ function write_binary_hmm(io::IO, hmm::ProfileHMM)
         isnothing(annotation) || write_annotation(io, annotation, hmm.M)
     end
     write_string(io, hmm.comlog)
-    write(io, Int32(hmm.nseq), hmm.eff_nseq, Int32(hmm.max_length))
+    write(io, Int32(hmm.nseq), hmm.eff_nseq)
+    version >= 'c' && write(io, Int32(hmm.max_length))
     write_string(io, hmm.date)
     isnothing(hmm.map) || write(io, Int32(0), Int32.(hmm.map))
-    write(io, something(hmm.checksum, UInt32(0)), evalue_parameters(hmm), score_cutoffs(hmm))
+    ev = evalue_parameters(hmm)
+    write(io, something(hmm.checksum, UInt32(0)), version == 'a' ? ev[[2, 1, 5]] : ev, score_cutoffs(hmm))
     isnothing(hmm.composition) || write(io, hmm.composition)
     return nothing
 end

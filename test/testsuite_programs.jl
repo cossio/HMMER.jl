@@ -194,6 +194,15 @@ end
         end
     end
     @test_throws ArgumentError hmmfetch(minifam, "Caudal_act"; f=true, O=true)
+
+    # with an index, models come in the order of the keys
+    @test hmmfetch(minifam; index=true).ssi == minifam * ".ssi"
+    @test_throws HMMERError hmmfetch(minifam; index=true)
+    for hmm in hmms, key in (hmm.name, hmm.acc)
+        isnothing(key) || @test HMMER.read_hmm(hmmfetch(minifam, key).o).name == hmm.name
+    end
+    @test [hmm.name for hmm in HMMER.read_hmms(hmmfetch(minifam, keys; f=true).o)] == [hmms[3].name, hmms[2].name]
+    @test_throws HMMERError hmmfetch(minifam, "nonexistent")
 end
 
 @testset "exercise hmmemit" begin
