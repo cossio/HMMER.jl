@@ -41,10 +41,9 @@ function build_options(;
     exclusive(; wpb, wgsc, wblosum, wnone)
     exclusive(; eent, eclust, enone, eset=!isnothing(eset))
     exclusive(; pnone, plaplace)
-    requires(ok, name, flag) = ok || throw(ArgumentError("`$name` requires `$flag=true`"))
-    requires(!hand || isnothing(symfrac), :symfrac, :fast)
-    requires(wblosum || isnothing(wid), :wid, :wblosum)
-    requires(eclust || isnothing(eid), :eid, :eclust)
+    requires(!hand || isnothing(symfrac), "`symfrac`", :fast)
+    requires(wblosum || isnothing(wid), "`wid`", :wblosum)
+    requires(eclust || isnothing(eid), "`eid`", :eclust)
     given = filter(!isnothing ∘ last, pairs((; symfrac, fragthresh, wid, ere, esigma, eid, values...)))
     return BuildOptions(;
         columns=hand ? :hand : :fast,
@@ -60,6 +59,9 @@ function exclusive(; flags...)
     count(values(values(flags))) <= 1 ||
         throw(ArgumentError(join(("`$name`" for name in keys(flags)), ", ", " and ") * " are mutually exclusive"))
 end
+
+"Check a condition for using an option: that `flag` is set."
+requires(ok::Bool, what, flag) = ok || throw(ArgumentError("$what requires `$flag=true`"))
 
 "The alphabet asserted by flags, or `nothing`."
 function asserted_alphabet(amino::Bool, dna::Bool, rna::Bool)
@@ -288,37 +290,221 @@ function hmmsearch(hmmfile, seqdb; Z=nothing, E=nothing, cpu=nothing)
 end
 
 """
-    hmmfetch(hmmfile, key)
+    hmmfetch(hmmfile, key; O=false)
+    hmmfetch(hmmfile, keyfile; f=true)
 
-Retrieve the profile HMM with name or accession `key` from `hmmfile`.
+Retrieve the profile HMM with name or accession `key` from `hmmfile`; with `f=true`, all those
+with a name or accession in `keyfile`, which has one on each line. Lines that start with `#`, what
+follows the first word of a line, and keys that are not in `hmmfile` are ignored.
 
-Returns a named tuple `(; o)` with the path of a file with the model. To get it as a Julia
-object, see [`fetch_hmm`](@ref).
+Returns a named tuple `(; o)` with the path of a file with the models. It is a temporary file,
+unless `O=true`, which writes the model to a file named `key` in the current directory.
+
+To get a model as a Julia object, see [`fetch_hmm`](@ref).
 """
-function hmmfetch(hmmfile, key)
-    hmm = fetch_hmm(hmmfile, key)
-    o, = with_output_files((_, io) -> write_hmm(io, hmm), 1)
+function hmmfetch(hmmfile, key; f::Bool=false, O::Bool=false)
+    exclusive(; f, O)
+    f && check_standard_input(hmmfile, key)
+    hmms = f ? fetch_hmms(hmmfile, read_keys(key)) : fetch_hmm(hmmfile, key)
+    if O
+        write_hmm(key, hmms)
+        return (; o=key)
+    end
+    o, = with_output_files((_, io) -> write_hmm(io, hmms), 1)
     return (; o)
 end
 
+"The names in a file of keys: the first word of each line, without comments."
+function read_keys(keyfile)
+    keys = Set{String}()
+    for line in eachsplit(String(read_file(keyfile)), '\n')
+        words = split(line)
+        (isempty(words) || startswith(words[1], '#')) && continue
+        words[1] in keys && fail("HMM key ", words[1], " occurs more than once in file ", input_name(keyfile))
+        push!(keys, words[1])
+    end
+    return keys
+end
+
 """
-    hmmalign(hmmfile, seqfile; informat=nothing, outformat=nothing)
+    hmmalign(hmmfile, seqfile; options...)
 
 Align the sequences in `seqfile` to the profile HMM in `hmmfile`.
 
 Returns a named tuple `(; o)` with the path of the alignment.
 
 Keyword arguments mirror the command-line options of the `hmmalign` program:
+- `mapali`: file with the alignment that the model was built from, to include it in the result
+- `trim`: leave out residues that are not aligned at either end of the sequences
+- `amino`, `dna`, `rna`: assert the alphabet of the model and the sequences
 - `informat`: format of `seqfile`; by default it is detected
 - `outformat`: format of the alignment; Stockholm by default
 
 To get the alignment as a Julia object, see [`align`](@ref).
 """
-function hmmalign(hmmfile, seqfile; informat=nothing, outformat=nothing)
+function hmmalign(
+    hmmfile, seqfile; mapali=nothing, trim::Bool=false, amino::Bool=false, dna::Bool=false, rna::Bool=false,
+    informat=nothing, outformat=nothing,
+)
     check_standard_input(hmmfile, seqfile)
     format = format_symbol(MSA_FORMATS, something(outformat, "stockholm"))
     isnothing(format) && fail(outformat, " is not a recognized output MSA file format")
-    msa = align(read_hmm(hmmfile), seqfile; format=informat)
+    abc = asserted_alphabet(amino, dna, rna)
+    hmm = read_hmm(hmmfile)
+    isnothing(abc) || hmm.abc === abc ||
+        fail("HMM in ", input_name(hmmfile), " is not in the expected ", alphabet_name(abc), " alphabet")
+    msa = align(hmm, seqfile; format=informat, mapali, trim)
     o, = with_output_files((_, io) -> write_msa(io, msa, format), 1)
+    return (; o)
+end
+
+"""
+    hmmemit(hmmfile; options...)
+
+Sample sequences from each profile HMM in `hmmfile`, or write their consensus sequences.
+
+Returns a named tuple `(; o)` with the path of the sequences, in FASTA format, or of the
+alignments, in Stockholm format, with the option `a`.
+
+Keyword arguments mirror the command-line options of the `hmmemit` program:
+- `N=1`: number of sequences to sample from each model
+- `a`: sample an alignment
+- `c`: write a consensus sequence, with the most probable residue at each position
+- `C`: write a consensus sequence where residues with a probability below `minl=0.0` are `x` (`n`
+  for nucleic acids), and those with a probability of at least `minu=0.0` are in upper case
+- `p`: sample from the profile used in searches, which includes unaligned residues, instead of the
+  core model
+- `L=400`: with `p`, length of sequence for which the profile is configured
+- `local`, `unilocal`, `glocal`, `uniglocal`: with `p`, mode of the profile; `local` by default.
+  Since `local` is a keyword of Julia, it is written `var"local"=true`.
+- `seed=0`: seed of the random numbers; 0 picks an arbitrary one
+
+To get the sequences as Julia objects, see [`emit`](@ref), [`emit_alignment`](@ref) and
+[`consensus`](@ref).
+"""
+function hmmemit(
+    hmmfile; N=nothing, a::Bool=false, c::Bool=false, C::Bool=false, p::Bool=false, L=nothing, minl=nothing, minu=nothing,
+    var"local"::Bool=false, unilocal::Bool=false, glocal::Bool=false, uniglocal::Bool=false, seed=0,
+)
+    exclusive(; a, c, C, p)
+    exclusive(; N=!isnothing(N), c, C)
+    exclusive(; var"local", unilocal, glocal, uniglocal)
+    requires(p || !(var"local" || unilocal || glocal || uniglocal) && isnothing(L), "the mode and length of the profile", :p)
+    requires(C || isnothing(minl) && isnothing(minu), "`minl` and `minu`", :C)
+    n = something(N, 1)
+    n > 0 || throw(ArgumentError("N must be positive"))
+    for (name, x) in (("minl", minl), ("minu", minu))
+        isnothing(x) || 0 <= x <= 1 || throw(ArgumentError("$name must be between 0 and 1"))
+    end
+    mode = unilocal ? :unilocal : glocal ? :glocal : uniglocal ? :uniglocal : :local
+    rng = KnuthRNG(seed)
+    o, = with_output_files(1) do _, io
+        for hmm in HMMReader(hmmfile)
+            if a
+                write_msa(io, emit_alignment(rng, hmm, n), "stockholm")
+            elseif c || C
+                sq = consensus(hmm; minl=something(minl, 0.0), minu=something(minu, 0.0))
+                c && map!(upperbyte, sq.residues, sq.residues)
+                write_fasta(io, sq)
+            else
+                foreach(sq -> write_fasta(io, sq), emit(rng, hmm, n; profile=p, mode, L=something(L, 400)))
+            end
+        end
+    end
+    return (; o)
+end
+
+"""
+    hmmconvert(hmmfile; options...)
+
+Convert profile HMMs to another format. `hmmfile` can be in any format of HMMER3, or in the ASCII
+format of HMMER2.
+
+Returns a named tuple `(; o)` with the path of the converted file.
+
+Keyword arguments mirror the command-line options of the `hmmconvert` program:
+- `a`: write the ASCII format of HMMER3 (the default)
+- `var"2"`: write the ASCII format of HMMER2, in its `ls` (glocal) mode. Written as `var"2"=true`.
+- `outfmt`: write an older version of the format of HMMER3, from `"3/a"` to `"3/f"`, the current one
+"""
+function hmmconvert(hmmfile; a::Bool=false, var"2"::Bool=false, outfmt=nothing)
+    exclusive(; a, var"2")
+    exclusive(; var"2", outfmt=!isnothing(outfmt))
+    format = var"2" ? "2" : something(outfmt, "3/f")
+    o, = with_output_files((_, io) -> write_hmm(io, HMMReader(hmmfile); format), 1)
+    return (; o)
+end
+
+"""
+    hmmstat(hmmfile)
+
+Summary statistics of each profile HMM in `hmmfile`.
+
+Returns a named tuple `(; o)` with the path of a table. Its columns are the number, name and
+accession of the model, the number of sequences and effective number of sequences it was built
+from, its length, and the statistics described in [`model_statistics`](@ref), which gives them as
+numbers.
+"""
+function hmmstat(hmmfile)
+    o, = with_output_files(1) do _, io
+        write_banner(io, "hmmstat", "display summary statistics for a profile file")
+        columns = ("idx", "name", "accession", "nseq", "eff_nseq", "M", "relent", "info", "p relE", "compKL")
+        widths = (-4, -20, -12, 8, 8, 6, 6, 6, 6, 6)
+        pad(s, w) = w < 0 ? rpad(s, -w) : lpad(s, w)
+        println(io, "#\n# ", join(map(pad, columns, widths), ' '))
+        println(io, "# ", join(("-"^abs(w) for w in widths), ' '))
+        for (i, hmm) in enumerate(HMMReader(hmmfile))
+            s = model_statistics(hmm)
+            @printf(io, "%-6d %s %s %8d %8.2f %6d %6.2f %6.2f %6.2f %6.2f\n", i, padright(hmm.name, 20),
+                padright(something(hmm.acc, "-"), 12), hmm.nseq, hmm.eff_nseq, hmm.M,
+                s.relent, s.info, s.position_relent, s.composition_kld)
+        end
+    end
+    return (; o)
+end
+
+"""
+    hmmlogo(hmmfile; options...)
+
+The data to draw a logo of the first profile HMM in `hmmfile`.
+
+Returns a named tuple `(; o)` with the path of a text file. It has the height of each residue at each
+position and, in parentheses, the relative entropy of the position; then, for each position, the
+probability of an insertion after it, the expected length of the insertion, and the probability that
+the position is not deleted.
+
+Keyword arguments mirror the command-line options of the `hmmlogo` program:
+- `height_relent_all`: the relative entropy of a position is divided among all residues (the default)
+- `height_relent_abovebg`: it is divided among the residues that are more probable than in the
+  background
+- `height_score`: the height of a residue is its score
+- `no_indel`: leave out the values about insertions and deletions
+
+To get the data as numbers, see [`logo`](@ref).
+"""
+function hmmlogo(
+    hmmfile; height_relent_all::Bool=false, height_relent_abovebg::Bool=false, height_score::Bool=false, no_indel::Bool=false,
+)
+    exclusive(; height_relent_all, height_relent_abovebg, height_score)
+    hmm = next_hmm!(HMMReader(hmmfile))
+    isnothing(hmm) && fail("no HMM found in ", input_name(hmmfile))
+    l = logo(hmm; height=height_score ? :score : height_relent_abovebg ? :relent_abovebg : :relent_all)
+    o, = with_output_files(1) do _, io
+        number(x) = isinf(x) ? "  -inf" : @sprintf("%6.3f", x)
+        height_score || @printf(io, "max expected height = %.2f\n", l.max_height)
+        println(io, "Residue heights")
+        for k in 1:(hmm.M)
+            print(io, k, ": ")
+            foreach(x -> print(io, number(x), ' '), view(l.heights, :, k))
+            height_score || print(io, " (", number(l.relent[k]), ')')
+            println(io)
+        end
+        if !no_indel
+            println(io, "Indel values")
+            for k in 1:(hmm.M)
+                @printf(io, "%d: %6.3f %6.3f %6.3f\n", k, l.insert_probability[k], l.insert_length[k], l.occupancy[k])
+            end
+        end
+    end
     return (; o)
 end

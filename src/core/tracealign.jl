@@ -4,11 +4,14 @@ encode_pp(p::Float32) = p + 0.05 >= 1.0 ? UInt8('*') : UInt8('0') + trunc(UInt8,
 
 """
 Align `sequences` (digital; `tr.i` indexes into them) by their `traces` to a model of `M`
-match states. The result is in text mode, with insertions in lower case. With `all_consensus`, match columns that no sequence uses are kept; with
-`haspp`, posterior probabilities are annotated.
+match states. The result is in text mode, with insertions in lower case. With `all_consensus`,
+match columns that no sequence uses are kept; with `trim`, residues before the first match column
+and after the last one are left out. Posterior probabilities are annotated for the sequences
+from `pp_from` on.
 """
 function align_traces(sequences::AbstractVector{Vector{UInt8}}, names, traces::Vector{Trace}, M::Int, abc::Alphabet;
-                      all_consensus::Bool=false, haspp::Bool=false)
+                      all_consensus::Bool=false, trim::Bool=false, pp_from::Int=typemax(Int))
+    haspp = pp_from <= length(traces)
     # width of the insertion after each match column, and which match columns to show
     inserted = zeros(Int, M + 1)
     here = zeros(Int, M + 1)
@@ -29,6 +32,7 @@ function align_traces(sequences::AbstractVector{Vector{UInt8}}, names, traces::V
         end
         inserted .= max.(inserted, here)
     end
+    trim && (inserted[1] = inserted[M + 1] = 0)
     # column of match state k; for unused ones, the last column before it
     column = zeros(Int, M + 1)
     alen = inserted[1]
@@ -47,18 +51,19 @@ function align_traces(sequences::AbstractVector{Vector{UInt8}}, names, traces::V
     upper(x) = upperbyte(symbol(abc, x))
     lower(x) = lowerbyte(symbol(abc, x))
     unavailable = UInt8('~')
-    pp = haspp ? OptAnnotation[fill(UInt8('.'), alen) for _ in traces] : nothing
+    pp = haspp ? OptAnnotation[idx < pp_from ? nothing : fill(UInt8('.'), alen) for idx in eachindex(traces)] : nothing
     pp_total = zeros(Float64, alen)
     pp_count = zeros(Int, alen)
     for (idx, tr) in enumerate(traces)
         seq, row = sequences[idx], rows[idx]
+        annotated = idx >= pp_from
         col = 1
         for z in 1:length(tr)
             st = tr.st[z]
             if st == State.M
                 col = column[tr.k[z] + 1]
                 row[col] = upper(seq[tr.i[z]])
-                if haspp
+                if annotated
                     pp[idx][col] = encode_pp(tr.pp[z])
                     pp_total[col] += tr.pp[z]
                     pp_count[col] += 1
@@ -69,8 +74,9 @@ function align_traces(sequences::AbstractVector{Vector{UInt8}}, names, traces::V
                 used[tr.k[z]] && (row[col] = UInt8('-')) # may be marked as missing by a State.X before it
                 col += 1
             elseif st == State.I || ((st == State.N || st == State.C) && tr.i[z] > 0)
+                trim && (st != State.I || tr.k[z] in (0, M)) && continue
                 row[col] = lower(seq[tr.i[z]])
-                haspp && (pp[idx][col] = encode_pp(tr.pp[z]))
+                annotated && (pp[idx][col] = encode_pp(tr.pp[z]))
                 col += 1
             elseif st == State.E
                 col = column[M + 1] + 1

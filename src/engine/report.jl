@@ -230,7 +230,7 @@ function MSA(r::SearchResult)
         push!(descs, string("[subseq from] ", isempty(h.desc) ? h.name : h.desc))
     end
     isempty(seqs) && return nothing
-    msa = align_traces(seqs, names, traces, r.hmm.M, abc; all_consensus=true, haspp=true)
+    msa = align_traces(seqs, names, traces, r.hmm.M, abc; all_consensus=true, pp_from=1)
     all(isnothing, accs) || (msa.sqacc = accs)
     msa.sqdesc = descs
     msa.name, msa.acc, msa.desc = r.hmm.name, r.hmm.acc, r.hmm.desc

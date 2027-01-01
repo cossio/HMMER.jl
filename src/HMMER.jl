@@ -5,9 +5,10 @@ with profile hidden Markov models.
 module HMMER
 
 # programs
-public hmmbuild, hmmsearch, hmmfetch, hmmalign, esl_reformat
+public hmmbuild, hmmsearch, hmmfetch, hmmalign, hmmemit, hmmconvert, hmmstat, hmmlogo, esl_reformat
 # profile HMMs
 public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
+public emit, emit_alignment, consensus, model_statistics, logo
 # searches
 public search, SearchResult, Hit, Domain, Alignment
 public write_results, write_target_table, write_domain_table
@@ -37,6 +38,7 @@ include("easel/reformat.jl")
 include("core/numerics.jl")
 include("core/hmm.jl")
 include("core/hmmfile.jl")
+include("core/hmmer2.jl")
 include("core/prior.jl")
 include("core/background.jl")
 include("core/trace.jl")
@@ -55,6 +57,8 @@ include("engine/align.jl")
 include("engine/search.jl")
 include("engine/report.jl")
 include("core/calibrate.jl")
+include("core/emit.jl")
+include("core/stats.jl")
 
 include("programs.jl")
 include("precompile.jl")
