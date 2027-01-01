@@ -228,6 +228,8 @@ position_in_text(position::Int) = position
 """
 Add the windows for a diagonal, one for each segment that it goes through. On the reverse
 strand, windows count from the first residue as 0.
+
+HMMER 3.4 keeps only one segment, and misses some hits at the ends of sequences.
 """
 function add_windows!(windows::Vector{Window}, block::FMBlock, segments::Vector{DatabaseSegment}, d::Diagonal)
     from = d.complement ? block.reversed.N - 1 - (d.n + d.length) : d.n
@@ -282,7 +284,7 @@ threads: first by the first letter of the seeds, then by windows.
 function search_dna_batch(hmms, db::FMDatabase, options::DNAOptions, threads::Int)
     abc = first(hmms).abc
     search = options.search
-    models = [LongTargetProfile(hmm, Background(abc)) for hmm in hmms]
+    models = long_target_profiles(hmms, abc, options.search)
     seed_models = [SeedModel(model.p, options.seeds, search.seed) for model in models]
     hits = [Hit[] for _ in hmms]
     counts = [SearchCounts() for _ in hmms]

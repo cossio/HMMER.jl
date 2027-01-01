@@ -1,8 +1,8 @@
 # The unit tests in HMMER's and Easel's C sources, for the parts that this package has. They
 # compare the vectorized kernels to plain implementations, on random models and sequences.
 #
-# Not here: tests of memory management, serialization, SSI and FM indices, and other internals
-# of the C code.
+# Not here: tests of memory management, serialization, SSI indices, and other internals of the C
+# code. FM indices are tested in `testsuite_dna.jl`.
 
 using Test: @test, @testset
 import HMMER
@@ -434,6 +434,12 @@ end
             write(path, replace(text, r"^HMMER3/f.*$"m => "HMMER$version"))
             @test HMMER.read_hmm(path).match == again.match
         end
+        # the binary format keeps all the digits
+        open(io -> HMMER.write_binary_hmm(io, hmm), path, "w")
+        again = HMMER.read_hmm(path)
+        for field in (:M, :abc, :name, :consensus, :checksum, :match, :insert, :transitions)
+            @test getfield(again, field) == getfield(hmm, field)
+        end
     end
 end
 
@@ -551,5 +557,33 @@ end
         @test isnormalized(hmm.match)
         @test isnormalized(hmm.insert)
         @test all(rows -> isnormalized(hmm.transitions[rows, :]), (1:3, 4:5, 6:7))
+    end
+end
+
+@testset "data for searches of DNA" begin # p7_scoredata.c, which does not check the values
+    hmm = sample_hmm(HMMER.MersenneRNG(42), 100, DNA)
+    hmm.evparam, hmm.max_length = (-8f0, 0.7f0, -9f0, 0.7f0, -4f0, 0.7f0), 300
+    model = HMMER.LongTargetProfile(hmm, Background(DNA))
+    # shares of the length before and after each node
+    @test issorted(model.prefix[2:100]) && issorted(model.suffix[3:101]; rev=true)
+    @test model.prefix[100] ≈ 1 && model.suffix[3] ≤ 1.0001
+    @test all(>=(0), model.prefix) && all(>=(0), model.suffix)
+    @test model.emissions ≈ hmm.match[:, 2:101] rtol = 1.0e-5
+    # the best that 10 more residues can add to a seed
+    seeds = HMMER.SeedModel(model.p, HMMER.SeedOptions(), 42)
+    best = [maximum(max.(0, model.p.logodds.msc[[1:4; 6:16], k])) for k in 1:100]
+    for k in 1:99, n in 1:10
+        @test seeds.after[n, k] ≈ sum(best[(k + 1):min(k + n, 100)])
+        @test seeds.before[n, k] ≈ sum(best[max(k - n + 1, 1):k])
+    end
+end
+
+@testset "suffix arrays" begin # from libdivsufsort, `sufcheck`
+    rng = HMMER.MersenneRNG(42)
+    for K in (2, 3, 5), n in (1, 2, 3, 10, 200), _ in 1:10
+        text = [HMMER.rand_roll(rng, K - 1) + 1 for _ in 1:n]
+        text[end] = 0
+        sa = HMMER.suffix_array!(Vector{Int32}(undef, n), text, K)
+        @test sa == sort(0:(n - 1); by=i -> text[(i + 1):end])
     end
 end

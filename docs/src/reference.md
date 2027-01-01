@@ -15,6 +15,11 @@ These functions read files, and write their output to temporary files.
 ```@docs
 hmmbuild
 hmmsearch
+hmmpress
+hmmscan
+nhmmer
+nhmmscan
+makehmmerdb
 hmmfetch
 hmmalign
 ```
@@ -41,6 +46,7 @@ write_hmm
 
 ```@docs
 search
+scan
 SearchResult
 Hit
 Domain
@@ -49,6 +55,17 @@ write_results
 write_target_table
 write_domain_table
 write_pfam_table
+```
+
+## Searches of DNA
+
+```@docs
+search_dna
+scan_dna
+DNASearchResult
+write_dfam_table
+write_alignment_scores
+alignment_scores
 ```
 
 ## Sequences and alignments

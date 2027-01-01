@@ -5,13 +5,14 @@ with profile hidden Markov models.
 module HMMER
 
 # programs
-public hmmbuild, hmmsearch, hmmfetch, hmmalign, esl_reformat, nhmmer
+public hmmbuild, hmmsearch, hmmpress, hmmscan, hmmfetch, hmmalign, esl_reformat
+public nhmmer, nhmmscan, makehmmerdb
 # profile HMMs
 public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
 # searches
-public search, SearchResult, Hit, Domain, Alignment
+public search, scan, SearchResult, Hit, Domain, Alignment
 public write_results, write_target_table, write_domain_table, write_pfam_table
-public search_dna, DNASearchResult, write_dfam_table, write_alignment_scores, alignment_scores
+public search_dna, scan_dna, DNASearchResult, write_dfam_table, write_alignment_scores, alignment_scores
 # sequences and alignments
 public align, Sequence, MSA, Alphabet, AMINO, DNA, RNA, HMMERError
 public read_sequences, write_fasta, SequenceReader, read_msa, read_msas, write_msa, MSAReader
@@ -31,6 +32,7 @@ include("easel/alphabet.jl")
 include("easel/random.jl")
 include("easel/types.jl")
 include("easel/files.jl")
+include("easel/ssi.jl")
 include("easel/msafile.jl")
 include("easel/seqfile.jl")
 include("easel/reformat.jl")
@@ -38,6 +40,7 @@ include("easel/reformat.jl")
 include("core/numerics.jl")
 include("core/hmm.jl")
 include("core/hmmfile.jl")
+include("core/binaryhmm.jl")
 include("core/prior.jl")
 include("core/background.jl")
 include("core/trace.jl")
@@ -61,6 +64,9 @@ include("engine/dnasearch.jl")
 include("engine/suffixarray.jl")
 include("engine/fmindex.jl")
 include("engine/fmsearch.jl")
+include("engine/pressed.jl")
+include("engine/scan.jl")
+include("engine/dnascan.jl")
 include("engine/report.jl")
 include("engine/dnareport.jl")
 include("core/calibrate.jl")

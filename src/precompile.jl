@@ -12,11 +12,26 @@
                 write_fasta(io, Sequence("d", replace(join(rows), '-' => "")^2))
             end
             built = hmmbuild(msafile)
+            pressed = hmmpress(built.hmmout)
             outputs = [
+                values(pressed)..., values(hmmscan(built.hmmout, fasta))...,
                 values(built)..., values(hmmsearch(built.hmmout, fasta))..., hmmfetch(built.hmmout, "precompile").o,
                 hmmalign(built.hmmout, fasta).o, esl_reformat("afa", msafile).o, esl_reformat("fasta", msafile).o,
             ]
             foreach(rm, outputs)
+
+            dna = "TTAGGTTGGTGCAAAAGTAATTGCGGTTTTTGCCATTACTTTTAATGGCAAAAACCGCAATTACTTTTGCACCAACCTAA"
+            query, genome = joinpath(dir, "query.fa"), joinpath(dir, "genome.fa")
+            write(query, ">query\n", dna, "\n")
+            write(genome, ">genome\n", "GATTACACCTGA"^20, dna, "GATTACACCTGA"^20, "\n")
+            found = nhmmer(query, genome)
+            database = makehmmerdb(genome).binaryfile
+            pressed = hmmpress(found.hmmout)
+            outputs = [
+                values(pressed)..., values(nhmmscan(found.hmmout, genome))...,
+                values(nhmmer(found.hmmout, database))..., values(found)..., database,
+            ]
+            foreach(rm, filter(!isnothing, outputs))
             hmm = build(read_msa(msafile))
             search(hmm, [Sequence("a", "MKVLSPADKTNVKAAWGKVGAHAGEYGAEALERM")])
         end

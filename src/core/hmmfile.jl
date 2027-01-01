@@ -148,8 +148,9 @@ end
 """
     HMMReader(input)
 
-Iterate over the [`ProfileHMM`](@ref)s of a file or `IO`; `"-"` is the standard input. Reads all HMMER3 ASCII formats
-(`HMMER3/a` to `HMMER3/f`), optionally gzip-compressed (`.gz`).
+Iterate over the [`ProfileHMM`](@ref)s of a file or `IO`; `"-"` is the standard input. Reads all
+HMMER3 ASCII formats (`HMMER3/a` to `HMMER3/f`) and binary formats (`.h3m`), optionally
+gzip-compressed (`.gz`).
 """
 mutable struct HMMReader
     bytes::Vector{UInt8}
@@ -170,14 +171,6 @@ HMMReader(io::IO) = HMMReader(maybe_gunzip(read(io)), "-")
 function HMMReader(bytes::Vector{UInt8}, path::AbstractString)
     r = HMMReader(bytes, String(path), 1, 1, 0, 0, nothing)
     isempty(r.bytes) && fail("HMM file ", path, " is empty")
-    if length(r.bytes) >= 4
-        # binary formats are tagged by four bytes with the high bit set
-        magic = @view r.bytes[1:4]
-        all(>=(0x80), magic) && fail(
-            "HMM file ", path, " is in HMMER's binary format, which is not supported; ",
-            "convert it to ASCII with HMMER's hmmconvert",
-        )
-    end
     return r
 end
 
@@ -304,6 +297,7 @@ function read_probabilities!(r::HMMReader, p::AbstractVector{Float32})
 end
 
 function next_hmm!(r::HMMReader)
+    isnothing(binary_hmm_version(r.bytes, r.pos)) || return next_binary_hmm!(r)
     next_line!(r) || return nothing
     tag = next_token!(r)
     m = match(r"^HMMER3/([a-f])$", tag)
@@ -429,6 +423,15 @@ function next_hmm!(r::HMMReader)
     require_line!(r)
     next_token!(r) == "//" || format_error(r, "missing trailing //")
     version < 'e' && set_consensus!(hmm)
+    return hmm
+end
+
+function next_binary_hmm!(r::HMMReader)
+    c = ByteCursor(r.bytes, r.pos, r.path)
+    hmm = read_binary_hmm!(c)
+    isnothing(r.abc) && (r.abc = hmm.abc)
+    hmm.abc === r.abc || fail("HMM file ", r.path, " contains different alphabets")
+    r.pos = c.pos
     return hmm
 end
 

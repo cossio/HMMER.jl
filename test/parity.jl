@@ -10,7 +10,7 @@ data(name) = joinpath(@__DIR__, "data", name)
 # depend on the platform. This package follows what it does on x86-64 Linux to the last digit.
 const EXACT = Sys.islinux() && Sys.ARCH === :x86_64
 
-const VARIABLE = ["# CPU", "# Mc/sec", "# Date", "# Option", "# output", "# processed", "# Alignment of", "# MSA of", "# per-", "# pfam", "# Current", "DATE"]
+const VARIABLE = ["# CPU", "# Mc/sec", "# Date", "# Option", "# output", "# hits ", "# alignment scores", "# hmm output", "# number of worker", "# processed", "# Alignment of", "# MSA of", "# per-", "# pfam", "# Current", "DATE"]
 relevant_lines(path) = filter(l -> !any(p -> startswith(l, p), VARIABLE), readlines(path))
 
 const MAX_Z = 100_000 # in the searches below
@@ -142,16 +142,31 @@ function difficult_sequences(source, alphabet, n)
     return path
 end
 
-function compare_search(hmmfile, seqdb; options...)
+function command_line_flags(options)
     flags = String[]
     for (k, v) in pairs(options)
         push!(flags, length(string(k)) == 1 ? "-$k" : "--$k")
         v === true || push!(flags, string(v))
     end
+    return flags
+end
+
+function compare_search(hmmfile, seqdb; options...)
+    flags = command_line_flags(options)
     silently(`$(HMMER_jll.hmmsearch()) $flags -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --domtblout $(tmp("domtblout")) --pfamtblout $(tmp("pfamtblout")) $hmmfile $seqdb`)
     found = HMMER.hmmsearch(hmmfile, seqdb; options...)
     @test same_output(found.o, tmp("output"))
     @test same_output(found.A, tmp("hits"))
+    @test same_output(found.tblout, tmp("tblout"))
+    @test same_output(found.domtblout, tmp("domtblout"))
+    @test same_output(found.pfamtblout, tmp("pfamtblout"))
+end
+
+function compare_scan(hmmdb, seqfile; options...)
+    flags = command_line_flags(options)
+    silently(`$(HMMER_jll.hmmscan()) $flags -o $(tmp("output")) --tblout $(tmp("tblout")) --domtblout $(tmp("domtblout")) --pfamtblout $(tmp("pfamtblout")) $hmmdb $seqfile`)
+    found = HMMER.hmmscan(hmmdb, seqfile; options...)
+    @test same_output(found.o, tmp("output"))
     @test same_output(found.tblout, tmp("tblout"))
     @test same_output(found.domtblout, tmp("domtblout"))
     @test same_output(found.pfamtblout, tmp("pfamtblout"))
@@ -175,17 +190,25 @@ end
     compare_align(hmmfile, data("$name.sto"), "afa")
 end
 
-@testset "search options" begin
-    name, hmmfile = MODELS[2] # fn3, with several domains in many sequences
-    hmm = HMMER.read_hmm(hmmfile)
+const OPTIONS = (
+    (; T=20, domT=5, incT=25.5, incdomT=10), (; domE=1.0e-3, incE=1.0e-4, incdomE=1.0e-6, domZ=1000), (; T=5, incE=1),
+    (; cut_ga=true), (; cut_nc=true), (; cut_tc=true, Z=10), (; max=true, E=1000), (; F1=0.3, F2=0.1, F3=0.01),
+    (; nobias=true, F1=0.1), (; nonull2=true), (; seed=7), (; acc=true, noali=true), (; acc=true, textw=150), (; notextw=true),
+)
+
+"The model for fn3, which has several domains in many sequences, with annotation that options use."
+function annotated_model()
+    hmm = HMMER.read_hmm(last(MODELS[2]))
     hmm.acc, hmm.desc = "PF00041.13", "Fibronectin type III domain"
     hmm.ga, hmm.tc, hmm.nc = (8.0, 7.2), (30.0, 5.0), (7.9, 7.1)
-    hmmfile = tmp("annotated.hmm")
-    HMMER.write_hmm(hmmfile, hmm)
-    difficult = tmp("difficult.sto") # a format with accessions
-    sequences = HMMER.read_sequences(difficult_sequences(data("$name.sto"), collect("ACDEFGHIKLMNPQRSTVWY"), 150))
+    return hmm
+end
+
+"A file with sequences like `difficult_sequences`, in a format that has accessions."
+function annotated_sequences(path, n)
+    sequences = HMMER.read_sequences(difficult_sequences(data("fn3.sto"), collect("ACDEFGHIKLMNPQRSTVWY"), n))
     filter!(sq -> length(sq) > 0, sequences)
-    open(difficult, "w") do io
+    open(path, "w") do io
         println(io, "# STOCKHOLM 1.0")
         width = maximum(length, sequences)
         for (i, sq) in enumerate(sequences)
@@ -194,21 +217,68 @@ end
         foreach(sq -> println(io, rpad(sq.name, 10), rpad(String(sq), width, '-')), sequences)
         println(io, "//")
     end
-    for options in (
-        (; T=20, domT=5, incT=25.5, incdomT=10), (; domE=1.0e-3, incE=1.0e-4, incdomE=1.0e-6, domZ=1000), (; T=5, incE=1),
-        (; cut_ga=true), (; cut_nc=true), (; cut_tc=true, Z=10), (; max=true, E=1000), (; F1=0.3, F2=0.1, F3=0.01),
-        (; nobias=true, F1=0.1), (; nonull2=true), (; seed=7), (; acc=true, noali=true), (; acc=true, textw=150), (; notextw=true),
-    )
-        compare_search(hmmfile, difficult; options..., cpu=1)
-    end
+    return path
 end
 
-function compare_dna_search(query, seqdb; made_models=true, options...)
+@testset "search options" begin
+    hmmfile = tmp("annotated.hmm")
+    HMMER.write_hmm(hmmfile, annotated_model())
+    sequences = annotated_sequences(tmp("difficult.sto"), 150)
+    foreach(options -> compare_search(hmmfile, sequences; options..., cpu=1), OPTIONS)
+end
+
+"Nodes `range` of a model, calibrated as the whole."
+function part(hmm, range)
+    cut = HMMER.ProfileHMM(length(range), hmm.abc; name="$(hmm.name)-$(first(range))-$(last(range))")
+    nodes = [1; range .+ 1]
+    cut.match, cut.insert, cut.transitions = hmm.match[:, nodes], hmm.insert[:, nodes], hmm.transitions[:, nodes]
+    cut.transitions[:, end] = hmm.transitions[:, end]
+    cut.evparam, cut.ga, cut.tc, cut.nc = hmm.evparam, (5f0, 4f0), (20f0, 20f0), (4f0, 4f0)
+    return HMMER.with_defaults(cut)
+end
+
+"""
+Press the same models with both implementations. The files must be the same and each program must
+be able to use those of the other, where the C program has files in the same format.
+"""
+function compare_press(path, hmms)
+    HMMER.write_hmm(path, hmms)
+    silently(`$(HMMER_jll.hmmpress()) $path`)
+    suffixes = (".h3m", ".h3i", ".h3f", ".h3p")
+    original = [read(path * suffix) for suffix in suffixes]
+    hmms = HMMER.read_hmms(path)
+    from_binary = HMMER.read_hmms(path * ".h3m")
+    @test all(f -> isequal(getfield.(hmms, f), getfield.(from_binary, f)), setdiff(fieldnames(HMMER.ProfileHMM), (:abc,)))
+    HMMER.hmmpress(path; f=true)
+    EXACT && @test all(read.(path .* suffixes) .== original)
+    return path
+end
+
+@testset "hmmpress and hmmscan" begin
+    fn3, globins = annotated_model(), HMMER.read_hmm(last(MODELS[1]))
+    globins.ga, globins.tc, globins.nc = (20, 20), (30, 30), (10, 10)
+    # models of many lengths, with more or fewer vectors than the registers that hold them
+    hmms = [fn3; globins; [part(hmm, 1:n) for hmm in (fn3, globins) for n in 1:3:length(hmm)]; [part(globins, n:length(globins)) for n in 2:30]]
+    hmmdb = compare_press(tmp("database.hmm"), hmms)
+    sequences = annotated_sequences(tmp("queries.sto"), 15)
+    compare_scan(hmmdb, sequences)
+    foreach(options -> compare_scan(hmmdb, sequences; options...), OPTIONS)
+    compare_scan(hmmdb, difficult_sequences(data("globins4.sto"), collect("ACDEFGHIKLMNPQRSTVWY"), 40); qformat="fasta", cpu=0)
+    compare_scan(hmmdb, data("7LESS_DROME"); cpu=1)
+    compare_scan(compare_press(tmp("dna.hmm"), HMMER.read_hmms(last(MODELS[3]))), difficult_sequences(data("MADE1.sto"), collect("ACGT"), 20))
+end
+
+function command_flags(options)
     flags = String[]
     for (k, v) in pairs(options)
         push!(flags, length(string(k)) == 1 ? "-$k" : "--$k")
         v === true || push!(flags, string(v))
     end
+    return flags
+end
+
+function compare_dna_search(query, seqdb; made_models=true, options...)
+    flags = command_flags(options)
     outputs = made_models ? ["--hmmout", tmp("models")] : String[]
     # with threads, the program divides the sequences at places that depend on `--block_length`
     silently(`$(HMMER_jll.nhmmer()) $flags --cpu 0 -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --dfamtblout $(tmp("dfamtblout")) --aliscoresout $(tmp("aliscores")) $outputs $query $seqdb`)
@@ -227,14 +297,15 @@ end
     sequences = HMMER.read_sequences(difficult_sequences(data("MADE1.sto"), collect("ACGT"), 300))
     filter!(sq -> length(sq) > 0, sequences) # the program does not take empty ones
     open(io -> foreach(sq -> HMMER.write_fasta(io, sq), sequences), difficult, "w")
-    # a few long sequences, with copies of the model in both strands
+    # A few long sequences, with copies of the model in both strands. None is at the end,
+    # because HMMER misses it there when it searches a database of makehmmerdb.
     rng = HMMER.MersenneRNG(5)
     residues(n) = String(HMMER.textize(HMMER.DNA, HMMER.random_sequence!(Vector{UInt8}(undef, n), rng, fill(0.25f0, 4))))
     copies = [filter(isletter, String(sq)) for sq in HMMER.read_sequences(data("MADE1.sto"))]
     long = tmp("long.fa")
     open(long, "w") do io
         for i in 1:3
-            println(io, ">long$i the description\n", join(residues(20_000) * copies[HMMER.rand_roll(rng, length(copies)) + 1] for _ in 1:(4i)))
+            println(io, ">long$i the description\n", join(residues(20_000) * copies[HMMER.rand_roll(rng, length(copies)) + 1] for _ in 1:(4i)) * residues(500))
         end
     end
     for options in (
@@ -255,6 +326,22 @@ end
     write(one, "# STOCKHOLM 1.0\n#=GF ID single\nq1 ", first(copies), "\n//\n")
     compare_dna_search(one, long)
     compare_dna_search(one, long; singlemx=true)
+
+    @testset "nhmmscan" begin
+        database = tmp("nucleic.hmm")
+        write(database, join(read(path, String) for path in (model, data("testsuite/3box.hmm"), HMMER.hmmbuild(data("testsuite/iss159.sto")).hmmout)))
+        HMMER.hmmpress(database)
+        for (seqfile, options) in (
+            difficult => (;), long => (;), data("testsuite/iss159.fa") => (; acc=true), long => (; max=true), long => (; watson=true, T=10, incT=30),
+            long => (; crick=true, nonull2=true, notextw=true), long => (; F1=0.1, F2=0.05, F3=0.001, seed=7, Z=100), long => (; nobias=true, noali=true, E=1.0e-5),
+        )
+            silently(`$(HMMER_jll.nhmmscan()) $(command_flags(options)) -o $(tmp("output")) --tblout $(tmp("tblout")) --dfamtblout $(tmp("dfamtblout")) $database $seqfile`)
+            found = HMMER.nhmmscan(database, seqfile; options...)
+            @test same_output(found.o, tmp("output"))
+            @test same_output(found.tblout, tmp("tblout"))
+            @test same_output(found.dfamtblout, tmp("dfamtblout"))
+        end
+    end
 
     @testset "databases of makehmmerdb" begin
         for (fasta, options) in (difficult => (;), long => (; bin_length=64, sa_freq=2), long => (; block_size=1))

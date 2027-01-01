@@ -7,8 +7,8 @@ A Julia port of [HMMER](http://hmmer.org) 3.4, software to search and align biol
 
 There are two ways to use it:
 
-- Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmfetch`, `hmmalign`) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
-- `build`, `search` and `align` work with Julia objects, without files.
+- Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmpress`, `hmmscan`, `nhmmer`, `nhmmscan`, `makehmmerdb`, `hmmfetch`, `hmmalign`) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
+- `build`, `search`, `scan`, `search_dna`, `scan_dna` and `align` work with Julia objects, without files.
 
 ## Installation
 
@@ -73,6 +73,44 @@ hits = hmmsearch(model.hmmout, seqdb)
 
 read(hits.tblout, String)
 ```
+
+### Search a database of profiles with a sequence
+
+```julia
+using HMMER: hmmpress, hmmscan
+
+hmmpress(model.hmmout) # once for each database of profiles
+
+hits = hmmscan(model.hmmout, seqdb)
+
+read(hits.tblout, String)
+```
+
+### Search DNA
+
+```julia
+using HMMER: nhmmer
+
+query = tempname()
+write(
+    query,
+    """
+    # STOCKHOLM 1.0
+    seq1 TTAGGTTGGTGCAAAAGTAATTGCGGTTTTTGCCATT
+    seq2 TTAGGTTGGTGCAAACGTAATTGCGGTTTTTGCAATT
+    //
+    """,
+)
+
+genome = tempname()
+write(genome, ">chromosome\n", "GATTACACCTGA"^20, "AATGGCAAAAACCGCAATTACTTTTGCACCAACCTAA", "CCTGAGATTACA"^20, "\n")
+
+hits = nhmmer(query, genome) # in both strands
+
+read(hits.tblout, String)
+```
+
+To search a large genome many times, make a database of it with `makehmmerdb` once, and give that to `nhmmer`.
 
 ### Fetch a profile and align sequences to it
 

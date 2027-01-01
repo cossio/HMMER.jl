@@ -29,6 +29,9 @@ end
 # consecutive nodes on consecutive diagonals can be read with one load. Padding costs reset
 # a diagonal when it wraps around the end of the model. This layout is from hmmer-fast.
 
+"A cost of the MSV filter, without the bias, as a signed number: 127 minus the saturated `bias + 127 - cost`."
+signed_cost(cost::UInt8, bias::Int) = reinterpret(Int8, (max(0, bias + 127 - Int(cost)) % UInt8) ⊻ 0x7f)
+
 function ssv_table(rb::Matrix{UInt8}, bias::Int)
     Kp, M = size(rb)
     W = BYTE_LANES
@@ -39,8 +42,7 @@ function ssv_table(rb::Matrix{UInt8}, bias::Int)
     costs = fill(Int8(127), P)
     for x in 1:Kp
         for k in 1:M
-            # the score as a signed cost: saturated bias + 127 - cost
-            costs[k + 1] = reinterpret(Int8, UInt8(max(0, bias + 127 - Int(rb[x, k])) % UInt8) ⊻ 0x7f)
+            costs[k + 1] = signed_cost(rb[x, k], bias)
         end
         for u in 0:(stride - 1)
             table[(x - 1) * stride + u + 1] = costs[mod(P - 1 - u, P) + 1]
@@ -84,10 +86,8 @@ const SSV_BLOCK = 14 # bands scored at once, limited by the number of vector reg
     return ex
 end
 
-"`nothing` when the MSV filter could find a better score with several segments."
-function ssv_score(p::SearchProfile, lm::LengthModel, dsq::Ptr{UInt8}, L::Int)
-    tjbm = lm.tjb_b + p.tbm_b
-    tjbm + p.tec_b + p.bias_b >= 127 && return nothing
+"The best score of all diagonals, as an unsigned byte with an offset of 128."
+function ssv_best(p::SearchProfile, dsq::Ptr{UInt8}, L::Int)
     best = VecB(0x80)
     P = p.ssv_bands * BYTE_LANES
     table = pointer(p.ssv_scores)
@@ -99,7 +99,14 @@ function ssv_score(p::SearchProfile, lm::LengthModel, dsq::Ptr{UInt8}, L::Int)
         end
         best = ssv_remainder(table, P, dsq, L, b, best, p.ssv_bands - b)
     end
-    xE = Int(maximum(best))
+    return Int(maximum(best))
+end
+
+"`nothing` when the MSV filter could find a better score with several segments."
+function ssv_score(p, lm::LengthModel, dsq::Ptr{UInt8}, L::Int)
+    tjbm = lm.tjb_b + p.tbm_b
+    tjbm + p.tec_b + p.bias_b >= 127 && return nothing
+    xE = ssv_best(p, dsq, L)
     if xE >= 255 - p.bias_b
         return BASE_B - tjbm < 128 ? nothing : Inf32
     end
@@ -112,28 +119,34 @@ end
 
 # --- MSV: the best local alignment of several ungapped segments -----------------------
 
-function msv_score(p::SearchProfile, lm::LengthModel, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::Int)
+"The score for a model `p`, which is a [`SearchProfile`](@ref) or a [`PressedModel`](@ref)."
+function msv_score(p, lm::LengthModel, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::Int)
     sc = ssv_score(p, lm, dsq, L)
     isnothing(sc) || return sc
-    Q = nsegments(p.M, BYTE_LANES)
-    length(dp) < Q * BYTE_LANES && resize!(dp, Q * BYTE_LANES)
+    return GC.@preserve p multiple_segments_score(p, msv_table(p), lm, dp, dsq, L)
+end
+msv_table(p::SearchProfile) = Ptr{VecB}(pointer(p.msv_scores))
+
+function multiple_segments_score(p, table::Ptr{V}, lm::LengthModel, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::Int) where {W,V<:Vec{W,UInt8}}
+    Q = nsegments(p.M, W)
+    length(dp) < Q * W && resize!(dp, Q * W)
     fill!(dp, 0x00)
-    W = BYTE_LANES
-    bias, base, tec = VecB(p.bias_b % UInt8), VecB(BASE_B % UInt8), VecB(p.tec_b % UInt8)
-    tjbm = VecB((lm.tjb_b + p.tbm_b) % UInt8)
-    xJ = VecB(0x00)
+    scores = Ptr{UInt8}(table)
+    bias, base, tec = V(p.bias_b % UInt8), V(BASE_B % UInt8), V(p.tec_b % UInt8)
+    tjbm = V((lm.tjb_b + p.tbm_b) % UInt8)
+    xJ = V(0x00)
     xB = SIMD.sub_saturate(base, tjbm)
-    GC.@preserve p dp begin
+    GC.@preserve dp begin
         d = pointer(dp)
         for i in 1:L
-            row = pointer(p.msv_scores) + residue(dsq, i) * Q * W
-            xE = VecB(0x00)
-            mp = shift_up(vload(VecB, d + (Q - 1) * W), 0x00)
+            row = scores + residue(dsq, i) * Q * W
+            xE = V(0x00)
+            mp = shift_up(vload(V, d + (Q - 1) * W), 0x00)
             for q in 0:(Q - 1)
                 sv = SIMD.add_saturate(max(mp, xB), bias)
-                sv = SIMD.sub_saturate(sv, vload(VecB, row + q * W))
+                sv = SIMD.sub_saturate(sv, vload(V, row + q * W))
                 xE = max(xE, sv)
-                mp = vload(VecB, d + q * W)
+                mp = vload(V, d + q * W)
                 vstore(sv, d + q * W)
             end
             xE = max_all(xE)

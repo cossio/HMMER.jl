@@ -29,10 +29,15 @@ end
 
 const SSV_THRESHOLD = 0.02
 const SEEDED_SSV_THRESHOLD = 0.03   # for databases made by `makehmmerdb`
+const MAX_SCAN_THRESHOLD = 0.3      # when the targets are models, with `max`
 const DNA_VITERBI_THRESHOLD = 3e-3
 const DNA_FORWARD_THRESHOLD = 3e-5
+const DNA_THRESHOLDS = (SSV_THRESHOLD, DNA_VITERBI_THRESHOLD, DNA_FORWARD_THRESHOLD)
 
-"The options for `targets`, as [`dna_targets`](@ref) returns them: some defaults depend on their kind."
+"""
+The options for `targets`, as [`dna_targets`](@ref) or [`open_dna_models`](@ref) return them:
+some defaults depend on their kind.
+"""
 function DNAOptions(
     targets=nothing; watson::Bool=false, crick::Bool=false, w_length=nothing, w_beta=nothing,
     max::Bool=false, F1=nothing, F2=nothing, F3=nothing, nobias::Bool=false, options...,
@@ -53,7 +58,8 @@ function DNAOptions(
     end
     SearchOptions(; max, F1, F2, F3, nobias, thresholds...) # throws if they are not compatible
     search = SearchOptions(;
-        F1=something(F1, targets isa FMDatabase ? SEEDED_SSV_THRESHOLD : SSV_THRESHOLD), # not even `max` turns it off
+        # not even `max` turns it off
+        F1=something(F1, targets isa FMDatabase ? SEEDED_SSV_THRESHOLD : max && targets isa DNAModelDatabase ? MAX_SCAN_THRESHOLD : SSV_THRESHOLD),
         F2=something(F2, max ? 1 : DNA_VITERBI_THRESHOLD), F3=something(F3, max ? 1 : DNA_FORWARD_THRESHOLD),
         nobias=nobias || max, thresholds...,
     )

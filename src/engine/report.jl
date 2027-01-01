@@ -126,7 +126,7 @@ end
 Names of the model and the sequence of an alignment, if accessions are preferred. The model
 may not be the query, if that is a sequence too.
 """
-function alignment_accessions(r::SearchResult, h::Hit, a::Alignment)
+function alignment_accessions(r, h::Hit, a::Alignment)
     query = shown_name(r.query, true)
     r.scan && return shown_name(h, true), query
     return r.query isa ProfileHMM ? query : a.hmm_name, shown_name(h, true)

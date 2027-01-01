@@ -1,11 +1,11 @@
 # HMMER's `testsuite/`, for the programs that search DNA: the exercises of `testsuite.sqc`, and
-# the integration tests i18, i20, i21 (the part of nhmmer) and iss159. The original i20 runs
+# the integration tests i18, i20, iss159, and the parts of i17 and i21 about nhmmer. The original i20 runs
 # `exactmatch`, a program for developers, instead of which this one looks for the same strings
 # with the functions behind nhmmer.
 
 using Test: @test, @test_throws, @testset
 import HMMER
-using HMMER: DNAOptions, HMMERError, Sequence, hmmbuild, makehmmerdb, nhmmer, search_dna
+using HMMER: HMMERError, Sequence, hmmbuild, hmmpress, makehmmerdb, nhmmer, nhmmscan, scan_dna, search_dna
 using Main.HMMERSampling: random_residues, text_sequence
 
 data(name) = joinpath(@__DIR__, "data", "testsuite", name)
@@ -57,6 +57,57 @@ const TARGET_FILE = write_sequences(TARGETS)
     @test_throws ArgumentError nhmmer(MADE1, TARGET_FILE; watson=true, crick=true)
     @test_throws ArgumentError nhmmer(MADE1, TARGET_FILE; E=1, T=1)
     @test_throws HMMERError nhmmer(data("20aa.hmm"), TARGET_FILE)
+end
+
+@testset "exercise nhmmscan" begin
+    database = write_file(contents(MADE1) * contents(data("3box.hmm")))
+    @test_throws HMMERError nhmmscan(database, TARGET_FILE) # not pressed
+    hmmpress(database)
+    result = nhmmscan(database, TARGET_FILE)
+    @test endswith(contents(result.o), "[ok]\n")
+    found = rows(result.tblout)
+    @test Set((r[1], r[3]) for r in found) ⊇ [("MADE1", "first"), ("MADE1", "second")]
+    @test length(rows(result.dfamtblout)) == length(rows(result.aliscoresout)) == length(found)
+    @test occursin("\n  $(HMMER.read_hmm(MADE1).acc)   1 ttagg", contents(nhmmscan(database, TARGET_FILE; acc=true).o))
+    @test !occursin("\n  Alignment:", contents(nhmmscan(database, TARGET_FILE; noali=true).o))
+    @test occursin(r"max ASCII text line length: +256", contents(nhmmscan(database, TARGET_FILE; textw=256).o))
+    without_times(path) = filter(!startswith("# "), readlines(path))
+    @test without_times(nhmmscan(database, TARGET_FILE; seed=42).o) == without_times(result.o)
+    for options in (
+        (; E=0.01), (; T=20), (; incE=0.01), (; incT=20), (; max=true), (; F1=0.03), (; F2=0.002), (; F3=0.0002),
+        (; nobias=true), (; nonull2=true), (; Z=45_000_000), (; notextw=true), (; qformat="fasta"),
+    )
+        @test count(r -> r[1] == "MADE1", rows(nhmmscan(database, TARGET_FILE; options...).tblout)) >= 2
+    end
+    watson, crick = rows(nhmmscan(database, TARGET_FILE; watson=true).tblout), rows(nhmmscan(database, TARGET_FILE; crick=true).tblout)
+    @test all(r -> r[12] == "+", watson) && all(r -> r[12] == "-", crick)
+    @test count(r -> r[1] == "MADE1", [watson; crick]) == count(r -> r[1] == "MADE1", found)
+    @test_throws ArgumentError nhmmscan(database, TARGET_FILE; watson=true, crick=true)
+    @test_throws ArgumentError nhmmscan(database, TARGET_FILE; max=true, F1=0.1)
+
+    # nhmmscan finds what nhmmer does
+    summary(h, hmm, sq) = (hmm, sq, h.score, h.bias, h.domains[1].env_from, h.domains[1].env_to)
+    hmms = HMMER.read_hmms(database)
+    searched = [summary(h, r.query.name, h.name) for r in search_dna(hmms, TARGETS; E=1000) for h in r]
+    for db in (database, hmms), threads in (1, 4)
+        scanned = [summary(h, h.name, r.query.name) for r in scan_dna(TARGETS, db; E=1000, threads) for h in r]
+        @test issubset(searched, scanned) || issubset(scanned, searched) # E-values are different
+    end
+    @test_throws ArgumentError scan_dna(TARGETS, hmms; Z=10)
+    @test_throws HMMERError scan_dna(TARGETS, [HMMER.read_hmm(data("20aa.hmm"))])
+end
+
+@testset "i17: standard input" begin
+    with_stdin(f, path) = open(io -> redirect_stdin(f, io), path)
+    without_comments(path) = filter(!startswith('#'), readlines(path))
+    expected = without_comments(nhmmer(MADE1, TARGET_FILE).o)
+    @test without_comments(with_stdin(() -> nhmmer("-", TARGET_FILE), MADE1).o) == expected
+    @test without_comments(with_stdin(() -> nhmmer(MADE1, "-"), TARGET_FILE).o) == expected
+    @test without_comments(open(io -> nhmmer(MADE1, io), TARGET_FILE).o) == expected
+    @test_throws HMMERError nhmmer("-", "-")
+    # the original does not take several models with targets from the standard input
+    several = write_file(contents(MADE1)^2)
+    @test without_comments(with_stdin(() -> nhmmer(several, "-"), TARGET_FILE).o)[1:5] == expected[1:5]
 end
 
 @testset "i18: a long sequence" begin

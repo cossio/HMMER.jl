@@ -1,5 +1,8 @@
 # The programs to search DNA.
 
+startswith_hmm(data::Vector{UInt8}) =
+    length(data) > 5 && (view(data, 1:5) == codeunits("HMMER") || all(>=(0x80), view(data, 1:4))) # the latter in binary formats
+
 "The model, alignment or sequence of each query in a file, as [`nhmmer`](@ref) tells them apart."
 function read_dna_queries(input::Input; qformat=nothing, qsingle_seqs::Bool=false, singlemx::Bool=false, abc::Union{Alphabet,Nothing}=nothing)
     path = input_name(input)
@@ -10,7 +13,7 @@ function read_dna_queries(input::Input; qformat=nothing, qsingle_seqs::Bool=fals
         format = format_symbol(ALL_FORMATS, qformat)
         isnothing(format) && fail(qformat, " is not a recognized input sequence file format")
         haskey(MSA_FORMATS, format) && !qsingle_seqs ? read_alignments(format) : read_sequences(format)
-    elseif length(data) > 5 && view(data, 1:5) == codeunits("HMMER")
+    elseif startswith_hmm(data)
         qsingle_seqs && fail("--qsingle_seqs flag is incompatible with an hmm-formatted query file")
         HMMReader(data, path)
     else
@@ -41,7 +44,8 @@ end
     nhmmer(queryfile, seqdb; options...)
 
 Search the nucleic sequence database `seqdb` with each of the queries in `queryfile`, which can
-be nucleic profile HMMs, multiple alignments or sequences.
+be nucleic profile HMMs, multiple alignments or sequences. `seqdb` is a file of sequences, or a
+database made by [`makehmmerdb`](@ref).
 
 Returns a named tuple with the paths of the output files:
 - `o`: the main report, with alignments
@@ -73,6 +77,9 @@ What to report:
 How to search:
 - `max`, `F1=0.02`, `F2=3e-3`, `F3=3e-5`, `nobias`, `nonull2`, `seed=42`, `watson`, `crick`: see
   [`search_dna`](@ref)
+- `seed_max_depth=15`, `seed_sc_thresh=14`, `seed_sc_density=0.75`, `seed_drop_max_len=4`,
+  `seed_drop_lim=0.3`, `seed_req_pos=5`, `seed_consens_match=11`, `seed_ssv_length=100`: only
+  for databases made by [`makehmmerdb`](@ref); see [`search_dna`](@ref)
 - `cpu`: number of threads to use; by default, all the threads of the Julia session
 
 To get the hits as Julia objects, see [`search_dna`](@ref).
@@ -118,7 +125,7 @@ function nhmmer(
         fraction(x) = isnothing(x) ? nothing : @sprintf("%f", x)
         singlemx && println(io, "# Use score matrix for 1-seq MSAs:  on")
         write_settings(io, 35, ("gap open probability" => fraction(popen), "gap extend probability" => fraction(pextend), "subst score matrix (file)" => mxfile))
-        write_dna_settings(io, options)
+        write_dna_settings(io, options, abc)
         write_settings(io, 35, (
             "query format asserted" => qformat,
             "query contains individual seqs" => qsingle_seqs ? "on" : nothing,
@@ -155,11 +162,87 @@ function nhmmer(
     return (; o, A, tblout, dfamtblout, aliscoresout, hmmout=made_models ? hmmout : nothing)
 end
 
+"""
+    nhmmscan(hmmdb, seqfile; options...)
+
+Search the nucleic profile HMMs in `hmmdb`, which [`hmmpress`](@ref) must have prepared, for those
+that match each of the nucleic sequences in `seqfile`, on both strands.
+
+Returns a named tuple with the paths of the output files:
+- `o`: the main report, with alignments
+- `tblout`: table of hits
+- `dfamtblout`: table of hits, in the format of Dfam
+- `aliscoresout`: score of each position of each alignment. The manual of HMMER 3.4 has this
+  option, but the program does not.
+
+Keyword arguments mirror the command-line options of the `nhmmscan` program:
+- `E=10`, `T`, `incE=0.01`, `incT`, `cut_ga`, `cut_nc`, `cut_tc`, `max`, `F1=0.02`, `F2=3e-3`,
+  `F3=3e-5`, `nobias`, `nonull2`, `seed=42`, `watson`, `crick`: see [`scan_dna`](@ref)
+- `acc`, `noali`, `textw=120`, `notextw`: format of the main report, as in [`nhmmer`](@ref)
+- `qformat`: format of `seqfile`; by default it is detected
+- `cpu`: number of threads to use; by default, all the threads of the Julia session
+- `Z`, `w_beta`, `w_length`: taken, but without any effect, as in HMMER 3.4
+
+To get the hits as Julia objects, see [`scan_dna`](@ref).
+"""
+function nhmmscan(
+    hmmdb, seqfile; qformat=nothing, w_beta=nothing, w_length=nothing, Z=nothing,
+    acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, cpu=nothing, options...,
+)
+    text = text_options(; acc, noali, notextw, textw)
+    DNAOptions(; Z, w_beta, w_length, options...) # throws if they are not valid
+    any(name -> startswith(String(name), "seed_"), keys(options)) && throw(ArgumentError("nhmmscan does not use seeds"))
+    isfile(hmmdb) || fail("HMM file ", hmmdb, " not found")
+    db = open_dna_models(PressedDatabase(hmmdb), 1)
+    search_options = DNAOptions(db; options...)
+    sequences = SequenceReader(seqfile; format=qformat, db.abc)
+    paths = with_output_files(4) do files, io, tblout, dfamtblout, aliscoresout
+        write_banner(io, "nhmmscan", "search DNA sequence(s) against a DNA profile database")
+        write_settings(io, 35, (
+            "query sequence file" => input_name(seqfile),
+            "target HMM database" => hmmdb,
+            "output directed to file" => files[1],
+            "per-seq hits tabular output" => files[2],
+            "hits output in Dfam format" => files[3],
+            "alignment scores output" => files[4],
+        ))
+        write_text_settings(io, text)
+        write_threshold_settings(io, "profile", options; thresholds=DNA_THRESHOLDS)
+        flag(name, value="on") = isnothing(given(options, name, false)) ? nothing : value
+        write_settings(io, 35, (
+            "null2 bias corrections" => flag(:nonull2, "off"),
+            "search only top strand" => flag(:watson),
+            "search only bottom strand" => flag(:crick),
+            "sequence search space set to" => isnothing(Z) ? nothing : @sprintf("%.0f", Z),
+        ))
+        write_seed_setting(io, options)
+        write_settings(io, 35, ("input seqfile format asserted" => qformat,))
+        write_window_settings(io, w_beta, w_length)
+        write_settings(io, 35, ("multithread parallelization" => isnothing(cpu) || cpu == 0 ? nothing : "$cpu workers",)) # 0 is the default of HMMER
+        print(io, RULE, "\n\n")
+        header = true
+        scan_dna(sequences, db, search_options, something(cpu, Threads.nthreads())) do result
+            write_results(io, result; text...)
+            write_target_table(tblout, result; header)
+            write_dfam_table(dfamtblout, result)
+            write_alignment_scores(aliscoresout, result, db)
+            header = false
+        end
+        println(io, "[ok]")
+        outputs = (:o, :tblout, :dfamtblout, :aliscoresout) .=> files
+        command = command_line("nhmmscan", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., pairs((; Z, qformat, w_beta, w_length, cpu))...), hmmdb, input_name(seqfile))
+        write_table_tail(tblout, "nhmmscan", "SCAN", input_name(seqfile), hmmdb, command)
+    end
+    o, tblout, dfamtblout, aliscoresout = paths
+    return (; o, tblout, dfamtblout, aliscoresout)
+end
+
 "Write the options of [`search_dna`](@ref), those that are not the defaults, to the header of a report."
-function write_dna_settings(io::IO, options)
-    write_threshold_settings(io, "sequence", options; first_filter="SSV", thresholds=(nothing, DNA_VITERBI_THRESHOLD, DNA_FORWARD_THRESHOLD))
+function write_dna_settings(io::IO, options, abc)
+    write_threshold_settings(io, "sequence", options; first_filter="SSV", thresholds=(nothing, DNA_THRESHOLDS[2:3]...))
     real(name, default) = (x = given(options, name, default); isnothing(x) ? nothing : general_format(x, 6))
     write_settings(io, 35, (
+        "input query is asserted as" => abc === DNA ? "DNA" : abc === RNA ? "RNA" : nothing,
         "FM Seed length" => given(options, :seed_max_depth, 15),
         "FM score threshold (bits)" => real(:seed_sc_thresh, 14),
         "FM score density (bits/pos)" => real(:seed_sc_density, 0.75),

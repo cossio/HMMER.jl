@@ -37,11 +37,11 @@ function LogOdds(hmm::ProfileHMM, bg::Background)
         Z += occ[k + 1] * Float32(M - k + 1)
     end
     for k in 1:M
-        tsc[T_BM + 1, k] = log(Float64(occ[k + 1] / Z))
+        tsc[T_BM + 1, k] = log32(occ[k + 1] / Z)
     end
     for k in 1:(M - 1)
         for (t, h) in ((T_MM, MM), (T_MI, MI), (T_MD, MD), (T_IM, IM), (T_II, II), (T_DM, DM), (T_DD, DD))
-            tsc[t + 1, k + 1] = log(Float64(hmm.transitions[h, k + 1]))
+            tsc[t + 1, k + 1] = log32(hmm.transitions[h, k + 1])
         end
     end
     msc = fill(-Inf32, abc.Kp, M)
@@ -109,8 +109,8 @@ struct SearchProfile
     abc::Alphabet
     evparam::NTuple{6,Float32}
     composition::Vector{Float32}
-    logodds::LogOdds
-    # SSV: one diagonal per lane; see `ssv.jl`
+    logodds::Union{LogOdds,Nothing} # not known if the model is from a pressed database
+    # SSV: one diagonal per lane; see `filters.jl`
     ssv_bands::Int
     ssv_scores::Vector{Int8}
     # MSV: unsigned bytes
@@ -128,33 +128,50 @@ struct SearchProfile
 end
 
 function SearchProfile(hmm::ProfileHMM, bg::Background)
+    hmm = with_defaults(hmm)
+    lo = LogOdds(hmm, bg)
+    bias, tbm, tec, rb = byte_scores(lo)
+    ssv_bands, ssv_scores = ssv_table(rb, bias)
+    return SearchProfile(
+        hmm, hmm.M, hmm.abc, something(hmm.evparam, ntuple(_ -> NaN32, 6)), hmm.composition, lo,
+        ssv_bands, ssv_scores, bias, tbm, tec, stripe(rb, BYTE_LANES, 0xff),
+        viterbi_tables(lo, WORD_LANES)..., forward_tables(lo)...,
+    )
+end
+
+"The model with the optional annotation that searches need."
+function with_defaults(hmm::ProfileHMM)
     isnothing(hmm.composition) && (hmm = set_composition!(shallow_copy(hmm)))
     isnothing(hmm.consensus) && (hmm = set_consensus!(shallow_copy(hmm)))
-    lo = LogOdds(hmm, bg)
-    M, abc = hmm.M, hmm.abc
-    msc, tsc = lo.msc, lo.tsc
-    Kp = abc.Kp
+    return hmm
+end
 
-    # MSV and SSV
-    bias = Int(unbiased_byte(Float32(-1.0 * max(0f0, maximum(view(msc, 1:(abc.K), :))))))
+"Scores of the MSV filter: the offset to make them positive, costs of B->M and E->C, and match costs."
+function byte_scores(lo::LogOdds)
+    M = lo.M
+    bias = Int(unbiased_byte(Float32(-1.0 * max(0f0, maximum(view(lo.msc, 1:(lo.abc.K), :))))))
     tbm = Int(unbiased_byte(log32(2f0 / (Float32(M) * Float32(M + 1)))))
     tec = Int(unbiased_byte(log32(0.5f0)))
-    rb = biased_byte.(msc, bias)
-    Q = nsegments(M, BYTE_LANES)
-    msv_scores = fill(0xff, BYTE_LANES, Q, Kp)
-    for x in 1:Kp, k in 1:M
-        msv_scores[(k - 1) ÷ Q + 1, (k - 1) % Q + 1, x] = rb[x, k]
-    end
-    ssv_bands, ssv_scores = ssv_table(rb, bias)
+    return bias, tbm, tec, biased_byte.(lo.msc, bias)
+end
 
-    # Viterbi filter
-    Q = nsegments(M, WORD_LANES)
-    vit_scores = fill(typemin(Int16), WORD_LANES, Q, Kp)
+"Lay out emission scores, `[residue + 1, node]`, in vectors of `W` lanes: first by residue, then by segment."
+function stripe(scores::Matrix{T}, W::Int, padding::T) where {T}
+    Kp, M = size(scores)
+    Q = nsegments(M, W)
+    out = fill(padding, W, Q, Kp)
     for x in 1:Kp, k in 1:M
-        vit_scores[(k - 1) ÷ Q + 1, (k - 1) % Q + 1, x] = word(msc[x, k])
+        out[(k - 1) ÷ Q + 1, (k - 1) % Q + 1, x] = scores[x, k]
     end
-    vit_transitions = fill(typemin(Int16), WORD_LANES, 8Q)
-    stripe_transitions!(vit_transitions, tsc, M, Q) do t, sc
+    return vec(out)
+end
+
+"Emissions, transitions, and a bound on the scores of D->D paths for the Viterbi filter."
+function viterbi_tables(lo::LogOdds, W::Int)
+    M, tsc = lo.M, lo.tsc
+    Q = nsegments(M, W)
+    transitions = fill(typemin(Int16), W, 8Q)
+    stripe_transitions!(transitions, tsc, M, Q) do t, sc
         min(word(sc), t == T_II ? Int16(-1) : t == T_DD ? typemax(Int16) : Int16(0))
     end
     ddbound = -32768
@@ -162,21 +179,15 @@ function SearchProfile(hmm::ProfileHMM, bg::Background)
         dd = Int(word(tsc[T_DD + 1, k + 1])) + word(tsc[T_DM + 1, k + 2]) - word(tsc[T_BM + 1, k + 2])
         ddbound = max(ddbound, dd)
     end
+    return stripe(word.(lo.msc), W, typemin(Int16)), vec(transitions), ddbound
+end
 
-    # Forward
-    Q = nsegments(M, 4)
-    fwd_odds = zeros(Float32, 4, Q, Kp)
-    for x in 1:Kp, k in 1:M
-        fwd_odds[(k - 1) ÷ Q + 1, (k - 1) % Q + 1, x] = approx_exp(msc[x, k])
-    end
-    fwd_transitions = zeros(Float32, 4, 8Q)
-    stripe_transitions!((_, sc) -> approx_exp(sc), fwd_transitions, tsc, M, Q)
-
-    return SearchProfile(
-        hmm, M, abc, something(hmm.evparam, ntuple(_ -> NaN32, 6)), hmm.composition, lo,
-        ssv_bands, ssv_scores, bias, tbm, tec, vec(msv_scores),
-        vec(vit_scores), vec(vit_transitions), ddbound, vec(fwd_odds), vec(fwd_transitions),
-    )
+"Odds ratios of emissions and transitions."
+function forward_tables(lo::LogOdds)
+    Q = nsegments(lo.M, 4)
+    transitions = zeros(Float32, 4, 8Q)
+    stripe_transitions!((_, sc) -> approx_exp(sc), transitions, lo.tsc, lo.M, Q)
+    return stripe(approx_exp.(lo.msc), 4, 0f0), vec(transitions)
 end
 
 shallow_copy(hmm::ProfileHMM) = ProfileHMM((getfield(hmm, f) for f in fieldnames(ProfileHMM))...)

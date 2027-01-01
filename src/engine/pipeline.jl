@@ -143,18 +143,29 @@ function compare!(ws::Workspace, p::SearchProfile, bg::Background, sq::Sequence,
     L = length(dsq)
     L == 0 && return nothing
     L > MAX_TARGET_LENGTH && fail("target sequence ", sq.name, " is longer than ", MAX_TARGET_LENGTH, " residues")
-    msv_mu, msv_lambda, vit_mu, vit_lambda, fwd_tau, fwd_lambda = p.evparam
     lm = LengthModel(L)
     set_length!(bg, L)
     null_sc = null_score(bg, L)
-    bits(sc::Float32) = Float32(sc / LOG2)
+    msv_sc = GC.@preserve dsq msv_score(p, lm, ws.bytes, pointer(dsq), L)
+    passes_msv(p, msv_sc, null_sc, options) || return nothing
+    counts.msv += 1
+    return compare_rest!(ws, p, bg, lm, sq, msv_sc, null_sc, index, options, counts)
+end
+
+bits(sc::Float32) = Float32(sc / LOG2)
+msv_pvalue(p, sc::Float32) = gumbel_surv(bits(sc), p.evparam[1], p.evparam[2])
+"Whether a target passes the MSV filter, before the correction for biased composition."
+passes_msv(p, msv_sc::Float32, null_sc::Float32, options::SearchOptions) = !(msv_pvalue(p, msv_sc - null_sc) > options.F1)
+
+"The part of [`compare!`](@ref) that only the targets that pass the MSV filter need."
+function compare_rest!(ws::Workspace, p::SearchProfile, bg::Background, lm::LengthModel, sq::Sequence, msv_sc::Float32, null_sc::Float32, index::Int, options::SearchOptions, counts::SearchCounts)
+    dsq = sq.residues
+    L = length(dsq)
+    _, _, vit_mu, vit_lambda, fwd_tau, fwd_lambda = p.evparam
     GC.@preserve dsq begin
         x = pointer(dsq)
-        msv_sc = msv_score(p, lm, ws.bytes, x, L)
-        gumbel_surv(bits(msv_sc - null_sc), msv_mu, msv_lambda) > options.F1 && return nothing
-        counts.msv += 1
         filter_sc = options.bias_filter ? filter_score(bg, dsq) : null_sc
-        pvalue = gumbel_surv(bits(msv_sc - filter_sc), msv_mu, msv_lambda)
+        pvalue = msv_pvalue(p, msv_sc - filter_sc)
         pvalue > options.F1 && return nothing
         counts.bias += 1
         target_cutoff, domain_cutoff = options.cutoffs === :none ? (nothing, nothing) : model_cutoffs(p.hmm, options)

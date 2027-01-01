@@ -23,6 +23,17 @@ end
 Window(from, length, k, target_length) = Window(from, length, k, 0, 0, false, target_length)
 last_residue(w::Window) = w.from + w.length - 1
 
+"What the SSV filter needs of a model; a [`LongTargetProfile`](@ref) has all of it too."
+struct SSVModel
+    M::Int
+    evparam::NTuple{6,Float32}
+    bias_b::Int
+    tbm_b::Int
+    tec_b::Int
+    msv_scores::Vector{UInt8}
+    max_length::Int
+end
+
 "A model prepared for searching long sequences."
 struct LongTargetProfile
     p::SearchProfile
@@ -50,8 +61,19 @@ function LongTargetProfile(hmm::ProfileHMM, bg::Background)
     for k in 2:(M - 1)
         prefix[k + 1] += prefix[k]
     end
-    emissions = Float32[match_odds(p, k, x - 1) * bg.f[x] for x in 1:(p.abc.K), k in 1:M]
-    return LongTargetProfile(p, hmm.max_length, prefix, suffix, emissions)
+    return LongTargetProfile(p, hmm.max_length, prefix, suffix, match_emissions(p, bg))
+end
+
+match_emissions(p::SearchProfile, bg::Background) =
+    Float32[match_odds(p, k, x - 1) * bg.f[x] for x in 1:(p.abc.K), k in 1:(p.M)]
+
+"The models of nhmmer's queries."
+function long_target_profiles(hmms::Vector{ProfileHMM}, abc::Alphabet, options::SearchOptions)
+    return map(hmms) do hmm
+        bg = Background(abc)
+        model = LongTargetProfile(hmm, bg)
+        options.null2 ? settle_odds!(model, bg) : model
+    end
 end
 
 "What a thread needs to search with a model."
@@ -77,8 +99,8 @@ striped_order(k, M, lanes) = (Q = nsegments(M, lanes); ((k - 1) % Q, (k - 1) ÷ 
 Find the ungapped alignments to `dsq[1:L]` with a P-value of at most `F1`, and append them to
 `windows`. When one is found, the search continues after its end.
 """
-function ssv_windows!(windows::Vector{Window}, model::LongTargetProfile, bg::Background, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::Int, F1::Float64)
-    p = model.p
+function ssv_windows!(windows::Vector{Window}, model::Union{SSVModel,LongTargetProfile}, bg::Background, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::Int, F1::Float64)
+    p = model isa SSVModel ? model : model.p
     M = p.M
     set_length!(bg, model.max_length)
     tjb = LengthModel(model.max_length).tjb_b
@@ -238,6 +260,11 @@ function search_long_target!(hits::Vector{Hit}, ws::Workspace, st::LongTargetSta
     L == 0 && return hits
     windows = empty!(st.windows)
     GC.@preserve dsq ssv_windows!(windows, st.model, st.bg, ws.bytes, pointer(dsq), L, options.F1)
+    return search_windows!(hits, ws, st, windows, dsq, origin, options, counts)
+end
+
+"Search the windows that the SSV filter found."
+function search_windows!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, windows::Vector{Window}, dsq::AbstractVector{UInt8}, origin::Origin, options::SearchOptions, counts::SearchCounts)
     extend_and_merge!(windows, st.model, 0f0)
     for w in windows
         search_window!(hits, ws, st, view(dsq, (w.from):last_residue(w)), w.from, origin, options, counts)
@@ -359,8 +386,8 @@ end
 "Make the odds of `st.adjusted` relative to a background closer to the composition of `dsq[i:j]`."
 function adjust_odds!(st::LongTargetState, dsq::Vector{UInt8}, i::Int, j::Int)
     p, emissions = st.adjusted, st.model.emissions
-    abc, M, mm = p.abc, p.M, p.hmm.mm
-    K, Kp = abc.K, abc.Kp
+    abc = p.abc
+    K = abc.K
     composition = zeros(Float32, K + 1)
     for pos in i:j
         count_residue!(composition, abc, dsq[pos], 1f0)
@@ -368,6 +395,13 @@ function adjust_odds!(st::LongTargetState, dsq::Vector{UInt8}, i::Int, j::Int)
     composition = normalize!(composition[1:K])
     w = Float32(25.0 / clamp(length(dsq), 50, 100)) # weight of the usual background
     f = Float32[w * st.bg.f[x] + (1.0 - w) * composition[x] for x in 1:K]
+    return set_odds!(p, emissions, f)
+end
+
+"Set the match odds of a profile to those of its `emissions` relative to the background `f`."
+function set_odds!(p::SearchProfile, emissions::Matrix{Float32}, f::Vector{Float32})
+    abc, M, mm = p.abc, p.M, p.hmm.mm
+    K, Kp = abc.K, abc.Kp
     sc = Vector{Float32}(undef, Kp)
     Q = nsegments(M, 4)
     for k in 1:M
@@ -383,6 +417,16 @@ function adjust_odds!(st::LongTargetState, dsq::Vector{UInt8}, i::Int, j::Int)
         end
     end
     return p
+end
+
+"""
+Make the odds of a model those that C has after the first alignment. There they are recomputed
+after every alignment, which changes the last bit of a few of them, once.
+"""
+function settle_odds!(model::LongTargetProfile, bg::Background)
+    p = set_odds!(model.p, model.emissions, bg.f)
+    model.emissions .= match_emissions(p, bg)
+    return model
 end
 
 """
