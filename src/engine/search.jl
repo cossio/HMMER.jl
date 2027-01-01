@@ -51,8 +51,15 @@ function digitized(sq::Sequence, abc::Alphabet)
     return Sequence(sq.name, digitize(abc, sq.residues, sq.name), abc; sq.acc, sq.desc, sq.ss, sq.taxid)
 end
 
+"A file to open when the alphabet of the models is known. `format` can be `nothing`, to detect it."
+struct SequenceFile
+    input::Input
+    format::Union{String,Symbol,Nothing}
+end
+
 "Open a sequence file to search. FASTA files are parsed as they are searched."
-open_database(path::AbstractString, abc::Alphabet) = open_database(SequenceReader(path; abc), abc)
+open_database(path::Input, abc::Alphabet) = open_database(SequenceFile(path, nothing), abc)
+open_database(f::SequenceFile, abc::Alphabet) = open_database(SequenceReader(f.input; f.format, abc), abc)
 open_database(r::SequenceReader, abc::Alphabet) = r.format === :fasta && r.abc === abc ? r : collect(r)
 open_database(sequences::Vector{Sequence}, ::Alphabet) = sequences
 open_database(sequences, ::Alphabet) = collect(Sequence, sequences)
@@ -72,7 +79,7 @@ Search `sequences` for matches to a profile HMM, as `hmmsearch` does. Returns a
 [`SearchResult`](@ref): a vector of the [`Hit`](@ref)s, best first. With a vector of models,
 returns a vector of results.
 
-`sequences` is a vector of [`Sequence`](@ref)s or the path of a file. In the latter case, a
+`sequences` is a vector of [`Sequence`](@ref)s, the path of a file, or an `IO`. In a file, a
 FASTA file is parsed while it is searched, so that it can be much larger than memory, unless it
 is compressed.
 

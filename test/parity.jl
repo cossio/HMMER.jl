@@ -68,6 +68,23 @@ end
     built = HMMER.hmmbuild(data("globins4.sto"); n="foo", amino=true)
     @test same_output(built.hmmout, tmp("model"))
     @test same_output(built.o, tmp("output"))
+
+    for (name, options) in (
+        "MADE1" => (; hand=true),
+        "globins4" => (; fast=true, symfrac=0.9, fragthresh=0.9, wgsc=true, eclust=true, eid=0.4, plaplace=true),
+        "fn3" => (; wblosum=true, wid=0.3, ere=0.9, esigma=100.0, pextend=0.3),
+        "fn3" => (; wnone=true, eset=3.5, popen=0.1, EmL=100, EmN=50, EvL=90, EvN=70, EfL=80, EfN=60, Eft=0.1),
+        "globins4" => (; wgsc=true, enone=true, pnone=true, maxinsertlen=5, seed=7),
+        "MADE1" => (; w_beta=0.001),
+        "MADE1" => (; w_length=77),
+    )
+        flags = [x for (k, v) in pairs(options) for x in (v === true ? ("--$k",) : ("--$k", string(v)))]
+        silently(`$(HMMER_jll.hmmbuild()) $flags -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $(data("$name.sto"))`)
+        built = HMMER.hmmbuild(data("$name.sto"); options...)
+        @test same_output(built.hmmout, tmp("model"))
+        @test same_output(built.o, tmp("output"))
+        @test same_output(built.O, tmp("processed"))
+    end
 end
 
 @testset "hmmfetch" begin
@@ -191,6 +208,7 @@ end
     HMMER.write_hmm(hmmfile, annotated_model())
     sequences = annotated_sequences(tmp("difficult.sto"), 150)
     foreach(options -> compare_search(hmmfile, sequences; options..., cpu=1), OPTIONS)
+    compare_search(hmmfile, sequences; tformat="stockholm", cpu=1)
 end
 
 "Nodes `range` of a model, calibrated as the whole."

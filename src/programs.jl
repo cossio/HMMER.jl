@@ -1,4 +1,5 @@
-# The HMMER programs: functions that read files and write files.
+# The HMMER programs: functions that read files and write files. An input can also be a stream,
+# and `-` is the standard input.
 
 """
 Call `f` with `n` streams open for writing to temporary files; returns the paths. If `f`
@@ -18,6 +19,12 @@ function with_output_files(f, n::Int)
     foreach(close, files)
     return paths
 end
+
+"Two inputs can't both come from the standard input."
+check_standard_input(a, b) = a == b == "-" && fail("Either input may be '-' (to read from stdin), but not both.")
+
+check_sequence_file(input) =
+    input isa IO || input == "-" || isfile(input) || fail("Failed to open sequence file ", input, " for reading")
 
 write_settings(io::IO, width::Int, settings) = foreach(settings) do (what, value)
     isnothing(value) || print(io, padright("# $what:", width), value, '\n')
@@ -109,7 +116,85 @@ function command_line(program, options, arguments...)
 end
 
 """
-    hmmbuild(msafile; n=nothing, amino=false, dna=false, rna=false)
+The options to build models, from keyword arguments named like the flags of the programs. Flags
+that are not given are `false` or `nothing`.
+"""
+function build_options(;
+    fast::Bool=false, hand::Bool=false, symfrac=nothing, fragthresh=nothing,
+    wpb::Bool=false, wgsc::Bool=false, wblosum::Bool=false, wnone::Bool=false, wid=nothing,
+    eent::Bool=false, eclust::Bool=false, enone::Bool=false, eset=nothing, ere=nothing, esigma=nothing, eid=nothing,
+    pnone::Bool=false, plaplace::Bool=false, values...,
+)
+    exclusive(; fast, hand)
+    exclusive(; wpb, wgsc, wblosum, wnone)
+    exclusive(; eent, eclust, enone, eset=!isnothing(eset))
+    exclusive(; pnone, plaplace)
+    requires(ok, name, flag) = ok || throw(ArgumentError("`$name` requires `$flag=true`"))
+    requires(!hand || isnothing(symfrac), :symfrac, :fast)
+    requires(wblosum || isnothing(wid), :wid, :wblosum)
+    requires(eclust || isnothing(eid), :eid, :eclust)
+    given = filter(!isnothing ∘ last, pairs((; symfrac, fragthresh, wid, ere, esigma, eid, values...)))
+    return BuildOptions(;
+        columns=hand ? :hand : :fast,
+        weights=wgsc ? :gsc : wblosum ? :blosum : wnone ? :none : :pb,
+        neff=eclust ? :clusters : enone ? :none : something(eset, :entropy),
+        prior=pnone ? :none : plaplace ? :laplace : :dirichlet,
+        given...,
+    )
+end
+
+"Check that at most one of the flags is set."
+function exclusive(; flags...)
+    count(values(values(flags))) <= 1 ||
+        throw(ArgumentError(join(("`$name`" for name in keys(flags)), ", ", " and ") * " are mutually exclusive"))
+end
+
+"The alphabet asserted by flags, or `nothing`."
+function asserted_alphabet(amino::Bool, dna::Bool, rna::Bool)
+    exclusive(; amino, dna, rna)
+    return amino ? AMINO : dna ? DNA : rna ? RNA : nothing
+end
+
+"The lines that `hmmbuild` prints about the options that differ from the defaults."
+function build_settings(o::BuildOptions, cpu)
+    d = BuildOptions()
+    used(name, show=string) = (x = getfield(o, name); x == getfield(d, name) ? nothing : show(x))
+    fitted(name, show=string) = (x = o.calibration[name]; x == d.calibration[name] ? nothing : show(x))
+    fixed(x) = @sprintf("%f", x)
+    short(x) = @sprintf("%.3f", x)
+    bits(x) = @sprintf("%f bits", x)
+    return (
+        "model architecture construction" => o.columns === :hand ? "hand-specified by RF annotation" : nothing,
+        "sym fraction for model structure" => used(:symfrac, short),
+        "seq called frag if L <= x*alen" => used(:fragthresh, short),
+        "relative weighting scheme" => used(:weights, x -> (gsc="G/S/C", blosum="BLOSUM filter", none="none")[x]),
+        "frac id cutoff for BLOSUM wgts" => used(:wid, fixed),
+        "effective seq number scheme" => o.neff === :clusters ? "single linkage clusters" : o.neff === :none ? "none" : nothing,
+        "effective seq number" => o.neff isa Float64 ? "set to " * fixed(o.neff) : nothing,
+        "minimum rel entropy target" => used(:ere, bits),
+        "entropy target sigma parameter" => used(:esigma, bits),
+        "frac id cutoff for --eclust" => used(:eid, fixed),
+        "prior scheme" => used(:prior, x -> (none="none", laplace="Laplace +1")[x]),
+        "seq length for MSV Gumbel mu fit" => fitted(:EmL),
+        "seq number for MSV Gumbel mu fit" => fitted(:EmN),
+        "seq length for Vit Gumbel mu fit" => fitted(:EvL),
+        "seq number for Vit Gumbel mu fit" => fitted(:EvN),
+        "seq length for Fwd exp tau fit" => fitted(:EfL),
+        "seq number for Fwd exp tau fit" => fitted(:EfN),
+        "tail mass for Fwd exp tau fit" => fitted(:Eft, fixed),
+        "gap open probability" => used(:popen, fixed),
+        "gap extend probability" => used(:pextend, fixed),
+        "max insert length" => used(:maxinsertlen),
+        "number of worker threads" => cpu,
+        (o.calibration.seed == 0 ? "random number seed" : "random number seed set to") =>
+            fitted(:seed, x -> x == 0 ? "one-time arbitrary" : string(x)),
+        "window length tail mass" => used(:w_beta, x -> general_format(x, 6) * " bits"),
+        "window length " => used(:w_length),
+    )
+end
+
+"""
+    hmmbuild(msafile; options...)
 
 Build a profile HMM from each multiple sequence alignment in `msafile`.
 
@@ -118,37 +203,76 @@ Returns a named tuple with the paths of the output files:
 - `o`: summary of the models built
 - `O`: the alignments, annotated with the columns that became part of the model
 
-Keyword arguments mirror the command-line options of the `hmmbuild` program:
+Keyword arguments mirror the command-line options of the `hmmbuild` program. Options without an
+argument are `true` or `false`.
 - `n`: name of the model, if there is only one alignment. By default the name of the
   alignment or, if it has none, of the file.
 - `amino`, `dna`, `rna`: assert the alphabet of the alignment, instead of guessing it
+- `informat`: format of `msafile`, as for [`MSAReader`](@ref); by default it is detected
+- `cpu`: number of threads to use; by default, all the threads of the Julia session
+
+How columns of the alignment become match states:
+- `fast`: those with a fraction of residues, as opposed to gaps, of at least `symfrac=0.5`
+  (the default)
+- `hand`: those marked in the reference annotation of the alignment
+- `fragthresh=0.5`: take sequences of length up to this fraction of that of the alignment as
+  fragments
+
+Relative weights of the sequences:
+- `wpb`: position-based (the default)
+- `wgsc`: from a tree, by the Gerstein/Sonnhammer/Chothia algorithm
+- `wblosum`: from clusters, with identity `wid=0.62`
+- `wnone`: uniform
+
+Effective number of sequences:
+- `eent`: to get a relative entropy of at least `ere` bits per position, by default 0.59 for
+  proteins and 0.62 for nucleic acids, and of about `esigma=45.0` bits in total (the default)
+- `eclust`: the number of clusters, with identity `eid=0.62`
+- `enone`: the number of sequences
+- `eset`: this number
+
+Estimation of the parameters:
+- `pnone`: use no prior; probabilities are observed frequencies
+- `plaplace`: use a Laplace +1 prior, instead of a mixture Dirichlet prior
+- `popen`, `pextend`: fix the probabilities of opening and extending a gap
+- `maxinsertlen`: limit to the expected length of insertions
+
+Calibration of E-values, and others:
+- `EmL=200`, `EmN=200`, `EvL=200`, `EvN=200`, `EfL=100`, `EfN=200`: length and number of random
+  sequences for the MSV, Viterbi and Forward scores
+- `Eft=0.04`: mass of the tail fitted for Forward scores
+- `seed=42`: seed for the random sequences; 0 picks an arbitrary one
+- `w_length`, `w_beta=1e-7`: for nucleic acids, upper bound on the length of a hit, and the
+  probability of a longer one from which it is computed by default
 
 To build models from alignments in memory, see [`build`](@ref).
 """
-function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::Bool=false)
-    amino + dna + rna <= 1 || throw(ArgumentError("`amino`, `dna` and `rna` are mutually exclusive"))
+function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::Bool=false, informat=nothing, cpu=nothing, flags...)
     started = time()
-    abc = amino ? AMINO : dna ? DNA : rna ? RNA : :guess
-    msas = MSAReader(msafile; abc)
+    options = build_options(; flags...)
+    abc = something(asserted_alphabet(amino, dna, rna), :guess)
+    msas = MSAReader(msafile; format=informat, abc)
+    threads = max(1, something(cpu, Threads.nthreads()))
     paths = with_output_files(3) do (hmmout, o, O), hmmfile, io, processed
         write_banner(io, "hmmbuild", "profile HMM construction from multiple sequence alignments")
         write_settings(io, 36, (
-            "input alignment file" => msafile,
+            "input alignment file" => input_name(msafile),
             "output HMM file" => hmmout,
             "name (the single) HMM" => n,
             "output directed to file" => o,
             "processed alignment resaved to" => O,
             "input alignment is asserted as" => amino ? "protein" : dna ? "DNA" : rna ? "RNA" : nothing,
+            build_settings(options, cpu)...,
         ))
         print(io, RULE, "\n\n")
         write_build_header(io, msas.abc)
         count = 0
         bg = Background(msas.abc)
-        for batch in Iterators.partition(msas, 4 * Threads.nthreads())
+        for batch in Iterators.partition(msas, 4 * threads)
             names = [build_name(msa, n, msafile, count + i, length(batch)) for (i, msa) in enumerate(batch)]
             built = Vector{BuildResult}(undef, length(batch))
-            parallel_foreach(() -> nothing, length(batch), Threads.nthreads()) do _, i
-                built[i] = build_with_traces(batch[i], names[i], 42)
+            parallel_foreach(() -> nothing, length(batch), threads) do _, i
+                built[i] = build_with_traces(batch[i], names[i], options)
             end
             for (msa, b) in zip(batch, built)
                 count += 1
@@ -173,6 +297,8 @@ function build_name(msa::MSA, n, msafile, idx::Int, nbatch::Int)
     end
     isnothing(n) || return String(n)
     isnothing(msa.name) || return msa.name
+    (msafile isa IO || msafile == "-") &&
+        fail("Failed to set model name: msa has no name, no msa filename, and no -n")
     return first(splitext(basename(msafile)))
 end
 
@@ -190,9 +316,11 @@ function write_build_row(io::IO, idx::Int, msa::MSA, b::BuildResult, bg::Backgro
 end
 
 """
-    hmmsearch(hmmfile, seqdb; cpu=nothing, acc=false, noali=false, notextw=false, textw=nothing, options...)
+    hmmsearch(hmmfile, seqdb; cpu=nothing, tformat=nothing, acc=false, noali=false, notextw=false, textw=nothing, options...)
 
 Search the sequence database `seqdb` with the profile HMMs in `hmmfile`.
+
+One of them can be `"-"`, the standard input. But `seqdb` can't if there are several profiles.
 
 Returns a named tuple with the paths of the output files:
 - `o`: the main report, with alignments
@@ -203,6 +331,7 @@ Returns a named tuple with the paths of the output files:
 
 Keyword arguments mirror the command-line options of the `hmmsearch` program:
 - `cpu`: number of threads to use; by default, all the threads of the Julia session
+- `tformat`: format of `seqdb`; by default it is detected
 - `acc`: if `true`, show accessions instead of names in the main report, where available
 - `noali`: if `true`, leave out the alignments of the main report
 - `textw`: maximum width of the lines of the main report; 120 by default, which is the minimum
@@ -212,16 +341,22 @@ Keyword arguments mirror the command-line options of the `hmmsearch` program:
 
 To get the hits as Julia objects, see [`search`](@ref).
 """
-function hmmsearch(hmmfile, seqdb; cpu=nothing, acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...)
+function hmmsearch(hmmfile, seqdb; cpu=nothing, tformat=nothing, acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...)
     text = text_options(; acc, noali, notextw, textw)
     search_options = SearchOptions(; options...)
+    check_standard_input(hmmfile, seqdb)
     hmms = HMMReader(hmmfile)
-    isfile(seqdb) || fail("Failed to open sequence file ", seqdb, " for reading")
+    if seqdb == "-"
+        hmms = collect(hmms)
+        length(hmms) > 1 && fail("Target sequence file - isn't rewindable; can't search it with multiple queries")
+    end
+    check_sequence_file(seqdb)
+    database = SequenceFile(seqdb, tformat)
     paths = with_output_files(5) do files, io, alignment, tblout, domtblout, pfamtblout
         write_banner(io, "hmmsearch", "search profile(s) against a sequence database")
         write_settings(io, 35, (
-            "query HMM file" => hmmfile,
-            "target sequence database" => seqdb,
+            "query HMM file" => input_name(hmmfile),
+            "target sequence database" => input_name(seqdb),
             "output directed to file" => files[1],
             "MSA of all hits saved to file" => files[2],
             "per-seq hits tabular output" => files[3],
@@ -229,11 +364,11 @@ function hmmsearch(hmmfile, seqdb; cpu=nothing, acc::Bool=false, noali::Bool=fal
             "pfam-style tabular hit output" => files[5],
         ))
         write_search_settings(io, "sequence", text, options)
-        write_settings(io, 35, ("number of worker threads" => cpu,))
+        write_settings(io, 35, ("targ <seqfile> format asserted" => tformat, "number of worker threads" => cpu))
         print(io, RULE, "\n\n")
         header = true
         threads = something(cpu, Threads.nthreads())
-        search(hmms, seqdb, search_options, threads) do result
+        search(hmms, database, search_options, threads) do result
             write_results(io, result; text...)
             msa = MSA(result)
             if isnothing(msa)
@@ -249,8 +384,8 @@ function hmmsearch(hmmfile, seqdb; cpu=nothing, acc::Bool=false, noali::Bool=fal
         end
         println(io, "[ok]")
         outputs = (:o, :A, :tblout, :domtblout, :pfamtblout) .=> files
-        command = command_line("hmmsearch", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :cpu => cpu), hmmfile, seqdb)
-        foreach(table -> write_table_tail(table, "hmmsearch", "SEARCH", hmmfile, seqdb, command), (tblout, domtblout, pfamtblout))
+        command = command_line("hmmsearch", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :tformat => tformat, :cpu => cpu), input_name(hmmfile), input_name(seqdb))
+        foreach(table -> write_table_tail(table, "hmmsearch", "SEARCH", input_name(hmmfile), input_name(seqdb), command), (tblout, domtblout, pfamtblout))
     end
     o, A, tblout, domtblout, pfamtblout = paths
     return (; o, A, tblout, domtblout, pfamtblout)
@@ -272,6 +407,7 @@ the `hmmpress` program:
 - `f`: if `true`, replace the files if they exist; otherwise that is an error
 """
 function hmmpress(hmmfile; f::Bool=false)
+    hmmfile == "-" && fail("Can't use - for <hmmfile> argument: can't index standard input")
     hmms = HMMReader(hmmfile)
     open(io -> read(io, 2), hmmfile) == [0x1f, 0x8b] && fail("HMM file ", hmmfile, " must be a normal file, not gzipped or a stdin pipe")
     h3m, h3i, h3f, h3p = map(suffix -> hmmfile * suffix, PRESSED_SUFFIXES)
@@ -292,7 +428,7 @@ end
     hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc=false, noali=false, notextw=false, textw=nothing, options...)
 
 Search the profile HMMs in `hmmdb`, which [`hmmpress`](@ref) must have prepared, for those that
-match each of the sequences in `seqfile`.
+match each of the sequences in `seqfile`, which can be `"-"` for the standard input.
 
 Returns a named tuple with the paths of the output files:
 - `o`: the main report, with alignments
@@ -309,14 +445,15 @@ To get the hits as Julia objects, see [`scan`](@ref).
 function hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...)
     text = text_options(; acc, noali, notextw, textw)
     search_options = SearchOptions(; options...)
+    hmmdb == "-" && fail("hmmscan cannot read <hmm database> from stdin stream, because it must have hmmpress'ed auxfiles")
     isfile(hmmdb) || fail("HMM file ", hmmdb, " not found")
     db = PressedDatabase(hmmdb)
-    isfile(seqfile) || fail("Failed to open sequence file ", seqfile, " for reading")
+    check_sequence_file(seqfile)
     sequences = SequenceReader(seqfile; format=qformat, db.abc)
     paths = with_output_files(4) do files, io, tblout, domtblout, pfamtblout
         write_banner(io, "hmmscan", "search sequence(s) against a profile database")
         write_settings(io, 35, (
-            "query sequence file" => seqfile,
+            "query sequence file" => input_name(seqfile),
             "target HMM database" => hmmdb,
             "output directed to file" => files[1],
             "per-seq hits tabular output" => files[2],
@@ -339,10 +476,10 @@ function hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc::Bool=false, 
         end
         println(io, "[ok]")
         outputs = (:o, :tblout, :domtblout, :pfamtblout) .=> files
-        command = command_line("hmmscan", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :qformat => qformat, :cpu => cpu), hmmdb, seqfile)
+        command = command_line("hmmscan", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :qformat => qformat, :cpu => cpu), hmmdb, input_name(seqfile))
         # HMMER gives the wrong mode in the last one
         for (table, mode) in ((tblout, "SCAN"), (domtblout, "SCAN"), (pfamtblout, "SEARCH"))
-            write_table_tail(table, "hmmscan", mode, seqfile, hmmdb, command)
+            write_table_tail(table, "hmmscan", mode, input_name(seqfile), hmmdb, command)
         end
     end
     o, tblout, domtblout, pfamtblout = paths
@@ -377,6 +514,7 @@ Keyword arguments mirror the command-line options of the `hmmalign` program:
 To get the alignment as a Julia object, see [`align`](@ref).
 """
 function hmmalign(hmmfile, seqfile; informat=nothing, outformat=nothing)
+    check_standard_input(hmmfile, seqfile)
     format = format_symbol(MSA_FORMATS, something(outformat, "stockholm"))
     isnothing(format) && fail(outformat, " is not a recognized output MSA file format")
     msa = align(read_hmm(hmmfile), seqfile; format=informat)

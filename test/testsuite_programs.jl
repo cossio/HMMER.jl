@@ -3,9 +3,9 @@
 #
 # Not here, for lack of the programs or options that they test:
 # - i3 (phmmer), i14 (hmmemit), i15 (hmmconvert), i18 and iss159 (nhmmer), i19 and i22
-#   (hmmpgmd), i20 (makehmmerdb), i17 (input from `-`) and i6 (hmmalign --mapali);
-# - the parts of i7 (--fragthresh), i10 (phmmer, jackhmmer), i11 (--mapali) and i21 (phmmer, nhmmer, NCBI databases) for other programs
-#   and options;
+#   (hmmpgmd), i20 (makehmmerdb) and i6 (hmmalign --mapali);
+# - the parts of i10 (phmmer, jackhmmer), i11 (--mapali), i17 (jackhmmer and others) and i21 (phmmer,
+#   nhmmer, NCBI databases) for other programs and options;
 # - the exercises of other options.
 
 using Test: @test, @test_throws, @testset
@@ -63,6 +63,23 @@ end
         hmm = HMMER.read_hmm(hmmbuild(data("M1.sto"); option => true).hmmout)
         @test (hmm.M, hmm.abc) == (1, abc)
     end
+    fast = (; EmL=10, EvL=10, EfL=10)
+    for options in (
+        (; fast=true), (; hand=true), (; symfrac=1.0), (; fragthresh=0.4), (; wpb=true), (; wgsc=true), (; wblosum=true),
+        (; wnone=true), (; wblosum=true, wid=0.5), (; eent=true), (; eclust=true), (; enone=true), (; eset=1.0),
+        (; eent=true, ere=0.55), (; eent=true, esigma=44.0), (; eclust=true, eid=0.6), (; pnone=true), (; plaplace=true),
+        (; EmL=100), (; EmN=250), (; EvL=100), (; EvN=250), (; EfL=100), (; EfN=250), (; Eft=0.045),
+        (; informat="stockholm"), (; seed=42),
+    )
+        @test name(hmmbuild(data("20aa.sto"); fast..., options...)) == "test"
+    end
+    for options in (
+        (; fast=true, hand=true), (; wpb=true, wnone=true), (; eent=true, eset=1.0), (; pnone=true, plaplace=true),
+        (; wid=0.5), (; eid=0.5), (; hand=true, symfrac=0.1), (; symfrac=2), (; EmN=0), (; Eft=1), (; popen=0.5), (; seed=-1),
+    )
+        @test_throws ArgumentError hmmbuild(data("20aa.sto"); options...)
+    end
+    @test_throws MethodError hmmbuild(data("20aa.sto"); nonsense=true)
 end
 
 @testset "exercise hmmsearch" begin
@@ -75,7 +92,7 @@ end
         (; E=0.01), (; T=20), (; domE=0.01), (; domT=20),
         (; incE=0.01), (; incT=20), (; incdomE=0.01), (; incdomT=20),
         (; max=true), (; F1=0.03), (; F2=0.002), (; F3=0.0002), (; nobias=true), (; nonull2=true),
-        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; cpu=0), (; cpu=2),
+        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; tformat="fasta"), (; cpu=0), (; cpu=2),
     )
     for kws in exercises
         result = hmmsearch(hmmfile, db; kws...)
@@ -214,14 +231,16 @@ end
 @testset "i7: fragments" begin
     a, b, gap = SEQ20[1:10], SEQ20[11:20], "-"^10
     rows = [a * gap^3, gap * b * gap^2, gap^2 * a * gap, gap^3 * b]
-    result = hmmbuild(write_file("""
+    msafile = write_file("""
         # STOCKHOLM 1.0
         #=GF ID test
         $(join(["seq$i $row" for (i, row) in enumerate(rows)], "\n"))
         //
-        """))
+        """)
+    result = hmmbuild(msafile)
     @test occursin(r"^1 +test +4 +40 +40 "m, contents(result.o))
     @test [aligned(result.O, "seq$i") for i in 1:4] == replace.(rows, '-' => '~')
+    @test_throws HMMERError hmmbuild(msafile; fragthresh=0.0) # no consensus columns
 end
 
 @testset "i8: nonresidues" begin
@@ -351,7 +370,6 @@ end
 end
 
 @testset "i16: fragments with only insertions" begin
-    # with `--hand` in the original, for the same consensus columns
     result = hmmbuild(write_file("""
         # STOCKHOLM 1.0
         #=GF ID test
@@ -361,8 +379,58 @@ end
         seq3     KLM...N
         seqx     ---pqr-
         //
-        """))
+        """); hand=true)
     @test aligned(result.O, "seqx") == "~~~pqr~"
+end
+
+"The result of `f(stdin)`, where the standard input has the contents of a file."
+with_stdin(f, path) = open(io -> redirect_stdin(f, io), path)
+
+@testset "i17: standard input" begin
+    msafile = write_file(contents(data("minifam")))
+    without_date(path) = filter(!startswith("DATE"), readlines(path))
+    expected = hmmbuild(msafile)
+    for result in (with_stdin(() -> hmmbuild("-"; informat="stockholm"), msafile), open(hmmbuild, msafile))
+        @test without_date(result.hmmout) == without_date(expected.hmmout)
+        @test without_comments(result.o) == without_comments(expected.o)
+        @test occursin(r"^# input alignment file: +-$"m, contents(result.o))
+    end
+    hmmfile = data("RRM_1.hmm")
+    hmms = expected.hmmout
+    seqs = write_sequences(emit_fragments(HMMER.MersenneRNG(42), HMMER.read_hmm(hmmfile), 10))
+    aligned = contents(hmmalign(hmmfile, seqs).o)
+    @test contents(with_stdin(() -> hmmalign("-", seqs), hmmfile).o) == aligned
+    @test contents(with_stdin(() -> hmmalign(hmmfile, "-"), seqs).o) == aligned
+    @test contents(open(io -> hmmalign(hmmfile, io), seqs).o) == aligned
+    @test_throws HMMERError hmmalign("-", "-")
+    fetched = contents(hmmfetch(hmms, "Caudal_act").o)
+    @test contents(with_stdin(() -> hmmfetch("-", "Caudal_act"), hmms).o) == fetched
+    @test contents(open(io -> hmmfetch(io, "Caudal_act"), hmms).o) == fetched
+    # searches
+    same(a, b; fields=(:o, :tblout, :domtblout)) = all(f -> without_comments(a[f]) == without_comments(b[f]), fields)
+    hmm = HMMER.read_hmm(hmmfile)
+    rng = HMMER.MersenneRNG(42)
+    db = write_sequences([
+        emit_fragments(rng, hmm, 10);
+        [text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 400)) for i in 1:100]
+    ])
+    found = hmmsearch(hmmfile, db)
+    @test !isempty(tblout(found))
+    @test same(with_stdin(() -> hmmsearch("-", db), hmmfile), found)
+    @test same(with_stdin(() -> hmmsearch(hmmfile, "-"), db), found)
+    @test same(open(io -> hmmsearch(hmmfile, io), db), found)
+    @test_throws r"not both" hmmsearch("-", "-")
+    @test_throws r"multiple queries" with_stdin(() -> hmmsearch(hmms, "-"), db)
+    @test_throws r"Can't use - for <hmmfile>" with_stdin(() -> hmmpress("-"), hmms)
+    hmmdb = pressed(write_file(contents(hmmfile) * contents(data("Caudal_act.hmm"))))
+    found = hmmscan(hmmdb, seqs)
+    @test !isempty(tblout(found))
+    @test same(with_stdin(() -> hmmscan(hmmdb, "-"), seqs), found)
+    @test same(open(io -> hmmscan(hmmdb, io), seqs), found)
+    @test_throws r"hmmscan cannot read" with_stdin(() -> hmmscan("-", seqs), hmmdb)
+    # without a name in the alignment, the model needs one
+    @test_throws HMMERError hmmbuild(IOBuffer(ALI20))
+    @test HMMER.read_hmm(hmmbuild(IOBuffer(ALI20); n="foo").hmmout).name == "foo"
 end
 
 @testset "missing data next to deletions" begin # not in the original; HMMER 3.4 gives this

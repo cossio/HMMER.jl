@@ -43,7 +43,7 @@ end
 
 Search a collection of models for those that match a sequence, as `hmmscan` does. Returns a
 [`SearchResult`](@ref): a vector of the [`Hit`](@ref)s, best first. With a vector of sequences,
-or the path of a file of sequences, returns a vector of results.
+the path of a file of sequences, or an `IO`, returns a vector of results.
 
 `hmms` is a vector of [`ProfileHMM`](@ref)s or the path of a file. A large file is best prepared
 with [`hmmpress`](@ref) once: then its models are not read whole, but only what is needed of each.
@@ -67,7 +67,7 @@ memory, and `sequences` can be any iterator, such as a [`SequenceReader`](@ref).
 scan(f, sequences, hmms; threads::Integer=Threads.nthreads(), options...) =
     scan(f, sequences, open_models(hmms, threads), SearchOptions(; options...), threads)
 
-scan(f, path::AbstractString, db::ModelDatabase, options::SearchOptions, threads::Integer) =
+scan(f, path::Input, db::ModelDatabase, options::SearchOptions, threads::Integer) =
     scan(f, SequenceReader(path; abc=alphabet(db)), db, options, threads)
 function scan(f, sequences, db::ModelDatabase, options::SearchOptions, threads::Integer)
     # several sequences go through the database together, to read it fewer times
