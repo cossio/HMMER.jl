@@ -19,6 +19,8 @@ hmmpress
 hmmscan
 phmmer
 jackhmmer
+nhmmer
+nhmmscan
 hmmfetch
 hmmalign
 hmmemit
@@ -68,6 +70,17 @@ write_results
 write_target_table
 write_domain_table
 write_pfam_table
+```
+
+## Searches of DNA
+
+```@docs
+search_dna
+scan_dna
+DNASearchResult
+write_dfam_table
+write_alignment_scores
+alignment_scores
 ```
 
 ## Sequences and alignments

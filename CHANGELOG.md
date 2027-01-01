@@ -19,6 +19,7 @@ HMMER.jl is now a port of HMMER 3.4 to Julia, instead of a wrapper of its binari
 - The programs `hmmemit`, `hmmconvert` (except to binary files), `hmmstat`, `hmmlogo`, `hmmsim` and `alimask`; and the corresponding functions for Julia objects: `emit`, `emit_alignment`, `consensus`, `model_statistics`, `logo`, `simulate_scores`, `mask` and `match_columns`.
 - `hmmalign` has all the options of the original program, such as `mapali` and `trim`; and `hmmfetch` has `f` and `O`.
 - HMM files of HMMER2 can be read and written, as well as all the versions of the format of HMMER3.
+- `nhmmer` and `nhmmscan`, to search DNA sequences as long as chromosomes. `HMMER.search_dna` and `HMMER.scan_dna` do this with Julia objects.
 - `build` also makes models of single sequences, from a score matrix, as `phmmer` does.
 - `hmmbuild` has all the options of the original program, except `singlemx`, `mx` and `mxfile`. `build` has them too, in a more compact form.
 - Inputs can be streams (`IO`) or `"-"`, the standard input.

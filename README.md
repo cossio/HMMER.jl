@@ -8,7 +8,7 @@ A Julia port of [HMMER](http://hmmer.org) 3.4, software to search and align biol
 There are two ways to use it:
 
 - Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmalign` and [others](https://cossio.github.io/HMMER.jl/dev/reference/)) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
-- `build`, `search`, `search_iteratively`, `scan` and `align` work with Julia objects, without files.
+- `build`, `search`, `search_iteratively`, `scan`, `search_dna`, `scan_dna` and `align` work with Julia objects, without files.
 
 ## Installation
 
@@ -92,6 +92,30 @@ using HMMER: hmmpress, hmmscan
 hmmpress(model.hmmout) # once for each database of profiles
 
 hits = hmmscan(model.hmmout, seqdb)
+
+read(hits.tblout, String)
+```
+
+### Search DNA
+
+```julia
+using HMMER: nhmmer
+
+query = tempname()
+write(
+    query,
+    """
+    # STOCKHOLM 1.0
+    seq1 TTAGGTTGGTGCAAAAGTAATTGCGGTTTTTGCCATT
+    seq2 TTAGGTTGGTGCAAACGTAATTGCGGTTTTTGCAATT
+    //
+    """,
+)
+
+genome = tempname()
+write(genome, ">chromosome\n", "GATTACACCTGA"^20, "AATGGCAAAAACCGCAATTACTTTTGCACCAACCTAA", "CCTGAGATTACA"^20, "\n")
+
+hits = nhmmer(query, genome) # in both strands
 
 read(hits.tblout, String)
 ```

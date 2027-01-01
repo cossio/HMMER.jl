@@ -20,6 +20,14 @@
                 values(phmmer(fasta, fasta))..., values(jackhmmer(fasta, fasta; N=2))..., esl_reformat("afa", msafile).o, esl_reformat("fasta", msafile).o,
             ]
             foreach(rm, outputs)
+
+            dna = "TTAGGTTGGTGCAAAAGTAATTGCGGTTTTTGCCATTACTTTTAATGGCAAAAACCGCAATTACTTTTGCACCAACCTAA"
+            query, genome = joinpath(dir, "query.fa"), joinpath(dir, "genome.fa")
+            write(query, ">query\n", dna, "\n")
+            write(genome, ">genome\n", "GATTACACCTGA"^20, dna, "GATTACACCTGA"^20, "\n")
+            found = nhmmer(query, genome)
+            pressed = hmmpress(found.hmmout)
+            foreach(rm, [values(pressed)..., values(nhmmscan(found.hmmout, genome))..., values(found)...])
             hmm = build(read_msa(msafile))
             search(hmm, [Sequence("a", "MKVLSPADKTNVKAAWGKVGAHAGEYGAEALERM")])
         end

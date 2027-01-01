@@ -211,7 +211,7 @@ end
 Names of the model and the sequence of an alignment, if accessions are preferred. The model
 may not be the query, if that is a sequence too.
 """
-function alignment_accessions(r::SearchResult, h::Hit, a::Alignment)
+function alignment_accessions(r, h::Hit, a::Alignment)
     query = shown_name(r.query, true)
     r.scan && return shown_name(h, true), query
     return r.query isa ProfileHMM ? query : a.hmm_name, shown_name(h, true)
@@ -219,6 +219,7 @@ end
 
 function write_alignment(io::IO, a::Alignment, width::Union{Integer,Nothing}; hmm_name=a.hmm_name, seq_name=a.seq_name)
     namew = max(ncodeunits(hmm_name), ncodeunits(seq_name))
+    step = a.seq_from < a.seq_to ? 1 : -1 # on the reverse strand, coordinates decrease
     coordw = maximum(ndigits, (a.hmm_from, a.hmm_to, a.seq_from, a.seq_to))
     n = length(a)
     block = isnothing(width) ? n : width - namew - 2coordw - 5
@@ -235,11 +236,11 @@ function write_alignment(io::IO, a::Alignment, width::Union{Integer,Nothing}; hm
         isnothing(a.rf) || println(io, margin, ' ', part(a.rf), " RF")
         println(io, "  ", padleft(hmm_name, namew), ' ', lpad(k, coordw), ' ', part(a.model), ' ', rpad(k + nk - 1, coordw))
         println(io, margin, ' ', part(a.match))
-        start, stop = ni > 0 ? (lpad(i, coordw), rpad(i + ni - 1, coordw)) : (lpad('-', coordw), lpad('-', coordw))
+        start, stop = ni > 0 ? (lpad(i, coordw), rpad(i + step * (ni - 1), coordw)) : (lpad('-', coordw), lpad('-', coordw))
         println(io, "  ", padleft(seq_name, namew), ' ', start, ' ', part(a.sequence), ' ', stop)
         println(io, margin, ' ', part(a.posterior), " PP")
         k += nk
-        i += ni
+        i += step * ni
     end
 end
 Base.show(io::IO, ::MIME"text/plain", a::Alignment) = write_alignment(io, a, max(displaysize(io)[2], 40))
@@ -395,9 +396,13 @@ Multiple alignment of the significant domains to the model, or `nothing` if ther
 The targets of the search must be sequences. If the query is a sequence, `with_query=true` puts
 it in the first row.
 """
-function MSA(r::SearchResult; with_query::Bool=false, program=r.query isa Sequence ? "phmmer" : "hmmsearch")
+MSA(r::SearchResult; with_query::Bool=false, program=r.query isa Sequence ? "phmmer" : "hmmsearch") =
+    align_hits(r, program; all_consensus=true, with_query)
+
+function align_hits(r, program; all_consensus::Bool, with_query::Bool=false)
     r.scan && throw(ArgumentError("cannot align hits to different models"))
     abc = r.query.abc::Alphabet
+    M = with_query ? length(r.query) : 0
     nonempty(s) = isnothing(s) || isempty(s) ? nothing : s
     seqs, traces, names = Vector{UInt8}[], Trace[], String[]
     accs, descs = Union{String,Nothing}[], Union{String,Nothing}[]
@@ -412,6 +417,7 @@ function MSA(r::SearchResult; with_query::Bool=false, program=r.query isa Sequen
     for h in r, d in h.domains
         d.included || continue
         a = d.alignment
+        M = a.model_length
         push!(seqs, digitize(abc, filter(!=(UInt8('-')), codeunits(a.sequence))))
         push!(traces, Trace(a))
         push!(names, string(h.name, '/', a.seq_from, '-', a.seq_to))
@@ -419,7 +425,7 @@ function MSA(r::SearchResult; with_query::Bool=false, program=r.query isa Sequen
         push!(descs, string("[subseq from] ", isempty(h.desc) ? h.name : h.desc))
     end
     isempty(seqs) && return nothing
-    msa = align_traces(seqs, names, traces, r.counts.nodes, abc; all_consensus=true, pp_from=with_query ? 2 : 1)
+    msa = align_traces(seqs, names, traces, M, abc; all_consensus, pp_from=with_query ? 2 : 1)
     all(isnothing, accs) || (msa.sqacc = accs)
     msa.sqdesc = descs
     msa.name, msa.acc, msa.desc = r.query.name, nonempty(r.query.acc), nonempty(r.query.desc)

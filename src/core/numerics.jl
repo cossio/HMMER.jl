@@ -152,6 +152,11 @@ function gumbel_surv(x, mu, lambda)
     return abs(ey) < 5e-9 ? -ey : 1 - exp(ey)
 end
 
+function gumbel_invsurv(p, mu, lambda)
+    log_part = p < 5e-9 ? (p^p - 1) / p : log(-1.0 * log(1 - p))
+    return mu - log_part / lambda
+end
+
 function gumbel_logsurv(x, mu, lambda)
     y = lambda * (x - mu)
     ey = -exp(-y)

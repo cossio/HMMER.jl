@@ -14,6 +14,10 @@ module testsuite_programs
     using Test: @testset
     @testset verbose=true "HMMER test suite: programs" begin include("testsuite_programs.jl") end
 end
+module testsuite_dna
+    using Test: @testset
+    @testset verbose=true "HMMER test suite: DNA searches" begin include("testsuite_dna.jl") end
+end
 module testsuite_units
     using Test: @testset
     @testset verbose=true "HMMER test suite: units" begin include("testsuite_units.jl") end

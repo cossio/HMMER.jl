@@ -1,10 +1,10 @@
 # HMMER's `testsuite/`, for the programs and options that this package has: the "exercises" of
 # `testsuite.sqc`, the integration tests `i*.pl` and `i*.sh`, and `src/hmmpress.itest.pl`.
 #
+# The searches of DNA are in `testsuite_dna.jl`.
+#
 # Not here, for lack of the programs or options that they test:
-# - i18 and iss159 (nhmmer) and i20 (makehmmerdb);
-# - the parts of i17 (nhmmer and others) and i21 (nhmmer, NCBI databases) for other programs and
-#   options;
+# - the part of i21 about NCBI databases;
 # - i19 and i22 (hmmpgmd, hmmpgmd_shard and hmmc2): the daemon is not ported. It is a server for
 #   websites, and a Julia session already keeps databases in memory;
 # - the exercises of other options.
