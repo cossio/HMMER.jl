@@ -145,9 +145,9 @@ end
 # --- reading --------------------------------------------------------------------------
 
 """
-    HMMReader(file)
+    HMMReader(input)
 
-Iterate over the [`ProfileHMM`](@ref)s of a file. Reads all HMMER3 ASCII formats
+Iterate over the [`ProfileHMM`](@ref)s of a file or `IO`; `"-"` is the standard input. Reads all HMMER3 ASCII formats
 (`HMMER3/a` to `HMMER3/f`), optionally gzip-compressed (`.gz`).
 """
 mutable struct HMMReader
@@ -161,8 +161,13 @@ mutable struct HMMReader
 end
 
 function HMMReader(path::AbstractString)
-    isfile(path) || fail("HMM file ", path, " not found")
-    r = HMMReader(read_file(path), String(path), 1, 1, 0, 0, nothing)
+    path == "-" || isfile(path) || fail("HMM file ", path, " not found")
+    return HMMReader(read_file(path), path)
+end
+HMMReader(io::IO) = HMMReader(maybe_gunzip(read(io)), "-")
+
+function HMMReader(bytes::Vector{UInt8}, path::AbstractString)
+    r = HMMReader(bytes, String(path), 1, 1, 0, 0, nothing)
     isempty(r.bytes) && fail("HMM file ", path, " is empty")
     if length(r.bytes) >= 4
         # binary formats are tagged by four bytes with the high bit set
@@ -183,22 +188,22 @@ function Base.iterate(r::HMMReader, _=nothing)
 end
 
 """
-    read_hmms(file) -> Vector{ProfileHMM}
+    read_hmms(input) -> Vector{ProfileHMM}
 
-Read all the profile HMMs of a file. See also [`HMMReader`](@ref), which reads one at a time.
+Read all the profile HMMs of a file or `IO`. See also [`HMMReader`](@ref), which reads one at a time.
 """
-read_hmms(path::AbstractString) = collect(HMMReader(path))
+read_hmms(path::Input) = collect(HMMReader(path))
 
 """
-    read_hmm(file) -> ProfileHMM
+    read_hmm(input) -> ProfileHMM
 
-Read a file that has exactly one profile HMM.
+Read a file or `IO` that has exactly one profile HMM.
 """
-function read_hmm(path::AbstractString)
+function read_hmm(path::Input)
     r = HMMReader(path)
     hmm = next_hmm!(r)
-    isnothing(hmm) && fail("no HMM found in ", path)
-    isnothing(next_hmm!(r)) || fail("HMM file ", path, " does not contain just one HMM")
+    isnothing(hmm) && fail("no HMM found in ", r.path)
+    isnothing(next_hmm!(r)) || fail("HMM file ", r.path, " does not contain just one HMM")
     return hmm
 end
 
@@ -455,13 +460,13 @@ function read_stats!(ev::Vector{Float32}, r::HMMReader, version::Char)
 end
 
 """
-    fetch_hmm(file, key) -> ProfileHMM
+    fetch_hmm(input, key) -> ProfileHMM
 
-Retrieve the profile HMM named `key`, or with accession `key`, from an HMM file.
+Retrieve the profile HMM named `key`, or with accession `key`, from an HMM file or `IO`.
 """
-function fetch_hmm(path::AbstractString, key::AbstractString)
+function fetch_hmm(path::Input, key::AbstractString)
     for hmm in HMMReader(path)
         (hmm.name == key || hmm.acc == key) && return hmm
     end
-    return fail("HMM ", key, " not found in file ", path)
+    return fail("HMM ", key, " not found in file ", input_name(path))
 end
