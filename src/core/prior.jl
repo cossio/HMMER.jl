@@ -120,7 +120,17 @@ function nucleic_prior()
     )
 end
 
-prior_for(abc::Alphabet) = isnucleic(abc) ? nucleic_prior() : amino_prior()
+function laplace_prior(abc::Alphabet)
+    plus_one(n) = DirichletMixture(ones(n))
+    return Prior(plus_one(3), plus_one(2), plus_one(2), plus_one(abc.K), plus_one(abc.K))
+end
+
+"The prior called `name`: `:dirichlet`, `:laplace`, or `:none`, which gives `nothing`."
+function prior_for(abc::Alphabet, name::Symbol=:dirichlet)
+    name === :none && return nothing
+    name === :laplace && return laplace_prior(abc)
+    return isnucleic(abc) ? nucleic_prior() : amino_prior()
+end
 
 "Convert the counts in `hmm` to probabilities."
 function estimate_parameters!(hmm::ProfileHMM, prior::Prior)
@@ -145,3 +155,23 @@ function estimate_parameters!(hmm::ProfileHMM, prior::Prior)
     hmm.match[1, 1] = 1
     return hmm
 end
+
+"Without a prior, probabilities are the observed frequencies."
+function estimate_parameters!(hmm::ProfileHMM, ::Nothing)
+    t = hmm.transitions
+    M = hmm.M
+    for k in 1:(M + 1)
+        foreach(r -> normalize!(view(t, r, k)), (MM:MD, IM:II, DM:DD))
+        normalize!(view(hmm.match, :, k))
+        normalize!(view(hmm.insert, :, k))
+    end
+    t[DM, M + 1] = 1
+    t[DD, M + 1] = 0
+    if t[MD, M + 1] > 0 # no counts at the last node
+        t[MM:MD, M + 1] .= (0.5f0, 0.5f0, 0f0)
+    end
+    return hmm
+end
+estimate!(counts::AbstractVector{Float32}, ::Nothing, c, p) = normalize!(counts)
+match_prior(prior::Prior) = prior.match
+match_prior(::Nothing) = nothing

@@ -1,5 +1,6 @@
-# Relative sequence weights: Henikoff & Henikoff position-based weights, computed on
-# consensus columns only (Easel's `esl_msaweight`).
+# Relative sequence weights (Easel's `esl_msaweight`).
+
+# --- Henikoff & Henikoff position-based weights, computed on consensus columns only ---
 
 const PB_SAMPLE_THRESHOLD = 50000   # deeper alignments define consensus columns by sampling
 const PB_SAMPLE_SIZE = 10000
@@ -28,15 +29,28 @@ function consensus_columns(ct::Matrix{Int32}, abc::Alphabet)
     end
 end
 
-"Set position-based weights, which sum to the number of sequences."
-function position_based_weights!(msa::MSA)
+"Scale weights to sum to the number of sequences."
+function normalize_weights!(msa::MSA)
+    normalize!(msa.weights)
+    msa.weights .*= Float64(nseq(msa))
+    msa.has_weights = true
+    return msa
+end
+
+"""
+Set position-based weights, which sum to the number of sequences. Consensus columns are those
+of the reference annotation if `use_rf`, and are otherwise determined from the residues.
+"""
+function position_based_weights!(msa::MSA; use_rf::Bool=false)
     abc = msa.abc
     n = nseq(msa)
     n == 1 && (msa.weights[1] = 1.0; return msa)
     minspan = ceil(Int, 0.5f0 * Float32(msa.alen))
     ct = zeros(Int32, abc.Kp, msa.alen)
     cols = Int[]
-    if n > PB_SAMPLE_THRESHOLD
+    if use_rf && !isnothing(msa.rf)
+        cols = reference_columns(msa)
+    elseif n > PB_SAMPLE_THRESHOLD
         nfrag = 0
         for idx in deal(MersenneRNG64(42), PB_SAMPLE_SIZE, n)
             l, r, isfragment = residue_span(msa.rows[idx + 1], abc, minspan)
@@ -71,8 +85,59 @@ function position_based_weights!(msa::MSA)
         end
         msa.weights[idx] = len > 0 ? w / len : w
     end
-    normalize!(msa.weights)
-    msa.weights .*= Float64(n)
-    msa.has_weights = true
-    return msa
+    return normalize_weights!(msa)
+end
+
+"Columns marked as consensus in the reference annotation."
+reference_columns(msa::MSA) = findall(c -> msa.abc.inmap[c + 1] != gapcode(msa.abc), msa.rf)
+
+# --- other weighting schemes ---
+
+"Set Gerstein/Sonnhammer/Chothia weights, from the branch lengths of a UPGMA tree."
+function tree_weights!(msa::MSA)
+    n = nseq(msa)
+    n == 1 && (msa.weights[1] = 1.0; return msa)
+    D = zeros(n, n)
+    for i in 1:n, j in (i + 1):n
+        D[j, i] = D[i, j] = 1.0 - pairwise_identity(msa.abc, msa.rows[i], msa.rows[j])
+    end
+    tree = upgma!(D)
+    size_of = zeros(Int, n - 1)
+    x = zeros(n - 1) # total branch length below each node; later, the weight to share out below it
+    below(child) = child > 0 ? x[child] : 0.0
+    leaves(child) = child > 0 ? size_of[child] : 1
+    for v in (n - 1):-1:1
+        l, r = tree.left[v], tree.right[v]
+        size_of[v] = leaves(l) + leaves(r)
+        x[v] = tree.left_length[v] + tree.right_length[v]
+        l > 0 && (x[v] += x[l])
+        r > 0 && (x[v] += x[r])
+    end
+    x[1] = 0.0
+    for v in 1:(n - 1)
+        l, r = tree.left[v], tree.right[v]
+        lw = tree.left_length[v] + below(l)
+        rw = tree.right_length[v] + below(r)
+        if lw + rw == 0 # all the sequences below are identical
+            lx = l > 0 ? x[v] * (size_of[l] / size_of[v]) : x[v] / size_of[v]
+            rx = r > 0 ? x[v] * (size_of[r] / size_of[v]) : x[v] / size_of[v]
+        else
+            lx = x[v] * lw / (lw + rw)
+            rx = x[v] * rw / (lw + rw)
+        end
+        for (child, w) in ((l, lx + tree.left_length[v]), (r, rx + tree.right_length[v]))
+            child > 0 ? (x[child] = w) : (msa.weights[-child] = w)
+        end
+    end
+    return normalize_weights!(msa)
+end
+
+"Share a weight of 1 among the sequences of each cluster, as for the BLOSUM matrices."
+function cluster_weights!(msa::MSA, maxid::Float64)
+    nseq(msa) == 1 && (msa.weights[1] = 1.0; return msa)
+    cluster, n = single_linkage(msa, maxid)
+    members = zeros(Int, n)
+    foreach(c -> members[c] += 1, cluster)
+    msa.weights .= 1.0 ./ getindex.(Ref(members), cluster)
+    return normalize_weights!(msa)
 end

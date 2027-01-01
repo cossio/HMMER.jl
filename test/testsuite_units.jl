@@ -489,6 +489,35 @@ end
     end
 end
 
+@testset "tree and cluster weights" begin # esl_msaweight.c
+    tree(rows, abc) = HMMER.tree_weights!(digital(rows, abc)).weights
+    clusters(rows, abc, maxid) = HMMER.cluster_weights!(digital(rows, abc), maxid).weights
+    contrived = [0.833333, 0.833333, 0.833333, 0.833333, 1.66667]
+    for (rows, by_tree, by_cluster, alphabets) in (
+        (fill("AAAAA", 5), ones(5), ones(5), (AMINO, DNA)),
+        (["AAAAA", "AAAAA", "CCCCC", "CCCCC", "TTTTT"], contrived, contrived, (AMINO, DNA)),
+        (["GYVGS", "GFDGF", "GYDGF", "GYQGG"], [1.125, 0.875, 0.875, 1.125], [1.333333, 0.666667, 0.666667, 1.333333], (AMINO,)),
+        (["AAAAAAAAAA", "TTAAAAAAAA", "ATAAAACCCC", "GGGAAGGGGG"], [0.760870, 0.760870, 1.086957, 1.391304],
+            [0.666667, 0.666667, 1.333333, 1.333333], (AMINO, DNA)),
+        (["A----", "-C---", "--G--", "---T-", "----T"], ones(5), ones(5), (AMINO, DNA)),
+    ), abc in alphabets
+        @test tree(rows, abc) ≈ by_tree atol = 1.0e-4
+        @test clusters(rows, abc, 0.62) ≈ by_cluster atol = 1.0e-4
+        @test clusters(rows, abc, 0.0) == ones(length(rows))
+    end
+end
+
+@testset "single linkage clusters" begin # esl_msacluster.c
+    msa = digital([
+        "AAAAAAAAAA", "AAAAAAAAAA", "AAAAAAAAAC", "AAAAAAAADD", "AAAAAAAEEE", "AAAAAAFFFF",
+        "AAAAAGGGGG", "AAAAHHHHHH", "AAAIIIIIII", "AAKKKKKKKK", "ALLLLLLLLL", "MMMMMMMMMM",
+    ])
+    for (maxid, n) in ((1.0, 11), (0.5, 6), (0.0, 1))
+        clusters, found = HMMER.single_linkage(msa, maxid)
+        @test found == n == clusters[end]
+    end
+end
+
 @testset "fragments" begin # esl_msa.c, utest_MarkFragments; build.c uses another rule
     rows = ["A"^20, "."^9 * "A"^11, "."^10 * "A"^10, "."^11 * "A"^9]
     fragments(threshold) = [HMMER.missingcode(RNA) in row for row in HMMER.mark_fragments!(digital(rows, RNA), threshold).rows]
