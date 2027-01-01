@@ -257,6 +257,99 @@ function hmmsearch(hmmfile, seqdb; cpu=nothing, acc::Bool=false, noali::Bool=fal
 end
 
 """
+    hmmpress(hmmfile; f=false)
+
+Prepare the profile HMMs in `hmmfile` for [`hmmscan`](@ref).
+
+Makes four files next to `hmmfile`, and returns a named tuple with their paths and that of the
+report `o`:
+- `h3m`: the profile HMMs, in binary format
+- `h3i`: an index of them
+- `h3f`, `h3p`: profiles for the first filter of the search, and for the rest of it
+
+The names of the models must be different. Keyword arguments mirror the command-line options of
+the `hmmpress` program:
+- `f`: if `true`, replace the files if they exist; otherwise that is an error
+"""
+function hmmpress(hmmfile; f::Bool=false)
+    hmms = HMMReader(hmmfile)
+    open(io -> read(io, 2), hmmfile) == [0x1f, 0x8b] && fail("HMM file ", hmmfile, " must be a normal file, not gzipped or a stdin pipe")
+    h3m, h3i, h3f, h3p = map(suffix -> hmmfile * suffix, PRESSED_SUFFIXES)
+    for (what, path) in (("SSI index file", h3i), ("Binary HMM file", h3m), ("Binary MSV filter file", h3f), ("Binary profile file", h3p))
+        !f && isfile(path) && fail(what, " ", path, " already exists;\nDelete old hmmpress indices first")
+    end
+    o, = with_output_files(1) do _, io
+        models, accessions = press(hmms, hmmfile)
+        print(io, "Working...    done.\nPressed and indexed ", models, " HMMs (", models, " names",
+            accessions > 0 ? " and $accessions accessions" : "", ").\n",
+            "Models pressed into binary file:   ", h3m, "\nSSI index for binary model file:   ", h3i,
+            "\nProfiles (MSV part) pressed into:  ", h3f, "\nProfiles (remainder) pressed into: ", h3p, '\n')
+    end
+    return (; o, h3m, h3i, h3f, h3p)
+end
+
+"""
+    hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc=false, noali=false, notextw=false, textw=nothing, options...)
+
+Search the profile HMMs in `hmmdb`, which [`hmmpress`](@ref) must have prepared, for those that
+match each of the sequences in `seqfile`.
+
+Returns a named tuple with the paths of the output files:
+- `o`: the main report, with alignments
+- `tblout`: table of models with hits
+- `domtblout`: table of domains
+- `pfamtblout`: tables of models and domains, in the format of Pfam
+
+Keyword arguments mirror the command-line options of the `hmmscan` program. They are those of
+[`hmmsearch`](@ref), and:
+- `qformat`: format of `seqfile`; by default it is detected
+
+To get the hits as Julia objects, see [`scan`](@ref).
+"""
+function hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...)
+    text = text_options(; acc, noali, notextw, textw)
+    search_options = SearchOptions(; options...)
+    isfile(hmmdb) || fail("HMM file ", hmmdb, " not found")
+    db = PressedDatabase(hmmdb)
+    isfile(seqfile) || fail("Failed to open sequence file ", seqfile, " for reading")
+    sequences = SequenceReader(seqfile; format=qformat, db.abc)
+    paths = with_output_files(4) do files, io, tblout, domtblout, pfamtblout
+        write_banner(io, "hmmscan", "search sequence(s) against a profile database")
+        write_settings(io, 35, (
+            "query sequence file" => seqfile,
+            "target HMM database" => hmmdb,
+            "output directed to file" => files[1],
+            "per-seq hits tabular output" => files[2],
+            "per-dom hits tabular output" => files[3],
+            "pfam-style tabular hit output" => files[4],
+        ))
+        write_search_settings(io, "profile", text, options)
+        write_settings(io, 35, (
+            "input seqfile format asserted" => qformat,
+            "multithread parallelization" => isnothing(cpu) || cpu == 0 ? nothing : "$cpu workers", # 0 is the default of HMMER
+        ))
+        print(io, RULE, "\n\n")
+        header = true
+        scan(sequences, db, search_options, something(cpu, Threads.nthreads())) do result
+            write_results(io, result; text...)
+            write_target_table(tblout, result; header)
+            write_domain_table(domtblout, result; header)
+            write_pfam_table(pfamtblout, result)
+            header = false
+        end
+        println(io, "[ok]")
+        outputs = (:o, :tblout, :domtblout, :pfamtblout) .=> files
+        command = command_line("hmmscan", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :qformat => qformat, :cpu => cpu), hmmdb, seqfile)
+        # HMMER gives the wrong mode in the last one
+        for (table, mode) in ((tblout, "SCAN"), (domtblout, "SCAN"), (pfamtblout, "SEARCH"))
+            write_table_tail(table, "hmmscan", mode, seqfile, hmmdb, command)
+        end
+    end
+    o, tblout, domtblout, pfamtblout = paths
+    return (; o, tblout, domtblout, pfamtblout)
+end
+
+"""
     hmmfetch(hmmfile, key)
 
 Retrieve the profile HMM with name or accession `key` from `hmmfile`.

@@ -233,7 +233,7 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
             xB /= scale
             scale_row!(cur, Q, 1f0 / scale)
         end
-        log_scale = Float32(log(Float64(scale)))
+        log_scale = log32(scale)
         set_specials!(bck, L, xE, xN, xJ, xB, xC, scale)
 
         for i in (L - 1):-1:1

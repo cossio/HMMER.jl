@@ -15,6 +15,8 @@ These functions read files, and write their output to temporary files.
 ```@docs
 hmmbuild
 hmmsearch
+hmmpress
+hmmscan
 hmmfetch
 hmmalign
 ```
@@ -41,6 +43,7 @@ write_hmm
 
 ```@docs
 search
+scan
 SearchResult
 Hit
 Domain

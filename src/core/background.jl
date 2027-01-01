@@ -64,16 +64,16 @@ function filter_score(bg::Background, dsq::AbstractVector{UInt8})
         m = max(a, b)
         a /= m
         b /= m
-        logsc = 0f0 + Float32(log(Float64(m)))
+        logsc = log32(m)
         for i in 2:L
             x = Int(dsq[i]) + 1
             a, b = (a * t00 + b * t10) * odds[1, x], (a * t01 + b * t11) * odds[2, x]
             m = max(a, b)
             a /= m
             b /= m
-            logsc += Float32(log(Float64(m)))
+            logsc += log32(m)
         end
-        logsc += Float32(log(Float64(a + b)))
+        logsc += log32(a + b)
     end
     return logsc + Float32(L) * log32(bg.p1) + log32(1f0 - bg.p1)
 end

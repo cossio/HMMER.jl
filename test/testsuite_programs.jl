@@ -1,17 +1,16 @@
 # HMMER's `testsuite/`, for the programs and options that this package has: the "exercises" of
-# `testsuite.sqc`, and the integration tests `i*.pl` and `i*.sh`.
+# `testsuite.sqc`, the integration tests `i*.pl` and `i*.sh`, and `src/hmmpress.itest.pl`.
 #
 # Not here, for lack of the programs or options that they test:
 # - i3 (phmmer), i14 (hmmemit), i15 (hmmconvert), i18 and iss159 (nhmmer), i19 and i22
 #   (hmmpgmd), i20 (makehmmerdb), i17 (input from `-`) and i6 (hmmalign --mapali);
-# - the parts of i2 (hmmscan), i7 (--fragthresh), i9 and i10 (hmmscan, hmmpress, phmmer,
-#   jackhmmer), i11 (--mapali) and i21 (phmmer, nhmmer, NCBI databases) for other programs
+# - the parts of i7 (--fragthresh), i10 (phmmer, jackhmmer), i11 (--mapali) and i21 (phmmer, nhmmer, NCBI databases) for other programs
 #   and options;
 # - the exercises of other options.
 
 using Test: @test, @test_throws, @testset
 import HMMER
-using HMMER: HMMERError, MSA, Sequence, esl_reformat, hmmalign, hmmbuild, hmmfetch, hmmsearch
+using HMMER: HMMERError, MSA, Sequence, esl_reformat, hmmalign, hmmbuild, hmmfetch, hmmpress, hmmscan, hmmsearch
 using Main.HMMERSampling: emit_profile, random_residues, text_sequence
 
 const DATA = joinpath(@__DIR__, "data")
@@ -94,6 +93,37 @@ end
     end
 end
 
+"The path of a copy of `hmmfile`, prepared for `hmmscan`."
+function pressed(hmmfile)
+    path = write_file(contents(hmmfile), ".hmm")
+    hmmpress(path)
+    return path
+end
+
+@testset "exercise hmmscan" begin
+    minifam = pressed(hmmbuild(data("minifam")).hmmout)
+    nmodels = length(HMMER.read_hmms(minifam))
+    query = write_file("""
+        >HBB_HUMAN Human beta hemoglobin.
+        VHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKV
+        KAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGK
+        EFTPPVQAAYQKVVAGVANALAHKYH
+        """)
+    exercises = (
+        (;), (; acc=true), (; noali=true), (; notextw=true), (; textw=120),
+        (; E=0.01), (; T=20), (; domE=0.01), (; domT=20),
+        (; incE=0.01), (; incT=20), (; incdomE=0.01), (; incdomT=20), (; cut_ga=true), (; cut_nc=true), (; cut_tc=true),
+        (; max=true), (; F1=0.03), (; F2=0.002), (; F3=0.0002), (; nobias=true), (; nonull2=true),
+        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; qformat="fasta"), (; cpu=2),
+    )
+    for kws in exercises
+        result = hmmscan(minifam, query; kws...)
+        @test occursin(Regex("^Target model\\(s\\): +$nmodels +\\(", "m"), contents(result.o))
+        @test endswith(contents(result.o), "//\n[ok]\n")
+        @test all(isfile, result)
+    end
+end
+
 @testset "exercise hmmfetch" begin
     minifam = hmmbuild(data("minifam")).hmmout
     hmms = HMMER.read_hmms(minifam)
@@ -145,6 +175,12 @@ end
         @test allequal(without_comments(r[field]) for r in results)
     end
     @test !isempty(tblout(first(results)))
+    hmmdb = pressed(hmmfile)
+    results = [hmmscan(hmmdb, db; cpu) for cpu in (0, 0, 2)]
+    for field in (:o, :tblout, :domtblout)
+        @test allequal(without_comments(r[field]) for r in results)
+    end
+    @test !isempty(tblout(first(results)))
     # different seeds give different results, where domains are hard to resolve
     logodds = HMMER.LogOdds(hmm, HMMER.Background(hmm.abc))
     lm = HMMER.LengthModel(400, true)
@@ -157,6 +193,7 @@ end
     db = write_file(">foo\n>bar\nYYYYY\n")
     result = hmmsearch(minifam, db)
     @test length(collect(eachmatch(r"^Target sequences: +2 "m, contents(result.o)))) == length(HMMER.read_hmms(minifam))
+    @test count("Query sequence(s): ", contents(hmmscan(pressed(minifam), db).o)) == 2
     aligned_to(key) = hmmalign(hmmfetch(minifam, key).o, db).o
     @test occursin(r"^foo +[-.]+$"m, contents(aligned_to("Caudal_act")))
 end
@@ -234,6 +271,14 @@ end
         @test [rows[2][[1, 2]]; strip(rows[2][end])] == ["test2", "-", "-"]
         @test rows[3][query] == ["ali2", "-"]
     end
+    result = hmmscan(pressed(hmmfile), db)
+    for (rows, query) in ((domtblout(result), [4, 5]), (tblout(result), [3, 4]))
+        @test length(rows) == 4
+        @test [rows[1][[1, 2]]; strip(rows[1][end]); rows[1][query]] ==
+            ["ali1", "XX01234.5", "A test description", "test1", "AC00001"]
+        @test [rows[2][[1, 2]]; strip(rows[2][end])] == ["ali2", "-", "-"]
+        @test rows[3][query] == ["test2", "-"]
+    end
 end
 
 @testset "i10: duplicate names" begin
@@ -241,6 +286,17 @@ end
     alignment(seq) = "# STOCKHOLM 1.0\n#=GF ID ali\nseq1 $seq\nseq2 $seq\nseq3 $seq\n//\n"
     hmmfile = hmmbuild(write_file(alignment(SEQ20) * alignment(longer))).hmmout
     @test length(tblout(hmmsearch(hmmfile, write_file(">seq\n$SEQ20\n>seq\n$longer\n")))) == 4
+    @test_throws r"primary keys not unique: 'ali'" hmmpress(hmmfile)
+    @test !any(isfile, hmmfile .* (".h3m", ".h3i", ".h3f", ".h3p"))
+end
+
+@testset "hmmpress.itest" begin
+    minifam = hmmbuild(data("minifam")).hmmout
+    nmodels = count(startswith("NAME  "), eachline(minifam))
+    report = Regex("^Pressed and indexed $nmodels HMMs", "m")
+    @test occursin(report, contents(hmmpress(minifam).o))
+    @test_throws r"SSI index.+already exists" hmmpress(minifam)
+    @test occursin(report, contents(hmmpress(minifam; f=true).o))
 end
 
 @testset "i11: changes to the alignment" begin

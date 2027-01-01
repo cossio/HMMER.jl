@@ -434,6 +434,12 @@ end
             write(path, replace(text, r"^HMMER3/f.*$"m => "HMMER$version"))
             @test HMMER.read_hmm(path).match == again.match
         end
+        # the binary format keeps all the digits
+        open(io -> HMMER.write_binary_hmm(io, hmm), path, "w")
+        again = HMMER.read_hmm(path)
+        for field in (:M, :abc, :name, :consensus, :checksum, :match, :insert, :transitions)
+            @test getfield(again, field) == getfield(hmm, field)
+        end
     end
 end
 

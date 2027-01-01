@@ -53,6 +53,53 @@ end
     @test_throws HMMER.HMMERError HMMER.align(dna, [protein])
 end
 
+@testset "scan" begin
+    hmms = [HMMER.build(HMMER.read_msa(data("$name.sto")); name) for name in ("globins4", "fn3")]
+    hmms[1].acc = "ACC1"
+    path = hmm_file(hmms)
+    sequences = [first(HMMER.read_sequences(data("7LESS_DROME"))); first(HMMER.read_sequences(data("globins45.fa"))); Sequence("empty", "")]
+    fields(result) = [(hit.name, hit.acc, hit.evalue, hit.score, [(d.score, d.alignment.sequence) for d in hit.domains]) for hit in result]
+    results = HMMER.scan(sequences, hmms; threads=2)
+    @test [[hit.name for hit in result] for result in results] == [["fn3"], ["globins4"], []]
+    @test fields(HMMER.scan(sequences[1], hmms)) == fields(results[1])
+    # the same score as in a search
+    @test only(results[2]).score == only(HMMER.search(hmms[1], sequences[2:2])).score
+    @test only(results[2]).evalue ≈ 2 * only(HMMER.search(hmms[1], sequences[2:2])).evalue
+
+    @test HMMER.scan(sequences[1:0], hmms) == []
+    @test_throws HMMER.HMMERError HMMER.scan(sequences, HMMER.ProfileHMM[])
+    @test_throws HMMER.HMMERError HMMER.scan(Sequence("bad", "ACD3F"), hmms)
+
+    # from files
+    saved = HMMER.read_hmms(path)
+    expected = fields.(HMMER.scan(sequences, saved))
+    @test fields.(HMMER.scan(sequences, path)) == expected
+    @test_throws r"use hmmpress first" HMMER.hmmscan(path, data("globins45.fa"))
+    pressed = HMMER.hmmpress(path)
+    @test fields.(HMMER.scan(sequences, path)) == expected
+    @test length(HMMER.scan(data("globins45.fa"), path)) == 45
+
+    # the binary file and its index
+    @test [hmm.match for hmm in HMMER.read_hmms(pressed.h3m)] == [hmm.match for hmm in saved]
+    index = HMMER.SSIIndex(pressed.h3i)
+    second = HMMER.find_record(index, "fn3")
+    @test (second.name, second.length) == ("fn3", 0)
+    @test read(pressed.h3m)[(second.offset + 1):(second.offset + 4)] == read(pressed.h3m, 4)
+    @test HMMER.find_record(index, "ACC1").name == "globins4"
+    @test isnothing(HMMER.find_record(index, "other"))
+
+    # wrong files
+    bytes = read(pressed.h3f)
+    write(pressed.h3f, [0xf3, 0xe6, 0xe5, 0xb3], bytes[5:end])
+    @test_throws r"outdated" HMMER.scan(sequences, path)
+    write(pressed.h3f, bytes[1:(end - 100)])
+    @test_throws HMMER.HMMERError HMMER.scan(sequences, path)
+    write(pressed.h3f, "something else")
+    @test_throws r"bad magic" HMMER.scan(sequences, path)
+    write(pressed.h3m, read(pressed.h3m)[1:(end - 100)])
+    @test_throws HMMER.HMMERError HMMER.read_hmms(pressed.h3m)
+end
+
 @testset "search with a reader of sequences" begin
     hmm = HMMER.build(HMMER.read_msa(data("globins4.sto")); name="globins4")
     scores(result) = [(hit.name, hit.score) for hit in result]

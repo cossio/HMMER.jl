@@ -7,11 +7,11 @@ const Database = Union{Vector{Sequence},SequenceReader}
 const BLOCK_SIZE = 2^17 # residues or bytes, roughly
 
 blocks(seqs::Vector{Sequence}) = blocks_of(length(seqs), cumsum(length.(seqs)))
-function blocks_of(n::Int, cumulative::Vector{Int})
+function blocks_of(n::Int, cumulative::Vector{Int}, block_size::Int=BLOCK_SIZE)
     out = UnitRange{Int}[]
     from, done = 1, 0
     for i in 1:n
-        if i == n || cumulative[i] - done >= BLOCK_SIZE
+        if i == n || cumulative[i] - done >= block_size
             push!(out, from:i)
             from, done = i + 1, cumulative[i]
         end
@@ -148,22 +148,29 @@ function search_batch(hmms, database::Database, abc::Alphabet, options::SearchOp
         @lock guard foreach(push!, found, results)
     end
     elapsed = time() - started
+    return combine_blocks(found, elapsed) do i, hits, counts, times
+        counts.models, counts.nodes = 1, profiles[i].M
+        SearchResult(profiles[i].hmm, hits, counts, options, times...)
+    end
+end
+
+"Join what was found in all blocks for each query, and make a result with `f(query number, hits, counts, times)`."
+function combine_blocks(f, found::Vector{Vector{BlockResult}}, elapsed::Float64)
     total = sum(rs -> sum(r -> r.seconds, rs; init=0.0), found)
-    return map(profiles, found) do p, rs
+    return map(enumerate(found)) do (i, rs)
         sort!(rs; by=r -> r.block)
         counts = SearchCounts()
         hits = Hit[]
         for r in rs
             for h in r.hits
-                h.index += counts.sequences
+                h.index += counts.sequences + counts.models # one of them counts targets
                 push!(hits, h)
             end
             add!(counts, r.counts)
         end
         seconds = sum(r -> r.seconds, rs; init=0.0)
-        # models that are searched together share the time that it takes
-        counts.models, counts.nodes = 1, p.M
-        SearchResult(p.hmm, hits, counts, options, seconds, total > 0 ? elapsed * seconds / total : 0.0)
+        # queries that are searched together share the time that it takes
+        f(i, hits, counts, (seconds, total > 0 ? elapsed * seconds / total : 0.0))
     end
 end
 
