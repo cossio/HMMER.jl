@@ -10,7 +10,7 @@ public hmmbuild, hmmsearch, hmmfetch, hmmalign, esl_reformat
 public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
 # searches
 public search, SearchResult, Hit, Domain, Alignment
-public write_results, write_target_table, write_domain_table
+public write_results, write_target_table, write_domain_table, write_pfam_table
 # sequences and alignments
 public align, Sequence, MSA, Alphabet, AMINO, DNA, RNA, HMMERError
 public read_sequences, write_fasta, SequenceReader, read_msa, read_msas, write_msa, MSAReader

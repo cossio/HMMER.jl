@@ -4,7 +4,7 @@
 # Not here, for lack of the programs or options that they test:
 # - i3 (phmmer), i14 (hmmemit), i15 (hmmconvert), i18 and iss159 (nhmmer), i19 and i22
 #   (hmmpgmd), i20 (makehmmerdb), i17 (input from `-`) and i6 (hmmalign --mapali);
-# - the parts of i2 (--seed), i7 (--fragthresh), i9 and i10 (hmmscan, hmmpress, phmmer,
+# - the parts of i2 (hmmscan), i7 (--fragthresh), i9 and i10 (hmmscan, hmmpress, phmmer,
 #   jackhmmer), i11 (--mapali) and i21 (phmmer, nhmmer, NCBI databases) for other programs
 #   and options;
 # - the exercises of other options.
@@ -71,15 +71,26 @@ end
     sequences = [text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 100)) for i in 1:2]
     db = write_sequences(sequences)
     hmmfile = data("globins4.hmm")
-    for kws in ((;), (; E=0.01), (; Z=45_000_000), (; cpu=0), (; cpu=2))
+    exercises = (
+        (;), (; acc=true), (; noali=true), (; notextw=true), (; textw=256),
+        (; E=0.01), (; T=20), (; domE=0.01), (; domT=20),
+        (; incE=0.01), (; incT=20), (; incdomE=0.01), (; incdomT=20),
+        (; max=true), (; F1=0.03), (; F2=0.002), (; F3=0.0002), (; nobias=true), (; nonull2=true),
+        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; cpu=0), (; cpu=2),
+    )
+    for kws in exercises
         result = hmmsearch(hmmfile, db; kws...)
         @test occursin(r"^Target sequences: +2 +\(200 residues searched\)$"m, contents(result.o))
         @test endswith(contents(result.o), r"//\n(# No hits .*\n)?\[ok\]\n")
         @test all(path -> isfile(path), result)
     end
-    hmm = HMMER.read_hmm(hmmfile)
-    for option in (:domE, :incE, :incdomE)
-        @test HMMER.search(hmm, sequences; option => 0.01) isa HMMER.SearchResult
+    # `tutorial/fn3.hmm` has the thresholds of Pfam
+    fn3 = HMMER.read_hmm(hmmbuild(tutorial("fn3.sto")).hmmout)
+    fn3.ga, fn3.tc, fn3.nc = (8.0f0, 7.2f0), (8.0f0, 7.2f0), (7.9f0, 7.9f0)
+    with_cutoffs = tempname()
+    HMMER.write_hmm(with_cutoffs, fn3)
+    for option in (:cut_ga, :cut_nc, :cut_tc)
+        @test endswith(contents(hmmsearch(with_cutoffs, db; option => true).o), "[ok]\n")
     end
 end
 
@@ -134,6 +145,11 @@ end
         @test allequal(without_comments(r[field]) for r in results)
     end
     @test !isempty(tblout(first(results)))
+    # different seeds give different results, where domains are hard to resolve
+    logodds = HMMER.LogOdds(hmm, HMMER.Background(hmm.abc))
+    lm = HMMER.LengthModel(400, true)
+    db = write_sequences([text_sequence("s$i", hmm.abc, first(emit_profile(rng, hmm, logodds, lm))) for i in 1:50])
+    @test without_comments(hmmsearch(hmmfile, db; seed=2).o) != without_comments(hmmsearch(hmmfile, db; seed=3).o)
 end
 
 @testset "i4: sequences of zero length" begin

@@ -66,7 +66,7 @@ struct BlockResult
 end
 
 """
-    search(hmm, sequences; E=10, domE=10, incE=0.01, incdomE=0.01, Z=nothing, threads=Threads.nthreads())
+    search(hmm, sequences; threads=Threads.nthreads(), options...)
 
 Search `sequences` for matches to a profile HMM, as `hmmsearch` does. Returns a
 [`SearchResult`](@ref): a vector of the [`Hit`](@ref)s, best first. With a vector of models,
@@ -76,9 +76,29 @@ returns a vector of results.
 FASTA file is parsed while it is searched, so that it can be much larger than memory, unless it
 is compressed.
 
-Sequences with an E-value up to `E`, and domains up to `domE`, are reported; `incE` and
-`incdomE` are the thresholds to consider them significant. `Z` is the number of sequences to
-assume in the calculation of E-values; by default, the actual number.
+# Options
+
+Thresholds to report targets and, within them, domains:
+- `E`, `domE`: E-values up to this one; 10 by default
+- `T`, `domT`: or, instead, scores from this one, in bits
+Thresholds to consider them significant ("included"):
+- `incE`, `incdomE`: E-values up to this one; 0.01 by default
+- `incT`, `incdomT`: or, instead, scores from this one, in bits
+Or, in place of all of them:
+- `cut_ga`, `cut_nc`, `cut_tc`: if `true`, use the gathering, noise or trusted thresholds
+  that models from databases such as Pfam have
+Calculation of scores and E-values:
+- `Z`: number of targets to assume for E-values; by default, the actual number
+- `domZ`: number of significant targets to assume for the conditional E-values of domains;
+  by default, the number of reported targets
+- `nonull2`: if `true`, do not correct scores for biased composition
+- `seed`: seed of the random numbers used to tell apart nearby domains, 42 by default; if 0,
+  an arbitrary one each time
+Filters, which discard most targets quickly:
+- `F1`, `F2`, `F3`: P-values to pass the MSV, Viterbi and Forward filters; 0.02, 0.001 and
+  1e-5 by default
+- `nobias`: if `true`, turn off the filter for biased composition
+- `max`: if `true`, turn off all filters; this is much slower, and a little more sensitive
 """
 function search(hmms::AbstractVector{ProfileHMM}, sequences; threads::Integer=Threads.nthreads(), kws...)
     results = SearchResult[]
@@ -93,10 +113,10 @@ search(hmm::ProfileHMM, sequences; kws...) = only(search([hmm], sequences; kws..
 Call `f(result)` for each model in turn. This does not keep the results of all models in
 memory, and `hmms` can be any iterator, such as an [`HMMReader`](@ref).
 """
-function search(f, hmms, sequences; threads::Integer=Threads.nthreads(), E=10.0, domE=10.0, incE=0.01, incdomE=0.01, Z=nothing)
-    options = SearchOptions(; E, domE, incE, incdomE, Z)
-    all(>(0), (E, domE, incE, incdomE, something(Z, 1))) ||
-        throw(ArgumentError("E-value thresholds and Z must be positive"))
+search(f, hmms, sequences; threads::Integer=Threads.nthreads(), options...) =
+    search(f, hmms, sequences, SearchOptions(; options...), threads)
+
+function search(f, hmms, sequences, options::SearchOptions, threads::Integer)
     database, abc = nothing, nothing
     # several models go through the database together, to parse it fewer times
     for batch in Iterators.partition(hmms, 64)
@@ -107,6 +127,7 @@ function search(f, hmms, sequences; threads::Integer=Threads.nthreads(), E=10.0,
         for hmm in batch
             hmm.abc === abc || fail("models of different alphabets in one search")
             isnothing(hmm.evparam) && fail("model ", hmm.name, " is not calibrated")
+            options.cutoffs === :none || model_cutoffs(hmm, options)
         end
         foreach(f, search_batch(batch, database, abc, options, max(1, Int(threads))))
     end
@@ -120,7 +141,7 @@ function search_batch(hmms, database::Database, abc::Alphabet, options::SearchOp
     found = [BlockResult[] for _ in hmms]
     guard = ReentrantLock()
     # the workspace and backgrounds of a thread
-    state() = (Workspace(), [set_filter!(Background(abc), p.M, p.composition) for p in profiles])
+    state() = (Workspace(options.seed), [set_filter!(Background(abc), p.M, p.composition) for p in profiles])
     started = time()
     parallel_foreach(state, length(work), threads) do (ws, backgrounds), b
         results = search_block(ws, profiles, backgrounds, database, work[b], b, options)
@@ -141,6 +162,7 @@ function search_batch(hmms, database::Database, abc::Alphabet, options::SearchOp
         end
         seconds = sum(r -> r.seconds, rs; init=0.0)
         # models that are searched together share the time that it takes
+        counts.models, counts.nodes = 1, p.M
         SearchResult(p.hmm, hits, counts, options, seconds, total > 0 ? elapsed * seconds / total : 0.0)
     end
 end
@@ -154,6 +176,8 @@ function search_block(ws, profiles, backgrounds, database, block, b, options)
         started = time_ns()
         with_flush_to_zero() do
             for (index, sq) in enumerate(seqs)
+                counts.sequences += 1
+                counts.residues += length(sq)
                 hit = compare!(ws, p, bg, sq, index, options, counts)
                 isnothing(hit) || push!(hits, hit)
             end
