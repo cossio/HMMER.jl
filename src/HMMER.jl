@@ -48,6 +48,7 @@ include("core/cluster.jl")
 include("core/weights.jl")
 include("core/build.jl")
 include("core/mask.jl")
+include("core/scorematrix.jl")
 include("core/tracealign.jl")
 
 include("engine/profile.jl")

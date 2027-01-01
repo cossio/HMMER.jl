@@ -103,14 +103,15 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString="3/f")
     end
     if !isnothing(hmm.evparam)
         ev = hmm.evparam
+        location(x) = isfinite(x) ? @sprintf("%8.4f", x) : lpad(general_format(x, 4), 8) # as in C
         if version == 'a'
             @printf(io, "STATS LOCAL     VLAMBDA %f\n", ev[2])
             @printf(io, "STATS LOCAL         VMU %f\n", ev[1])
             @printf(io, "STATS LOCAL        FTAU %f\n", ev[5])
         else
-            @printf(io, "STATS LOCAL MSV      %8.4f %8.5f\n", ev[1], ev[2])
-            @printf(io, "STATS LOCAL VITERBI  %8.4f %8.5f\n", ev[3], ev[4])
-            @printf(io, "STATS LOCAL FORWARD  %8.4f %8.5f\n", ev[5], ev[6])
+            @printf(io, "STATS LOCAL MSV      %s %8.5f\n", location(ev[1]), ev[2])
+            @printf(io, "STATS LOCAL VITERBI  %s %8.5f\n", location(ev[3]), ev[4])
+            @printf(io, "STATS LOCAL FORWARD  %s %8.5f\n", location(ev[5]), ev[6])
         end
     end
     print(io, "HMM     ")
