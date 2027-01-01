@@ -1,7 +1,7 @@
 # Score matrices, and the models of single sequences that are made from them.
 
 # Scores of the canonical residues, in the order of the alphabets: ACDEFGHIKLMNPQRSTVWY and ACGT
-const SCORE_MATRICES = Dict{String,Matrix{Int}}(
+const SCORE_MATRICES = Dict(
     "PAM30" => [
           6  -6  -3  -2  -8  -2  -7  -5  -7  -6  -5  -4  -2  -4  -7   0  -1  -2 -13  -8
          -6  10 -14 -14 -13  -9  -7  -6 -14 -15 -13 -11  -8 -14  -8  -3  -8  -6 -15  -4
