@@ -65,7 +65,7 @@ are the scores to report it and to include it, if not `nothing`.
 function DNASearchResult(query, scan::Bool, hits::Vector{Hit}, counts::SearchCounts, residues::Int, options::SearchOptions, rank, cutoffs, cpu_seconds, elapsed_seconds)
     width(f) = maximum(f, hits; init=0)
     widths = (
-        width(h -> ncodeunits(h.name)), width(h -> ncodeunits(h.acc)),
+        width(h -> ncodeunits(h.name)), width(h -> ncodeunits(something(h.acc, ""))),
         width(h -> ncodeunits(shown_name(h, true))), width(h -> ndigits(last(span(h)))),
     )
     hits = without_duplicates(hits)

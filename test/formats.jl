@@ -160,7 +160,7 @@ end
     @test agrees("fasta", daemon; informat="daemon")
 
     s1, s2, s3 = HMMER.read_sequences(IOBuffer(FASTA); format="fasta")
-    @test sequence_fields(s1) == ("s1", "", "desc one")
+    @test sequence_fields(s1) == ("s1", nothing, "desc one")
     @test String(copy(s1.residues)) == "ACDEFGHI*xyz"
     @test isempty(s2.residues)
     @test length(s3) == 132
@@ -260,7 +260,7 @@ end
     # gzip of ">s1 desc\nACDEF\n"
     compressed = hex2bytes("1f8b08000000000002ffb32b365448492d4ee67274767175e302008b94a8b90f000000")
     sq = only(HMMER.read_sequences(write_input(compressed, ".fa.gz")))
-    @test sequence_fields(sq) == ("s1", "", "desc")
+    @test sequence_fields(sq) == ("s1", nothing, "desc")
     @test String(copy(sq.residues)) == "ACDEF"
 end
 

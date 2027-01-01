@@ -19,7 +19,7 @@ model_lengths(db::Vector{LongTargetProfile}) = [m.p.M for m in db]
 
 "Give a hit the name of the model that it is a match to."
 function name_hit!(h::Hit, hmm::ProfileHMM)
-    h.name, h.acc, h.desc = hmm.name, something(hmm.acc, ""), something(hmm.desc, "")
+    h.name, h.acc, h.desc = hmm.name, hmm.acc, hmm.desc
     return h
 end
 
