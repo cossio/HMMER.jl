@@ -197,7 +197,7 @@ vector of models, returns a vector of results, and `search_dna(f, hmms, sequence
 calls `f(result)` for each model in turn.
 
 `sequences` is a vector of [`Sequence`](@ref)s, or a file or `IO`. If the file is a database
-made by [`makehmmerdb`](@ref), the search is faster and may miss a few hits.
+made by [`makehmmerdb`](@ref), the search uses an index, and may miss a few hits.
 
 The options are those of `nhmmer`:
 - `E=10`: report hits with E-values up to this one. `T`: report those with at least this score
