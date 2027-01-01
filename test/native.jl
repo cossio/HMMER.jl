@@ -99,6 +99,13 @@ end
     @test_throws HMMER.HMMERError HMMER.search(hmm, HMMER.SequenceReader(data("MADE1.sto"); abc=HMMER.DNA))
 end
 
+@testset "overlapping envelopes" begin
+    # two parts of the model align to almost the same residues, next to another domain
+    domains = [(1, 50, 1, 50), (51, 100, 1, 50), (53, 102, 100, 149)] # residues, nodes
+    segments = [HMMER.Segment(sample, domain...) for sample in 1:200 for domain in domains]
+    @test HMMER.significant_envelopes(segments, 200) == [(1, 50), (53, 102)]
+end
+
 @testset "model without consensus" begin
     hmm = HMMER.build(TINY)
     expected = HMMER.search(hmm, TARGETS)
