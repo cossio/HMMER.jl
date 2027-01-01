@@ -1,0 +1,111 @@
+# The API with Julia objects.
+
+using Test: @test, @test_throws, @testset
+import HMMER
+using HMMER: MSA, Sequence
+
+data(name) = joinpath(@__DIR__, "data", name)
+const TINY = MSA(["ACDEFGHIK", "ACDEYGHIK", "ACDEWGHIK"], ["seq1", "seq2", "seq3"]; name="tiny")
+const TARGETS = [Sequence("hit1", "ACDEFGHIK"; desc="a hit"), Sequence("miss", "TTTTTTTTT"), Sequence("hit2", "ACDEWGHIK")]
+hmm_file(hmm) = (path = tempname(); HMMER.write_hmm(path, hmm); path)
+
+@testset "build" begin
+    hmm = HMMER.build(TINY)
+    @test hmm.name == "tiny"
+    @test hmm.M == 9
+    @test hmm.abc === HMMER.AMINO
+    @test occursin(r"^ACDE.GHIK$"i, String(copy(hmm.consensus)))
+    @test all(sum(hmm.match; dims=1)[2:end] .≈ 1)
+    @test isnothing(TINY.abc) # the input is not modified
+    @test HMMER.build(TINY; name="other").name == "other"
+    @test HMMER.build(MSA(["ACGT", "ACGT"], ["a", "b"]; name="n"); abc=HMMER.DNA).abc === HMMER.DNA
+    @test_throws HMMER.HMMERError HMMER.build(MSA(["ACD"], ["a"]))
+    @test_throws ArgumentError MSA(["ACD", "AC"], ["a", "b"])
+
+    path = tempname()
+    HMMER.write_hmm(path, [hmm, HMMER.build(TINY; name="other")])
+    @test [h.name for h in HMMER.HMMReader(path)] == ["tiny", "other"]
+    @test maximum(abs, HMMER.fetch_hmm(path, "other").match - hmm.match) < 1.0e-5 # files have 5 decimals
+    @test_throws HMMER.HMMERError HMMER.read_hmm(path) # there are two
+end
+
+@testset "search" begin
+    hmm = HMMER.build(TINY)
+    result = HMMER.search(hmm, TARGETS; E=1000, Z=3)
+    @test Set(h.name for h in result) == Set(["hit1", "hit2"])
+    @test issorted(result; by=h -> h.evalue)
+    hit = result[findfirst(h -> h.name == "hit1", result)]
+    @test hit.desc == "a hit"
+    alignment = only(hit.domains).alignment
+    @test alignment.sequence == "ACDEFGHIK"
+    @test (alignment.seq_from, alignment.seq_to, alignment.hmm_from, alignment.hmm_to) == (1, 9, 1, 9)
+    @test occursin("ACDEFGHIK", sprint(show, MIME("text/plain"), alignment))
+    @test HMMER.nseq(MSA(HMMER.search(hmm, TARGETS; E=1000, incE=1000, incdomE=1000))) == 2
+
+    @test isempty(HMMER.search(hmm, Sequence[]))
+    @test isnothing(MSA(HMMER.search(hmm, [Sequence("a", "")])))
+    @test_throws ArgumentError HMMER.search(hmm, TARGETS; E=0)
+    dna = HMMER.build(MSA(["ACGT", "ACGT"], ["a", "b"]; name="n"); abc=HMMER.DNA)
+    @test_throws HMMER.HMMERError HMMER.search([hmm, dna], TARGETS)
+    @test_throws HMMER.HMMERError HMMER.search(hmm, [Sequence("bad", "ACD3F")])
+    protein = Sequence("protein", HMMER.digitize(HMMER.AMINO, "WYWYW"), HMMER.AMINO)
+    @test_throws HMMER.HMMERError HMMER.search(dna, [protein])
+    @test_throws HMMER.HMMERError HMMER.align(dna, [protein])
+end
+
+@testset "search with a reader of sequences" begin
+    hmm = HMMER.build(HMMER.read_msa(data("globins4.sto")); name="globins4")
+    scores(result) = [(hit.name, hit.score) for hit in result]
+    fasta, stockholm = data("globins45.fa"), tempname()
+    write(stockholm, read(HMMER.hmmalign(hmm_file(hmm), fasta).o))
+    expected = scores(HMMER.search(hmm, fasta))
+    @test length(expected) == 45
+    for path in (fasta, stockholm), abc in (nothing, HMMER.AMINO)
+        @test scores(HMMER.search(hmm, HMMER.SequenceReader(path; abc))) == expected
+    end
+    @test_throws HMMER.HMMERError HMMER.search(hmm, HMMER.SequenceReader(data("MADE1.sto"); abc=HMMER.DNA))
+end
+
+@testset "model without consensus" begin
+    hmm = HMMER.build(TINY)
+    expected = HMMER.search(hmm, TARGETS)
+    @test !isempty(expected)
+    consensus, hmm.consensus = hmm.consensus, nothing
+    hmm = HMMER.read_hmm(hmm_file(hmm))
+    @test isnothing(hmm.consensus)
+    @test sprint(HMMER.write_domain_table, HMMER.search(hmm, TARGETS)) == sprint(HMMER.write_domain_table, expected)
+    @test isnothing(hmm.consensus)
+end
+
+@testset "tiny probabilities in HMM files" begin
+    hmm = HMMER.build(TINY)
+    hmm.match[2:4, 3] .= (1f-44, 1f-40, 0)
+    again = HMMER.read_hmm(hmm_file(hmm))
+    @test again.match ≈ hmm.match atol = 1.0e-4
+    @test again.match[2:4, 3] ≈ hmm.match[2:4, 3] rtol = 0.1
+end
+
+@testset "threads" begin
+    hmms = [HMMER.build(HMMER.read_msa(data("$name.sto")); name) for name in ("globins4", "fn3")]
+    # enough sequences for several blocks
+    sequences = repeat(HMMER.read_sequences(data("globins45.fa")), 60)
+    sequences = [Sequence("$(sq.name)-$i", sq.residues) for (i, sq) in enumerate(sequences)]
+    fasta = tempname()
+    open(io -> foreach(sq -> HMMER.write_fasta(io, sq), sequences), fasta, "w")
+    text(results) = sprint(io -> foreach(r -> HMMER.write_domain_table(io, r), results))
+    expected = text(HMMER.search(hmms, sequences; threads=1))
+    @test count('\n', expected) > 2700
+    @test text(HMMER.search(hmms, sequences; threads=4)) == expected
+    @test text(HMMER.search(hmms, fasta; threads=4)) == expected
+    write(fasta, read(fasta, String) * ">bad\nAC3\n")
+    @test_throws HMMER.HMMERError HMMER.search(hmms, fasta; threads=4)
+end
+
+@testset "align" begin
+    hmm = HMMER.build(TINY)
+    msa = HMMER.align(hmm, [Sequence("a", "ACDEFGHIK"), Sequence("b", "ACDEGHIKWW"), Sequence("empty", "")])
+    @test msa.names == ["a", "b", "empty"]
+    @test length(unique(length.(msa.rows))) == 1
+    @test filter(c -> isletter(Char(c)), msa.rows[2]) == b"ACDEGHIKww"
+    @test_throws HMMER.HMMERError HMMER.align(hmm, Sequence[])
+end

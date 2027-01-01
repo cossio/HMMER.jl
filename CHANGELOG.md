@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.0.0
+
+HMMER.jl is now a port of HMMER 3.4 to Julia, instead of a wrapper of its binaries. Results are the same as those of the original programs, and it is at least as fast.
+
+### Breaking changes
+
+- `hmmbuild`, `hmmsearch`, `hmmfetch`, `hmmalign` and `esl_reformat` no longer start a process. The returned named tuples have the same output files as before, but not `process`, `stdout` and `stderr`; and the keyword argument `wait` is gone.
+- If something fails they throw an exception, usually an `HMMERError`, instead of leaving a message in `stderr`.
+- `hmmsearch` uses all the threads of the Julia session (`julia --threads`) unless `cpu` is given.
+- These inputs that HMMER can read are not supported: HMM files in binary format (`.h3m`) or from HMMER2, NCBI BLAST databases, and FM-index files. Indices next to an HMM file (from `hmmpress` or `hmmfetch --index`) are ignored.
+
+### Added
+
+- Functions that work with Julia objects instead of files: `build`, `search`, `align`, `fetch_hmm`, and functions to read and write profiles, alignments and sequences.
+
 ## 1.5.1
 
 - [f3f6d92](https://github.com/cossio/HMMER.jl/commit/f3f6d92c177e44af10ad8358555950f672a4d495). Fix GSL dependency issue. See [this comment](https://github.com/JuliaPackaging/Yggdrasil/issues/5283#issuecomment-2887756631).

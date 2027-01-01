@@ -13,6 +13,7 @@ end
 
 Documenter.makedocs(
     modules = [HMMER],
+    checkdocs = :public,
     sitename = "HMMER.jl",
     authors = "Jorge Fernandez-de-Cossio-Diaz",
     repo = Documenter.Remotes.GitHub("cossio", "HMMER.jl"),

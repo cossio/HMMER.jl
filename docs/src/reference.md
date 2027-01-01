@@ -4,20 +4,70 @@
 CurrentModule = HMMER
 ```
 
-This page documents the functions provided by `HMMER.jl`. Each function wraps
-the corresponding HMMER program or Easel miniapp.
+```@docs
+HMMER
+```
 
 ## HMMER programs
 
+These functions read files, and write their output to temporary files.
+
 ```@docs
-HMMER.hmmbuild
-HMMER.hmmsearch
-HMMER.hmmfetch
-HMMER.hmmalign
+hmmbuild
+hmmsearch
+hmmfetch
+hmmalign
 ```
 
 ## Easel miniapps
 
 ```@docs
-HMMER.esl_reformat
+esl_reformat
+```
+
+## Profile HMMs
+
+```@docs
+ProfileHMM
+build
+read_hmm
+read_hmms
+fetch_hmm
+HMMReader
+write_hmm
+```
+
+## Searches
+
+```@docs
+search
+SearchResult
+Hit
+Domain
+Alignment
+write_results
+write_target_table
+write_domain_table
+```
+
+## Sequences and alignments
+
+```@docs
+align
+Sequence
+MSA
+Alphabet
+read_sequences
+SequenceReader
+write_fasta
+read_msa
+read_msas
+MSAReader
+write_msa
+```
+
+## Errors
+
+```@docs
+HMMERError
 ```

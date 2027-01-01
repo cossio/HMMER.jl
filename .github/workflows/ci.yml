@@ -4,6 +4,8 @@ on:
     branches:
       - main
   pull_request:
+env:
+  JULIA_NUM_THREADS: 4 # to test searches on several threads
 jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }}
