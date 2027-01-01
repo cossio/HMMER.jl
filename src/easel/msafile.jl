@@ -35,8 +35,15 @@ isgraphbyte(c::UInt8) = 0x21 <= c <= 0x7e
 upperbyte(c::UInt8) = islowerbyte(c) ? c - 0x20 : c
 lowerbyte(c::UInt8) = isupperbyte(c) ? c + 0x20 : c
 
-"Contents of a possibly gzipped file. Large files are memory mapped."
+"The path of a file, or `-` for the standard input; or a stream."
+const Input = Union{AbstractString,IO}
+"How the programs call an input."
+input_name(path::AbstractString) = path
+input_name(::IO) = "-"
+
+"Contents of a possibly gzipped file, or of the standard input if `path` is `-`. Large files are memory mapped."
 function read_file(path::AbstractString)
+    path == "-" && return maybe_gunzip(read(stdin))
     isfile(path) || ispath(path) && !isdir(path) || fail("couldn't open ", path, " for reading")
     data = try
         filesize(path) > 2^28 ? Mmap.mmap(path) : read(path)
