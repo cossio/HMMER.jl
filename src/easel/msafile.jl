@@ -904,6 +904,7 @@ function read_afa(r::MSAReader)
         length(row) == length(rows[1]) ||
             parsefail(r, "sequence ", names[end], " has alen ", length(row), "; expected ", length(rows[1]))
         row = UInt8[]
+        return nothing
     end
     records = read_fasta_records(line -> append_row!(r, row, line), done, r, "aligned FASTA")
     isnothing(records) && return nothing
@@ -931,6 +932,7 @@ function read_a2m(r::MSAReader)
         push!(seqs, seq)
         push!(consensus, iscons)
         seq, iscons, inserts = UInt8[], BitVector(), [0]
+        return nothing
     end
     records = read_fasta_records(done, r, "A2M") do line
         append_row!(r, seq, line)
