@@ -1,8 +1,8 @@
 # The unit tests in HMMER's and Easel's C sources, for the parts that this package has. They
 # compare the vectorized kernels to plain implementations, on random models and sequences.
 #
-# Not here: tests of memory management, serialization, SSI and FM indices, and other internals
-# of the C code.
+# Not here: tests of memory management, serialization, SSI indices, and other internals of the C
+# code. FM indices are tested in `testsuite_dna.jl`.
 
 using Test: @test, @testset
 import HMMER
@@ -558,4 +558,15 @@ end
         @test isnormalized(hmm.insert)
         @test all(rows -> isnormalized(hmm.transitions[rows, :]), (1:3, 4:5, 6:7))
     end
+end
+
+@testset "data for searches of DNA" begin # p7_scoredata.c, which does not check the values
+    hmm = sample_hmm(HMMER.MersenneRNG(42), 100, DNA)
+    hmm.evparam, hmm.max_length = (-8f0, 0.7f0, -9f0, 0.7f0, -4f0, 0.7f0), 300
+    model = HMMER.LongTargetProfile(hmm, Background(DNA))
+    # shares of the length before and after each node
+    @test issorted(model.prefix[2:100]) && issorted(model.suffix[3:101]; rev=true)
+    @test model.prefix[100] ≈ 1 && model.suffix[3] ≤ 1.0001
+    @test all(>=(0), model.prefix) && all(>=(0), model.suffix)
+    @test model.emissions ≈ hmm.match[:, 2:101] rtol = 1.0e-5
 end

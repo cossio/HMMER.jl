@@ -20,6 +20,7 @@ HMMER.jl is now a port of HMMER 3.4 to Julia, instead of a wrapper of its binari
 - `hmmalign` has all the options of the original program, such as `mapali` and `trim`; and `hmmfetch` has `f` and `O`.
 - HMM files of HMMER2 can be read and written, as well as all the versions of the format of HMMER3.
 - `hmmpress` and `hmmscan`, to search a database of profiles with sequences. The files that `hmmpress` makes are interchangeable with those of HMMER. `HMMER.scan` does this with Julia objects.
+- `nhmmer` and `nhmmscan`, to search DNA sequences as long as chromosomes. `HMMER.search_dna` and `HMMER.scan_dna` do this with Julia objects.
 - `hmmsearch` takes all the options of the program, and returns the output of `--pfamtblout`. `HMMER.search` takes those that change the results.
 - `build` also makes models of single sequences, from a score matrix, as `phmmer` does.
 - `hmmbuild` has all the options of the original program, except `singlemx`, `mx` and `mxfile`. `build` has them too, in a more compact form.

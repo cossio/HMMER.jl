@@ -62,7 +62,7 @@ function given(options, name::Symbol, default=nothing)
     return x == default ? nothing : x
 end
 
-function write_threshold_settings(io::IO, target, options)
+function write_threshold_settings(io::IO, target, options; first_filter="MSV", thresholds=(MSV_THRESHOLD, VITERBI_THRESHOLD, FORWARD_THRESHOLD))
     function real(name, default=nothing; prefix="")
         x = given(options, name, default)
         return isnothing(x) ? nothing : prefix * general_format(x, 6)
@@ -85,20 +85,26 @@ function write_threshold_settings(io::IO, target, options)
         "Max sensitivity mode" => flag(:max, "on [all heuristic filters off]"),
     ))
     write_settings(io, 32, (
-        "MSV filter P threshold" => real(:F1, MSV_THRESHOLD; prefix="<= "),
-        "Vit filter P threshold" => real(:F2, VITERBI_THRESHOLD; prefix="<= "),
-        "Fwd filter P threshold" => real(:F3, FORWARD_THRESHOLD; prefix="<= "),
+        "$first_filter filter P threshold" => real(:F1, thresholds[1]; prefix="<= "),
+        "Vit filter P threshold" => real(:F2, thresholds[2]; prefix="<= "),
+        "Fwd filter P threshold" => real(:F3, thresholds[3]; prefix="<= "),
     ))
     write_settings(io, 35, ("biased composition HMM filter" => flag(:nobias, "off"),))
 end
 
 function write_scoring_settings(io::IO, options)
     size(name) = (x = given(options, name); isnothing(x) ? nothing : @sprintf("%.0f", x))
-    seed = given(options, :seed, 42)
     write_settings(io, 35, (
         "null2 bias corrections" => isnothing(given(options, :nonull2, false)) ? nothing : "off",
         "sequence search space set to" => size(:Z),
         "domain search space set to" => size(:domZ),
+    ))
+    write_seed_setting(io, options)
+end
+
+function write_seed_setting(io::IO, options)
+    seed = given(options, :seed, 42)
+    write_settings(io, 35, (
         "random number seed" => seed == 0 ? "one-time arbitrary" : nothing,
         "random number seed set to" => seed, # HMMER writes both when it is zero
     ))

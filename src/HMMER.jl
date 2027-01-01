@@ -7,12 +7,14 @@ module HMMER
 # programs
 public hmmbuild, hmmsearch, hmmpress, hmmscan, hmmfetch, hmmalign, hmmemit
 public hmmconvert, hmmstat, hmmlogo, hmmsim, alimask, esl_reformat
+public nhmmer, nhmmscan
 # profile HMMs
 public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
 public emit, emit_alignment, consensus, model_statistics, logo, simulate_scores
 # searches
 public search, scan, SearchResult, Hit, Domain, Alignment
 public write_results, write_target_table, write_domain_table, write_pfam_table
+public search_dna, scan_dna, DNASearchResult, write_dfam_table, write_alignment_scores, alignment_scores
 # sequences and alignments
 public align, Sequence, MSA, Alphabet, AMINO, DNA, RNA, HMMERError
 public read_sequences, write_fasta, SequenceReader, read_msa, read_msas, write_msa, MSAReader
@@ -58,18 +60,24 @@ include("engine/filters.jl")
 include("engine/fwdback.jl")
 include("engine/domains.jl")
 include("engine/pipeline.jl")
+include("engine/longtarget.jl")
 include("engine/generic.jl")
 include("engine/align.jl")
 include("engine/search.jl")
+include("engine/dnaoptions.jl")
+include("engine/dnasearch.jl")
 include("engine/pressed.jl")
 include("engine/scan.jl")
+include("engine/dnascan.jl")
 include("engine/report.jl")
+include("engine/dnareport.jl")
 include("core/calibrate.jl")
 include("core/emit.jl")
 include("core/stats.jl")
 include("engine/simulate.jl")
 
 include("programs.jl")
+include("dnaprograms.jl")
 include("precompile.jl")
 
 end

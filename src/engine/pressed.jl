@@ -210,10 +210,17 @@ function PressedModel(db::PressedDatabase, i::Int)
     )
 end
 
+"The maximum length of hits of a nucleic model, which goes before the data of its MSV filter."
+max_length(db::PressedDatabase, i::Int) = GC.@preserve db Int(unsafe_load(Ptr{Int32}(pointer(db.msv, db.offsets[i] - 4))))
+
+"The whole model, from the file `.h3m`."
+read_model(db::PressedDatabase, i::Int) = GC.@preserve db read_model(db, PressedModel(db, i))
+read_model(db::PressedDatabase, m::PressedModel) = with_defaults(read_binary_hmm!(ByteCursor(db.hmms, m.offsets[1] + 1, db.path * ".h3m")))
+
 "Everything about a model that searches need after the MSV filter."
 function SearchProfile(db::PressedDatabase, m::PressedModel)
     M, abc = m.M, db.abc
-    hmm = with_defaults(read_binary_hmm!(ByteCursor(db.hmms, m.offsets[1] + 1, db.path * ".h3m")))
+    hmm = read_model(db, m)
     c = ByteCursor(db.profiles, m.offsets[3] + 1, db.path * ".h3p")
     length_, _, n = read_header!(c, PROFILE_MAGIC)
     read_string!(c, n) == hmm.name && M == length_ == hmm.M && hmm.abc === abc ||
@@ -249,13 +256,16 @@ function restripe_transitions(x::Vector{Int16}, M::Int)
     return vcat(restripe(x[1:(7n)], M, 1, 7), restripe(x[(7n + 1):end], M, 1, 1))
 end
 
+"The costs of the MSV filter in `BYTE_LANES` lanes, from those in `PRESSED_LANES`."
+restripe_costs(x::Vector{UInt8}, M::Int, Kp::Int) = restripe(x, M, Kp, 1, PRESSED_LANES, BYTE_LANES, 0xff)
+
 "`x` consists of `ntables` tables, each with `stride` vectors for each segment."
-function restripe(x::Vector{Int16}, M::Int, ntables::Int, stride::Int)
-    V, W = PRESSED_LANES ÷ 2, WORD_LANES
+restripe(x::Vector{Int16}, M::Int, ntables::Int, stride::Int) = restripe(x, M, ntables, stride, PRESSED_LANES ÷ 2, WORD_LANES, typemin(Int16))
+function restripe(x::Vector{T}, M::Int, ntables::Int, stride::Int, V::Int, W::Int, padding::T) where {T}
     V == W && return x
     P, Q = nsegments(M, V), nsegments(M, W)
     from = reshape(x, V, stride, P, ntables)
-    to = fill(typemin(Int16), W, stride, Q, ntables)
+    to = fill(padding, W, stride, Q, ntables)
     @inbounds for t in 1:ntables
         p, v, q, w = 1, 1, 1, 1 # where the scores of a node are
         for _ in 1:M
