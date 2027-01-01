@@ -1,0 +1,327 @@
+# HMMER's `testsuite/`, for the programs and options that this package has: the "exercises" of
+# `testsuite.sqc`, and the integration tests `i*.pl` and `i*.sh`.
+#
+# Not here, for lack of the programs or options that they test:
+# - i3 (phmmer), i14 (hmmemit), i15 (hmmconvert), i18 and iss159 (nhmmer), i19 and i22
+#   (hmmpgmd), i20 (makehmmerdb), i17 (input from `-`) and i6 (hmmalign --mapali);
+# - the parts of i2 (--seed), i7 (--fragthresh), i9 and i10 (hmmscan, hmmpress, phmmer,
+#   jackhmmer), i11 (--mapali) and i21 (phmmer, nhmmer, NCBI databases) for other programs
+#   and options;
+# - the exercises of other options.
+
+using Test: @test, @test_throws, @testset
+import HMMER
+using HMMER: HMMERError, MSA, Sequence, esl_reformat, hmmalign, hmmbuild, hmmfetch, hmmsearch
+using Main.HMMERSampling: emit_profile, random_residues, text_sequence
+
+const DATA = joinpath(@__DIR__, "data")
+data(name) = joinpath(DATA, "testsuite", name)
+tutorial(name) = joinpath(DATA, name)
+
+function write_file(text, suffix="")
+    path = tempname() * suffix
+    write(path, text)
+    return path
+end
+write_sequences(sequences) = write_file(sprint(io -> foreach(sq -> HMMER.write_fasta(io, sq), sequences)), ".fa")
+contents(path) = read(path, String)
+"Fields of the rows of a table; the last is the description."
+table(path, ncols) = [split(line, ' '; limit=ncols, keepempty=false) for line in eachline(path) if !startswith(line, '#')]
+tblout(result) = table(result.tblout, 19)
+domtblout(result) = table(result.domtblout, 23)
+"The row of a sequence in a Stockholm file that is not split in blocks."
+aligned(path, name) = match(Regex("^\\Q$name\\E\\s+(\\S+)", "m"), contents(path))[1]
+without_comments(path) = filter(!startswith("# "), readlines(path)) # they have times and names of files
+
+const SEQ20 = "ACDEFGHIKLMNPQRSTVWY"
+const ALI20 = "# STOCKHOLM 1.0\nseq1 $SEQ20\nseq2 $SEQ20\nseq3 $SEQ20\n//\n"
+
+# a random sample of `n` sequences from a profile, without flanking residues; `hmmemit -p --unilocal -L 0`
+function emit_fragments(rng, hmm, n)
+    logodds = HMMER.LogOdds(hmm, HMMER.Background(hmm.abc))
+    lm = HMMER.LengthModel(0, false)
+    return [text_sequence("$(hmm.name)-sample$i", hmm.abc, first(emit_profile(rng, hmm, logodds, lm))) for i in 1:n]
+end
+
+@testset "exercise hmmalign" begin
+    rng = HMMER.MersenneRNG(42)
+    path = data("Caudal_act.hmm")
+    seqs = write_sequences(emit_fragments(rng, HMMER.read_hmm(path), 10))
+    stockholm = contents(hmmalign(path, seqs).o)
+    @test startswith(stockholm, "# STOCKHOLM 1.0\n")
+    @test contents(hmmalign(path, seqs; informat="fasta").o) == stockholm
+    @test count(==('>'), contents(hmmalign(path, seqs; outformat="a2m").o)) == 10
+end
+
+@testset "exercise hmmbuild" begin
+    name(result) = HMMER.read_hmm(result.hmmout).name
+    result = hmmbuild(data("20aa.sto"))
+    @test name(result) == "test"
+    @test occursin(r"^1 +test +\d+ +20 +20 "m, contents(result.o))
+    @test startswith(contents(result.O), "# STOCKHOLM 1.0\n")
+    @test name(hmmbuild(data("20aa.sto"); n="foo")) == "foo"
+    for (option, abc) in ((:amino, HMMER.AMINO), (:dna, HMMER.DNA), (:rna, HMMER.RNA))
+        hmm = HMMER.read_hmm(hmmbuild(data("M1.sto"); option => true).hmmout)
+        @test (hmm.M, hmm.abc) == (1, abc)
+    end
+end
+
+@testset "exercise hmmsearch" begin
+    rng = HMMER.MersenneRNG(42)
+    sequences = [text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 100)) for i in 1:2]
+    db = write_sequences(sequences)
+    hmmfile = data("globins4.hmm")
+    for kws in ((;), (; E=0.01), (; Z=45_000_000), (; cpu=0), (; cpu=2))
+        result = hmmsearch(hmmfile, db; kws...)
+        @test occursin(r"^Target sequences: +2 +\(200 residues searched\)$"m, contents(result.o))
+        @test endswith(contents(result.o), r"//\n(# No hits .*\n)?\[ok\]\n")
+        @test all(path -> isfile(path), result)
+    end
+    hmm = HMMER.read_hmm(hmmfile)
+    for option in (:domE, :incE, :incdomE)
+        @test HMMER.search(hmm, sequences; option => 0.01) isa HMMER.SearchResult
+    end
+end
+
+@testset "exercise hmmfetch" begin
+    minifam = hmmbuild(data("minifam")).hmmout
+    hmms = HMMER.read_hmms(minifam)
+    @test length(hmms) > 1
+    @test HMMER.read_hmm(hmmfetch(minifam, "Caudal_act").o).name == "Caudal_act"
+    for hmm in hmms, key in (hmm.name, hmm.acc)
+        isnothing(key) || @test HMMER.read_hmm(hmmfetch(minifam, key).o).name == hmm.name
+    end
+end
+
+@testset "exercise h39: a model with one node" begin
+    @test endswith(contents(hmmsearch(data("M1.hmm"), data("M1.sto")).o), "[ok]\n")
+end
+
+@testset "models of the suite" begin # built by other versions of HMMER
+    for name in ("20aa", "Caudal_act", "RRM_1", "M1", "3box", "PSE", "ecori")
+        hmm = HMMER.read_hmm(data("$name.hmm"))
+        copy = tempname()
+        HMMER.write_hmm(copy, hmm)
+        @test all(f -> isequal(getfield(hmm, f), getfield(HMMER.read_hmm(copy), f)), setdiff(fieldnames(HMMER.ProfileHMM), (:abc,)))
+    end
+    for name in ("20aa", "M1", "3box", "PSE", "ecori")
+        hmm = HMMER.read_hmm(data("$name.hmm"))
+        @test HMMER.build(HMMER.read_msa(data("$name.sto")); name, hmm.abc).M == hmm.M
+    end
+end
+
+@testset "i1: reproducible models" begin
+    strip_date(path) = replace(contents(path), r"^DATE .*$"m => "")
+    path = data("Caudal_act.sto")
+    @test strip_date(hmmbuild(path).hmmout) == strip_date(hmmbuild(path).hmmout)
+    msa = HMMER.read_msa(path)
+    parameters(seed) = HMMER.build(msa; seed).evparam
+    @test parameters(42) == parameters(42) == HMMER.build(msa).evparam
+    @test parameters(42) != parameters(1)
+    @test parameters(0) != parameters(0)
+end
+
+@testset "i2: reproducible searches" begin
+    rng = HMMER.MersenneRNG(42)
+    hmmfile = data("Caudal_act.hmm")
+    hmm = HMMER.read_hmm(hmmfile)
+    db = write_sequences([
+        emit_fragments(rng, hmm, 10);
+        [text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 200)) for i in 1:100]
+    ])
+    results = [hmmsearch(hmmfile, db; cpu) for cpu in (0, 0, 2)]
+    for field in (:o, :A, :tblout, :domtblout)
+        @test allequal(without_comments(r[field]) for r in results)
+    end
+    @test !isempty(tblout(first(results)))
+end
+
+@testset "i4: sequences of zero length" begin
+    minifam = hmmbuild(data("minifam")).hmmout
+    db = write_file(">foo\n>bar\nYYYYY\n")
+    result = hmmsearch(minifam, db)
+    @test length(collect(eachmatch(r"^Target sequences: +2 "m, contents(result.o)))) == length(HMMER.read_hmms(minifam))
+    aligned_to(key) = hmmalign(hmmfetch(minifam, key).o, db).o
+    @test occursin(r"^foo +[-.]+$"m, contents(aligned_to("Caudal_act")))
+end
+
+@testset "i5: names of models" begin
+    names(args...; kws...) = [hmm.name for hmm in HMMER.read_hmms(hmmbuild(args...; kws...).hmmout)]
+    aa20, globins4, fn3 = data("20aa.sto"), tutorial("globins4.sto"), tutorial("fn3.sto")
+    @test names(aa20) == ["test"]                 # from the alignment
+    @test names(globins4) == ["globins4"]         # from the file
+    @test names(fn3; n="myname") == ["myname"]    # as asked
+    together(files...) = write_file(join(contents.(files)))
+    @test names(together(aa20, fn3)) == ["test", "fn3"]
+    @test_throws HMMERError hmmbuild(together(aa20, fn3); n="myname")
+    @test_throws HMMERError hmmbuild(together(aa20, globins4))
+    @test_throws HMMERError hmmbuild(together(globins4, aa20))
+end
+
+@testset "i7: fragments" begin
+    a, b, gap = SEQ20[1:10], SEQ20[11:20], "-"^10
+    rows = [a * gap^3, gap * b * gap^2, gap^2 * a * gap, gap^3 * b]
+    result = hmmbuild(write_file("""
+        # STOCKHOLM 1.0
+        #=GF ID test
+        $(join(["seq$i $row" for (i, row) in enumerate(rows)], "\n"))
+        //
+        """))
+    @test occursin(r"^1 +test +4 +40 +40 "m, contents(result.o))
+    @test [aligned(result.O, "seq$i") for i in 1:4] == replace.(rows, '-' => '~')
+end
+
+@testset "i8: nonresidues" begin
+    rows = domtblout(hmmsearch(data("20aa.hmm"), write_file(">test1\nACDEFGHIK*MNPQRSTVWY\n")))
+    @test [row[11] for row in rows] == ["2", "2"]                            # number of domains
+    @test all(row -> (row[8], row[9]) == ("45.8", "11.8"), rows)             # score and bias of the sequence
+    @test [row[14] for row in rows] == ["23.6", "28.2"]                      # scores of the domains
+    row = only(domtblout(hmmsearch(data("20aa.hmm"), write_file(">test2\nACDEFGHIKL*MNPQRSTVWY\n"))))
+    @test row[[11, 8, 9, 14]] == ["1", "64.6", "0.1", "64.5"]
+end
+
+@testset "i9: optional annotation" begin
+    hmmfile = hmmbuild(write_file("""
+        # STOCKHOLM 1.0
+        #=GF ID ali1
+        #=GF AC XX01234.5
+        #=GF DE A test description
+        seq1 $SEQ20
+        seq2 $SEQ20
+        seq3 $SEQ20
+        //
+        # STOCKHOLM 1.0
+        #=GF ID ali2
+        seq1 $SEQ20
+        seq2 $SEQ20
+        seq3 $SEQ20
+        //
+        """)).hmmout
+    db = write_file("""
+        ID   test1   STANDARD;  PRT;  20 AA.
+        AC   AC00001;
+        DE   Sequence description
+        SQ   SEQUENCE   20 AA; 99999 MW;  FFFFFFFFFFFFFFFF CRC64;
+             $SEQ20
+        //
+        ID   test2   STANDARD;  PRT;  20 AA.
+        SQ   SEQUENCE   20 AA; 99999 MW;  FFFFFFFFFFFFFFFF CRC64;
+             $SEQ20
+        //
+        """)
+    result = hmmsearch(hmmfile, db)
+    for (rows, query) in ((domtblout(result), [4, 5]), (tblout(result), [3, 4]))
+        @test length(rows) == 4
+        # name, accession and description of the target; name and accession of the query
+        @test [rows[1][[1, 2]]; strip(rows[1][end]); rows[1][query]] ==
+            ["test1", "AC00001", "Sequence description", "ali1", "XX01234.5"]
+        @test [rows[2][[1, 2]]; strip(rows[2][end])] == ["test2", "-", "-"]
+        @test rows[3][query] == ["ali2", "-"]
+    end
+end
+
+@testset "i10: duplicate names" begin
+    longer = replace(SEQ20, 'L' => "LL")
+    alignment(seq) = "# STOCKHOLM 1.0\n#=GF ID ali\nseq1 $seq\nseq2 $seq\nseq3 $seq\n//\n"
+    hmmfile = hmmbuild(write_file(alignment(SEQ20) * alignment(longer))).hmmout
+    @test length(tblout(hmmsearch(hmmfile, write_file(">seq\n$SEQ20\n>seq\n$longer\n")))) == 4
+end
+
+@testset "i11: changes to the alignment" begin
+    result = hmmbuild(write_file("""
+        # STOCKHOLM 1.0
+        s1 ACDEFG.HIK.LMNPQRSTVWY
+        s2 ACDEFG.HIK.LMNPQRSTVWY
+        s3 ACDEFG.HIK.LMNPQRSTVWY
+        s4 ACDEFG.HIK.LMNPQRSTVWY
+        s5 ACDEFG.HIK.LMNPQRSTVWY
+        s6 -----G.HIK.LM---------
+        s7 ACDEF-aHIK.LMNPQRSTVWY
+        s8 ACDEFG.HIKa.MNPQRSTVWY
+        //
+        """))
+    @test match(r"processed alignment resaved to:\s+(\S+)", contents(result.o))[1] == result.O
+    @test aligned(result.O, "s6") == "~~~~~GHIKLM~~~~~~~~~" # marked as a fragment
+    @test aligned(result.O, "s7") == "ACDEFAHIKLMNPQRSTVWY" # no D->I transition
+    @test aligned(result.O, "s8") == "ACDEFGHIKAMNPQRSTVWY" # no I->D transition
+end
+
+@testset "i12: deletions" begin
+    deleted = replace(SEQ20, "K" => "")
+    path = hmmalign(hmmbuild(write_file(ALI20)).hmmout, write_file(">test1\n$deleted\n>test2\n$deleted\n")).o
+    @test aligned(path, "test1") == aligned(path, "test2") == "ACDEFGHI-LMNPQRSTVWY"
+end
+
+@testset "i13: integrity of alignments" begin
+    rng = HMMER.MersenneRNG(42)
+    hmmfile = data("RRM_1.hmm")
+    hmm = HMMER.read_hmm(hmmfile)
+    residues(path) = [(sq.name, uppercase(String(sq))) for sq in HMMER.read_sequences(path)]
+    naligned = 0
+    for _ in 1:5, n in (1, 10, 100), homologous in (true, false)
+        sequences = homologous ? emit_fragments(rng, hmm, n) :
+            [text_sequence("rand$i", hmm.abc, random_residues(rng, hmm.abc, 50)) for i in 1:n]
+        fasta = write_sequences(sequences)
+        # the sequences in an alignment are those given ...
+        alignment = esl_reformat("fasta", hmmalign(hmmfile, fasta).o).o
+        @test residues(alignment) == residues(fasta)
+        # ... or, for that of the hits of a search, the parts in the table of domains
+        result = HMMER.search(hmm, fasta; E=0.01, domE=0.01)
+        rows = table(write_file(sprint(HMMER.write_domain_table, result)), 23)
+        bounds = [(row[1], parse(Int, row[18]):parse(Int, row[19])) for row in rows]
+        sequence = Dict(sq.name => String(sq) for sq in sequences)
+        msa = MSA(result)
+        hits = isnothing(msa) ? String[] : [uppercase(filter(isletter, String(copy(row)))) for row in msa.rows]
+        @test hits == [sequence[name][range] for (name, range) in bounds]
+        naligned += length(hits)
+    end
+    @test naligned > 100
+end
+
+@testset "i16: fragments with only insertions" begin
+    # with `--hand` in the original, for the same consensus columns
+    result = hmmbuild(write_file("""
+        # STOCKHOLM 1.0
+        #=GF ID test
+        #=GC RF  xxx...x
+        seq1     ACD...E
+        seq2     FGH...I
+        seq3     KLM...N
+        seqx     ---pqr-
+        //
+        """))
+    @test aligned(result.O, "seqx") == "~~~pqr~"
+end
+
+@testset "missing data next to deletions" begin # not in the original; HMMER 3.4 gives this
+    rows = ["~-DEFGHIK.LMNPQRSTVW-~", "~~-EFGHIK.LMNPQRSTVW~~", "ACDEFGHIK.LMNPQRSTVWYA", "ACDEFGHIKaLMNPQRSTVWYA"]
+    lines = join(["seq$i $row" for (i, row) in enumerate(rows)], "\n")
+    result = hmmbuild(write_file("# STOCKHOLM 1.0\n#=GF ID test\n$lines\n//\n"); amino=true)
+    @test [aligned(result.O, "seq$i") for i in 1:4] == rows
+end
+
+@testset "i21: several models" begin
+    hmmfile = write_file(contents(data("20aa.hmm"))^2)
+    for suffix in ("fa", "sto")
+        output = contents(hmmsearch(hmmfile, data("20aa-alitest.$suffix")).o)
+        @test [m[1] for m in eachmatch(r"Domain search space  \(domZ\): +(\d+)", output)] == ["4", "4"]
+    end
+    for (suffix, format) in (("fa", "fasta"), ("afa", "afa"), ("sto", "stockholm"))
+        sequences = HMMER.SequenceReader(data("20aa-alitest.$suffix"); format)
+        @test length.(HMMER.search(HMMER.read_hmms(hmmfile), collect(sequences))) == [4, 4]
+    end
+end
+
+@testset "i23: gaps in FASTA files" begin
+    db = write_file("""
+        >badness
+        -MIKQVRPTSPGRRAQTYLKTGN----ESTK---SSRSVRKKLASAVGR-SAGRISVQCR
+        WRGAKKRYRIIDFKR-SKYGIEGTIEQIEYDPNRSCDIALVLYVDGERRYILSPIGLKVG
+        SKVKSG--EGVDILTGNALPLKQIPVGVPVHNLEMYPKAGGKFIRGAGTAAYLTAKEGKY
+        VDIKLPSGEIKKFLGDCYGTIGQVGNEEHKLVSIGKAGRAFHMGSR-PKTRGKARSD-GH
+        PLAGSYSR-RVGR-QPVDKWGNLAKGGKTRR-RKHTDKFIVKSRRS-AK-----------
+        -------MKQIKLNSVNYKKISLIKIGMSQQFADDSRVVPYT------------------
+        -----------GL-----RLVN-AE----DKA---------LFDV---------------
+        """)
+    @test_throws HMMERError hmmsearch(data("Caudal_act.hmm"), db)
+end

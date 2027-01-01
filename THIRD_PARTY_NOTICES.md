@@ -6,7 +6,8 @@ following software.
 ## HMMER 3.4
 
 The algorithms, parameters and output formats are ported from [HMMER](http://hmmer.org). The
-files in `test/data` are part of its tutorial. HMMER is distributed under the BSD three-clause
+files in `test/data` are part of its tutorial and of its test suite, which is ported in
+`test/testsuite_*.jl`. HMMER is distributed under the BSD three-clause
 license, below.
 
 ```
@@ -19,7 +20,8 @@ Copyright (C) 1992-1995 MRC Laboratory of Molecular Biology
 
 ## Easel
 
-File formats, statistics and random numbers are ported from
+File formats, statistics and random numbers, and their tests (with the files `formats.*` and
+`alignment_formats.jl` in `test/data/testsuite`), are ported from
 [Easel](https://github.com/EddyRivasLab/easel), distributed under the BSD three-clause
 license, below.
 

@@ -65,7 +65,9 @@ function align_traces(sequences::AbstractVector{Vector{UInt8}}, names, traces::V
                 end
                 col += 1
             elseif st == State.D
-                col = column[tr.k[z] + 1] + 1
+                col = column[tr.k[z] + 1]
+                used[tr.k[z]] && (row[col] = UInt8('-')) # may be marked as missing by a State.X before it
+                col += 1
             elseif st == State.I || ((st == State.N || st == State.C) && tr.i[z] > 0)
                 row[col] = lower(seq[tr.i[z]])
                 haspp && (pp[idx][col] = encode_pp(tr.pp[z]))
