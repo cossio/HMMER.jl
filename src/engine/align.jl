@@ -4,13 +4,13 @@
     align(hmm, sequences; threads=Threads.nthreads()) -> MSA
 
 Align sequences to a profile HMM, as `hmmalign` does. `sequences` is a vector of
-[`Sequence`](@ref)s or the path of a file.
+[`Sequence`](@ref)s, the path of a file, or an `IO`.
 
 In the resulting [`MSA`](@ref), the columns of the model have residues in upper case and
 deletions as `-`, and are marked `x` in `rf`; insertions are in lower case, padded with `.`.
 The field `pp` has the confidence in each aligned residue.
 """
-align(hmm::ProfileHMM, path::AbstractString; format=nothing, kws...) =
+align(hmm::ProfileHMM, path::Input; format=nothing, kws...) =
     align(hmm, read_sequences(path; format, abc=hmm.abc); kws...)
 
 function align(hmm::ProfileHMM, sequences; threads::Integer=Threads.nthreads())

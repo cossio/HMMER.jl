@@ -23,7 +23,7 @@ function random_sequence!(dsq::Vector{UInt8}, rng::EaselRNG, f::Vector{Float32})
     return dsq
 end
 
-function random_scores(score, rng::EaselRNG, bg::Background, L::Int, N::Int)
+function random_scores(score, rng::EaselRNG, bg::Background, L::Integer, N::Integer)
     dsq = Vector{UInt8}(undef, L)
     lm = LengthModel(L)
     set_length!(bg, L)
@@ -34,8 +34,13 @@ function random_scores(score, rng::EaselRNG, bg::Background, L::Int, N::Int)
     end
 end
 
-"Fit the parameters of the MSV, Viterbi and Forward score distributions of `hmm`."
-function calibrate!(hmm::ProfileHMM, bg::Background; seed::Integer=42)
+"""
+Fit the parameters of the MSV, Viterbi and Forward score distributions of `hmm`, by scoring
+random sequences: `EmN` of length `EmL` for MSV, `EvN` of length `EvL` for Viterbi, and `EfN`
+of length `EfL` for Forward, whose exponential tail has mass `Eft`.
+"""
+function calibrate!(hmm::ProfileHMM, bg::Background; seed::Integer=42, EmL::Integer=200, EmN::Integer=200,
+                    EvL::Integer=200, EvN::Integer=200, EfL::Integer=100, EfN::Integer=200, Eft::Real=0.04)
     bg = copy(bg)
     rng = KnuthRNG(seed)
     lambda = LOG2 + 1.44 / (hmm.M * mean_match_relative_entropy(hmm, bg))
@@ -45,11 +50,11 @@ function calibrate!(hmm::ProfileHMM, bg::Background; seed::Integer=42)
         finite(sc, maxsc) = isinf(sc) && sc > 0 ? maxsc : sc
         maxb = Float32((255 - BASE_B) / SCALE_B)
         maxw = Float32((32767.0 - BASE_W) / SCALE_W)
-        msv = random_scores((lm, dsq, L) -> finite(msv_score(p, lm, dpb, dsq, L), maxb), rng, bg, 200, 200)
-        vit = random_scores((lm, dsq, L) -> finite(viterbi_score(p, lm, dpw, dsq, L), maxw), rng, bg, 200, 200)
-        fwd = random_scores((lm, dsq, L) -> forward!(ox, p, lm, dsq, L, Val(false)), rng, bg, 100, 200)
+        msv = random_scores((lm, dsq, L) -> finite(msv_score(p, lm, dpb, dsq, L), maxb), rng, bg, EmL, EmN)
+        vit = random_scores((lm, dsq, L) -> finite(viterbi_score(p, lm, dpw, dsq, L), maxw), rng, bg, EvL, EvN)
+        fwd = random_scores((lm, dsq, L) -> forward!(ox, p, lm, dsq, L, Val(false)), rng, bg, EfL, EfN)
         mu, glambda = gumbel_fit(fwd)
-        tailp = 0.04
+        tailp = Float64(Eft)
         tau = gumbel_invcdf(1.0 - tailp, mu, glambda) + log(tailp) / lambda
         hmm.evparam = (gumbel_fit_mu(msv, lambda), lambda, gumbel_fit_mu(vit, lambda), lambda, tau, lambda)
     end

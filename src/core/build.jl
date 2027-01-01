@@ -4,7 +4,65 @@
 # sequences; raised for short models so that their total information is at least `esigma`.
 const RE_TARGET_AMINO = 0.59
 const RE_TARGET_NUCLEIC = 0.62
-const ESIGMA = 45.0
+
+"""
+    BuildOptions(; kwargs...)
+
+Options to build a profile HMM from an alignment. The functions that build models take them as
+keyword arguments; see [`build`](@ref) for their meaning.
+"""
+struct BuildOptions
+    columns::Symbol                 # :fast or :hand
+    symfrac::Float32
+    fragthresh::Float64
+    weights::Symbol                 # :pb, :gsc, :blosum or :none
+    wid::Float64
+    neff::Union{Symbol,Float64}     # :entropy, :clusters, :none, or a number
+    ere::Union{Float64,Nothing}
+    esigma::Float64
+    eid::Float64
+    prior::Symbol                   # :dirichlet, :laplace or :none
+    popen::Union{Float64,Nothing}
+    pextend::Union{Float64,Nothing}
+    maxinsertlen::Union{Int,Nothing}
+    w_beta::Float64
+    w_length::Union{Int,Nothing}
+    calibration::@NamedTuple{seed::Int, EmL::Int, EmN::Int, EvL::Int, EvN::Int, EfL::Int, EfN::Int, Eft::Float64}
+end
+
+function BuildOptions(;
+    columns::Symbol=:fast, symfrac::Real=0.5, fragthresh::Real=0.5,
+    weights::Symbol=:pb, wid::Real=0.62,
+    neff::Union{Symbol,Real}=:entropy, ere::Union{Real,Nothing}=nothing, esigma::Real=45.0, eid::Real=0.62,
+    prior::Symbol=:dirichlet, popen::Union{Real,Nothing}=nothing, pextend::Union{Real,Nothing}=nothing,
+    maxinsertlen::Union{Integer,Nothing}=nothing,
+    w_beta::Real=1e-7, w_length::Union{Integer,Nothing}=nothing,
+    seed::Integer=42, EmL::Integer=200, EmN::Integer=200, EvL::Integer=200, EvN::Integer=200,
+    EfL::Integer=100, EfN::Integer=200, Eft::Real=0.04,
+)
+    check(ok, name, what) = ok || throw(ArgumentError("`$name` must be $what"))
+    one_of(x, name, choices) = check(x in choices, name, "one of " * join(repr.(choices), ", "))
+    fraction(x, name) = check(0 <= x <= 1, name, "between 0 and 1")
+    one_of(columns, :columns, (:fast, :hand))
+    one_of(weights, :weights, (:pb, :gsc, :blosum, :none))
+    one_of(prior, :prior, (:dirichlet, :laplace, :none))
+    neff isa Symbol ? one_of(neff, :neff, (:entropy, :clusters, :none)) : check(neff >= 0, :neff, "positive")
+    foreach(fraction, (symfrac, fragthresh, wid, eid, w_beta), (:symfrac, :fragthresh, :wid, :eid, :w_beta))
+    check(isnothing(ere) || ere > 0, :ere, "positive")
+    check(esigma > 0, :esigma, "positive")
+    check(isnothing(popen) || 0 <= popen < 0.5, :popen, "at least 0 and less than 0.5")
+    check(isnothing(pextend) || 0 <= pextend < 1, :pextend, "at least 0 and less than 1")
+    check(isnothing(maxinsertlen) || maxinsertlen >= 5, :maxinsertlen, "at least 5")
+    check(0 <= seed <= typemax(UInt32), :seed, "at least 0, and fit in 32 bits")
+    for (n, name) in ((EmL, :EmL), (EmN, :EmN), (EvL, :EvL), (EvN, :EvN), (EfL, :EfL), (EfN, :EfN))
+        check(n > 0, name, "positive")
+    end
+    check(0 < Eft < 1, :Eft, "between 0 and 1")
+    return BuildOptions(
+        columns, symfrac, Float32(fragthresh), weights, wid, neff, ere, esigma, eid, prior, popen, pextend,
+        maxinsertlen, w_beta, w_length, (; seed, EmL, EmN, EvL, EvN, EfL, EfN, Eft),
+    )
+end
 
 function check_missing_data(msa::MSA)
     for (name, row) in zip(msa.names, msa.rows)
@@ -32,7 +90,7 @@ function checksum(msa::MSA)
     return val
 end
 
-"Turn the terminal gaps of sequences no longer than half the alignment into missing data."
+"Turn the terminal gaps of sequences no longer than `threshold` of the alignment into missing data."
 function mark_fragments!(msa::MSA, threshold=0.5)
     missing_x = missingcode(msa.abc)
     for row in msa.rows
@@ -45,7 +103,7 @@ function mark_fragments!(msa::MSA, threshold=0.5)
     return msa
 end
 
-"Columns in which at least half of the weighted symbols are residues."
+"Columns in which at least `symfrac` of the weighted symbols are residues."
 function assign_match_columns(msa::MSA, symfrac::Float32=0.5f0)
     r = zeros(Float32, msa.alen)
     total = zeros(Float32, msa.alen)
@@ -75,10 +133,10 @@ function apply_model_mask!(msa::MSA)
 end
 
 "Find the number of sequences that gives the model its target information content."
-function effective_sequence_number(hmm::ProfileHMM, bg::Background, prior::Prior)
+function effective_sequence_number(hmm::ProfileHMM, bg::Background, prior, options::BuildOptions)
     M = hmm.M
-    target = (ESIGMA - LOG2R * log(2.0 / (Float64(M) * Float64(M + 1)))) / M
-    target = max(isnucleic(hmm.abc) ? RE_TARGET_NUCLEIC : RE_TARGET_AMINO, target)
+    target = (options.esigma - LOG2R * log(2.0 / (Float64(M) * Float64(M + 1)))) / M
+    target = max(something(options.ere, isnucleic(hmm.abc) ? RE_TARGET_NUCLEIC : RE_TARGET_AMINO), target)
     counts = zeros(Float32, hmm.abc.K)
     c = Float64[]
     p = Float64[]
@@ -87,7 +145,7 @@ function effective_sequence_number(hmm::ProfileHMM, bg::Background, prior::Prior
         kl = 0.0
         for k in 2:(M + 1)
             counts .= view(hmm.match, :, k) .* scale
-            estimate!(counts, prior.match, c, p)
+            estimate!(counts, match_prior(prior), c, p)
             kl += relative_entropy(counts, bg.f)
         end
         return kl / M - target
@@ -101,7 +159,64 @@ struct BuildResult
     traces::Vector{Trace}
 end
 
-function build_with_traces(input::MSA, name, seed)
+"Set the relative weights of the sequences."
+function relative_weights!(msa::MSA, options::BuildOptions)
+    options.weights === :pb && return position_based_weights!(msa; use_rf=options.columns === :hand)
+    options.weights === :gsc && return tree_weights!(msa)
+    options.weights === :blosum && return cluster_weights!(msa, options.wid)
+    fill!(msa.weights, 1.0)
+    return msa
+end
+
+"Which columns of the alignment become match states."
+function model_columns(msa::MSA, options::BuildOptions)
+    if options.columns === :hand
+        isnothing(msa.rf) && fail("Alignment ", msa.name, " has no reference annotation line")
+        ismatch = zeros(Bool, msa.alen)
+        ismatch[reference_columns(msa)] .= true
+        any(ismatch) || fail("Alignment ", msa.name, " has no annotated consensus columns - can't build a model.")
+    else
+        ismatch = assign_match_columns(msa, options.symfrac)
+        any(ismatch) || fail(
+            "Alignment ", msa.name, " has no consensus columns w/ > ", trunc(Int, 100 * options.symfrac),
+            "% residues - can't build a model.",
+        )
+    end
+    return ismatch
+end
+
+"Set the probabilities of opening and extending gaps to fixed values."
+function fix_gap_parameters!(hmm::ProfileHMM, popen, pextend)
+    t = hmm.transitions
+    if !isnothing(popen)
+        t[MM, :] .= 1.0 - 2 * popen
+        t[MI:MD, :] .= popen
+        t[MM, end] = 1.0 - popen
+    end
+    if !isnothing(pextend)
+        t[[IM, DM], :] .= 1.0 - pextend
+        t[[II, DD], :] .= pextend
+    end
+    t[MD, end] = 0
+    t[DM, end] = 1
+    t[DD, end] = 0
+    return hmm
+end
+
+"Set the length of the windows in which nucleic models are aligned, from the options."
+function set_max_length!(hmm::ProfileHMM, options::BuildOptions)
+    isnucleic(hmm.abc) || return hmm
+    hmm.max_length = if !isnothing(options.w_length) && options.w_length > 0
+        options.w_length
+    elseif options.w_beta == 0
+        4 * hmm.M
+    else
+        maximum_length(hmm, options.w_beta)
+    end
+    return hmm
+end
+
+function build_with_traces(input::MSA, name, options::BuildOptions)
     nseq(input) >= 1 || fail("the alignment has no sequences")
     abc = guess_alphabet(input)
     isnothing(abc) && fail("couldn't guess the alphabet of the alignment")
@@ -111,13 +226,12 @@ function build_with_traces(input::MSA, name, seed)
     check_missing_data(msa)
     chksum = checksum(msa)
     bg = Background(abc)
-    prior = prior_for(abc)
+    prior = prior_for(abc, options.prior)
 
-    position_based_weights!(msa)
-    mark_fragments!(msa)
-    ismatch = assign_match_columns(msa)
+    relative_weights!(msa, options)
+    mark_fragments!(msa, options.fragthresh)
+    ismatch = model_columns(msa, options)
     M = count(ismatch)
-    M == 0 && fail("Alignment ", msa.name, " has no consensus columns w/ > 50% residues - can't build a model.")
     apply_model_mask!(msa)
     hmm = ProfileHMM(M, abc)
     traces = [trace_from_alignment(row, ismatch, abc) for row in msa.rows]
@@ -134,7 +248,21 @@ function build_with_traces(input::MSA, name, seed)
     hmm.cs = pick(msa.ss_cons)
     !isnothing(hmm.rf) && UInt8(' ') in hmm.rf && fail("input alignment contains an RF line with spaces")
 
-    hmm.eff_nseq = effective_sequence_number(hmm, bg, prior)
+    if !isnothing(options.maxinsertlen)
+        t = hmm.transitions
+        for k in 2:M
+            t[II, k] = min(t[II, k], options.maxinsertlen * t[MI, k])
+        end
+    end
+    hmm.eff_nseq = if options.neff === :entropy
+        effective_sequence_number(hmm, bg, prior, options)
+    elseif options.neff === :clusters
+        last(single_linkage(msa, options.eid))
+    elseif options.neff === :none
+        hmm.nseq
+    else
+        options.neff
+    end
     scale = Float32(Float64(hmm.eff_nseq) / hmm.nseq)
     hmm.transitions .*= scale
     hmm.match .*= scale
@@ -154,14 +282,15 @@ function build_with_traces(input::MSA, name, seed)
     hmm.tc = cutoff(tc1, tc2)
     hmm.nc = cutoff(nc1, nc2)
 
-    calibrate!(hmm, bg; seed)
+    calibrate!(hmm, bg; options.calibration...)
     if !isnothing(hmm.mm)
         for k in 1:(M - 1)
             hmm.mm[k] == UInt8('m') && (hmm.match[:, k + 1] .= bg.f)
         end
     end
-    isnucleic(abc) && (hmm.max_length = maximum_length(hmm))
+    set_max_length!(hmm, options)
     hmm.checksum = chksum
+    isnothing(options.popen) && isnothing(options.pextend) || fix_gap_parameters!(hmm, options.popen, options.pextend)
     return BuildResult(hmm, msa, traces)
 end
 
@@ -181,16 +310,38 @@ function c_time(t::DateTime=now())
 end
 
 """
-    build(msa; name=msa.name, abc=nothing, seed=42) -> ProfileHMM
+    build(msa; name=msa.name, abc=nothing, options...) -> ProfileHMM
 
-Build a profile HMM from a multiple sequence alignment ([`MSA`](@ref)), as `hmmbuild` does
-with its default options.
+Build a profile HMM from a multiple sequence alignment ([`MSA`](@ref)), as `hmmbuild` does.
 
 `name` is the name of the model, required if the alignment has none. The alphabet of a text
-alignment is guessed, unless `abc` is given: `AMINO`, `DNA` or `RNA`. `seed` seeds the random
-sequences used to calibrate E-values; 0 picks an arbitrary seed.
+alignment is guessed, unless `abc` is given: `AMINO`, `DNA` or `RNA`.
+
+The defaults of the other options are those of `hmmbuild`:
+- `columns`: how columns of the alignment become match states. With `:fast`, those where a
+  fraction of at least `symfrac=0.5` of the symbols are residues, not gaps; with `:hand`, those
+  marked in the reference annotation (`msa.rf`).
+- `fragthresh=0.5`: sequences of length up to this fraction of that of the alignment are taken as
+  fragments: their terminal gaps are not deletions.
+- `weights`: relative weights of the sequences. `:pb` are position-based (Henikoff & Henikoff);
+  `:gsc` are from a tree (Gerstein, Sonnhammer & Chothia); `:blosum` are from clusters with
+  identity `wid=0.62`; `:none` are uniform.
+- `neff`: effective number of sequences. With `:entropy`, that which gives a relative entropy per
+  match state of `ere` bits (0.59 for proteins, 0.62 for nucleic acids), more for models so short
+  that the total would be below `esigma=45.0`; with `:clusters`, the number of clusters with
+  identity `eid=0.62`; with `:none`, the number of sequences. It can also be a number.
+- `prior`: `:dirichlet` for a mixture Dirichlet prior, `:laplace` to add 1 to counts, or `:none`.
+- `popen`, `pextend`: fixed probabilities of opening and extending a gap.
+- `maxinsertlen`: limit to the expected length of insertions.
+- `w_length`: for nucleic acids, upper bound on the length of a hit. By default, it is such that
+  the model emits longer sequences with probability `w_beta=1e-7`.
+- `EmL=200`, `EmN=200`, `EvL=200`, `EvN=200`, `EfL=100`, `EfN=200`: length and number of the
+  random sequences used to calibrate the E-values of MSV, Viterbi and Forward scores. `Eft=0.04`
+  is the mass of the tail fitted for Forward scores.
+- `seed=42`: seeds those random sequences; 0 picks an arbitrary seed.
 """
-function build(msa::MSA; name=msa.name, abc::Union{Alphabet,Nothing}=nothing, seed::Integer=42)
+function build(msa::MSA; name=msa.name, abc::Union{Alphabet,Nothing}=nothing, options...)
+    options = BuildOptions(; options...)
     isnothing(abc) || msa.abc === abc || (msa = digitize!(copy_for_editing(msa), abc))
-    return build_with_traces(msa, name, seed).hmm
+    return build_with_traces(msa, name, options).hmm
 end
