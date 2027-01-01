@@ -17,10 +17,11 @@ struct Workspace
     null2::Vector{Float32}
     trace::Trace
     rng::KnuthRNG
+    reseed::Bool                    # restart `rng` for each region, for reproducible results
 end
-Workspace() = Workspace(
+Workspace(seed::Integer=42) = Workspace(
     UInt8[], Int16[], DPMatrix(), DPMatrix(), DPMatrix(), DPMatrix(),
-    Float32[], Float32[], Float32[], Float32[], Float32[], Trace(), KnuthRNG(42),
+    Float32[], Float32[], Float32[], Float32[], Float32[], Trace(), KnuthRNG(seed), seed != 0,
 )
 
 """
@@ -232,7 +233,7 @@ end
 
 function match_odds(p::SearchProfile, k::Int, x::Integer)
     Q = nsegments(p.M, 4)
-    q, z = (k - 1) % Q, (k - 1) ÷ Q
+    z, q = segment_position(k, Q)
     return @inbounds p.fwd_odds[4 * (Q * Int(x) + q) + z + 1]
 end
 
@@ -244,17 +245,18 @@ function null2_odds!(null2::Vector{Float32}, p::SearchProfile, ox::DPMatrix, out
     Q = nsegments(p.M, 4)
     resize!(null2, abc.Kp)
     GC.@preserve p ox begin
-        r = pointer(p.fwd_odds)
-        for x in 1:(abc.K)
+        # four residues at once (there are 4 or 20), as each sum must wait for its previous step
+        for x in 0:4:(abc.K - 1)
             a = pointer(ox.dp)
-            sv = VecF(0f0)
+            r = pointer(p.fwd_odds) + x * Q * VS
+            Base.Cartesian.@nexprs 4 n -> sv_n = VecF(0f0)
             for _ in 1:Q
-                sv += vload(VecF, a) * vload(VecF, r)
-                sv += vload(VecF, a + 2VS)
+                m, i = vload(VecF, a), vload(VecF, a + 2VS)
+                Base.Cartesian.@nexprs 4 n -> sv_n = sv_n + m * vload(VecF, r + (n - 1) * Q * VS) + i
                 a += 3VS
                 r += VS
             end
-            null2[x] = hsum(sv) + outside
+            Base.Cartesian.@nexprs 4 n -> null2[x + n] = hsum(sv_n) + outside
         end
     end
     average_scores!(null2, abc)
@@ -298,7 +300,7 @@ function null2_by_trace!(null2::Vector{Float32}, p::SearchProfile, tr::Trace, z1
     for z in z1:z2 # within a domain, all residues are emitted by M and I
         tr.i[z] == 0 && continue
         n += 1
-        q, r = (tr.k[z] - 1) % Q, (tr.k[z] - 1) ÷ Q
+        r, q = segment_position(tr.k[z], Q)
         work.dp[12q + r + 1] += 1f0 # HMMER counts insertions as matches here
     end
     norm = 1f0 / Float32(n)
@@ -417,7 +419,7 @@ function cluster_domains!(ws::Workspace, p::SearchProfile, lm::LengthModel, sq::
     reshape!(ws.bck, p.M, n, true)
     fill!(view(n2, from:to), 0f0)
     segments = Segment[]
-    seed!(ws.rng, ws.rng.seed)
+    ws.reseed && seed!(ws.rng, ws.rng.seed)
     tr = ws.trace
     for t in 1:nsamples
         stochastic_trace!(tr, ws.rng, ws.fwd, p, lm)
@@ -452,13 +454,13 @@ end
 
 "Whether two sampled domains are the same one: they overlap by 80% on similar diagonals."
 function same_domain(a::Segment, b::Segment)
+    abs((a.i - a.k) - (b.i - b.k)) <= 4 || abs((a.j - a.m) - (b.j - b.m)) <= 4 || return false
     overlap = min(a.j, b.j) - max(a.i, b.i) + 1
     n = min(a.j - a.i + 1, b.j - b.i + 1)
-    Float32(overlap) / Float32(n) < 0.8f0 && return false
+    5overlap < 4n && return false
     overlap = min(a.m, b.m) - max(a.k, b.k) # without + 1, as in C HMMER
     n = min(a.m - a.k + 1, b.m - b.k + 1)
-    Float32(overlap) / Float32(n) < 0.8f0 && return false
-    return abs((a.i - a.k) - (b.i - b.k)) <= 4 || abs((a.j - a.m) - (b.j - b.m)) <= 4
+    return 5overlap >= 4n
 end
 
 "Cluster number of each item by single linkage; `linked` must be symmetric."

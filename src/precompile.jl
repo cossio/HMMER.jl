@@ -12,7 +12,9 @@
                 write_fasta(io, Sequence("d", replace(join(rows), '-' => "")^2))
             end
             built = hmmbuild(msafile)
+            pressed = hmmpress(built.hmmout)
             outputs = [
+                values(pressed)..., values(hmmscan(built.hmmout, fasta))...,
                 values(built)..., values(hmmsearch(built.hmmout, fasta))..., hmmfetch(built.hmmout, "precompile").o,
                 hmmalign(built.hmmout, fasta).o, esl_reformat("afa", msafile).o, esl_reformat("fasta", msafile).o,
             ]

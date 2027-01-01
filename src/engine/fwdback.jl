@@ -233,7 +233,7 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
             xB /= scale
             scale_row!(cur, Q, 1f0 / scale)
         end
-        log_scale = Float32(log(Float64(scale)))
+        log_scale = log32(scale)
         set_specials!(bck, L, xE, xN, xJ, xB, xC, scale)
 
         for i in (L - 1):-1:1
@@ -473,16 +473,19 @@ function optimal_accuracy!(ox::DPMatrix, pp::DPMatrix, p::SearchProfile, lm::Len
     return ox
 end
 
+# Lane and vector of node `k`, from 0, when nodes are striped in `Q` vectors. Division of 32 bits is faster.
+@inline segment_position(k::Integer, Q::Int) = Int.(divrem((k - 1) % UInt32, Q % UInt32))
+
 # Element access by node, for tracebacks. `state` is 0, 1, 2 for M, D, I.
 @inline function cell(ox::DPMatrix, state::Int, i::Integer, k::Integer)
     Q = nsegments(ox.M, 4)
-    q, z = (k - 1) % Q, (k - 1) ÷ Q
+    z, q = segment_position(k, Q)
     return @inbounds ox.dp[12Q * i + 12q + 4state + z + 1]
 end
 "Transition `t` as stored for node `k`; see `stripe_transitions!`."
 @inline function transition(p::SearchProfile, t::Int, k::Integer)
     Q = nsegments(p.M, 4)
-    q, z = (k - 1) % Q, (k - 1) ÷ Q
+    z, q = segment_position(k, Q)
     return @inbounds p.fwd_transitions[4 * (t == T_DD ? 7Q + q : 7q + t) + z + 1]
 end
 
