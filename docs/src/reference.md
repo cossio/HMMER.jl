@@ -48,6 +48,7 @@ Alignment
 write_results
 write_target_table
 write_domain_table
+write_pfam_table
 ```
 
 ## Sequences and alignments

@@ -3,40 +3,6 @@
 # Instead of whole sequences, the filters select short windows around candidate matches.
 # Every alignment found in a window is a hit on its own.
 
-"Thresholds and settings of a search of DNA; see [`search_dna`](@ref)."
-struct DNASearchOptions
-    E::Float64
-    T::Union{Float64,Nothing}
-    incE::Float64
-    incT::Union{Float64,Nothing}
-    cutoff::Union{Symbol,Nothing}   # field of the model with the thresholds: :ga, :nc or :tc
-    F1::Float64                     # P-value thresholds of the filters
-    F2::Float64
-    F3::Float64
-    bias_filter::Bool
-    null2::Bool                     # correct scores for biased composition
-    Z::Union{Float64,Nothing}       # size of the database in megabases
-    strand::Symbol                  # :both, :watson or :crick
-    seed::Int
-end
-
-function DNASearchOptions(;
-    E::Real=10.0, T::Union{Real,Nothing}=nothing, incE::Real=0.01, incT::Union{Real,Nothing}=nothing,
-    cut_ga::Bool=false, cut_nc::Bool=false, cut_tc::Bool=false,
-    max::Bool=false, F1::Real=0.02, F2::Real=max ? 1.0 : 3e-3, F3::Real=max ? 1.0 : 3e-5,
-    nobias::Bool=false, nonull2::Bool=false, Z::Union{Real,Nothing}=nothing,
-    watson::Bool=false, crick::Bool=false, seed::Integer=42,
-)
-    exclusive(; cut_ga, cut_nc, cut_tc)
-    exclusive(; watson, crick)
-    all(>(0), (E, incE, something(Z, 1))) || throw(ArgumentError("E-value thresholds and `Z` must be positive"))
-    0 <= seed <= typemax(UInt32) || throw(ArgumentError("`seed` must be at least 0, and fit in 32 bits"))
-    return DNASearchOptions(
-        E, T, incE, incT, cut_ga ? :ga : cut_nc ? :nc : cut_tc ? :tc : nothing, F1, F2, F3,
-        !(nobias || max), !nonull2, Z, watson ? :watson : crick ? :crick : :both, seed,
-    )
-end
-
 # The bias filter is scaled down in windows longer than these
 const BIAS_LENGTH_SSV, BIAS_LENGTH_VITERBI, BIAS_LENGTH_FORWARD = 110, 240, 1000
 const MAX_WINDOW = 80_000           # longer windows are split before Forward
@@ -117,7 +83,7 @@ function ssv_windows!(windows::Vector{Window}, model::LongTargetProfile, bg::Bac
     set_length!(bg, model.max_length)
     tjb = LengthModel(model.max_length).tjb_b
     score = (null_score(bg, model.max_length) + Float32(gumbel_invsurv(F1, p.evparam[1], p.evparam[2])) * LOG2 + 3.0) * SCALE_B
-    threshold = ceil(Int, score + BASE_B + p.tec_b + tjb) % UInt8
+    threshold = ceil_int(score + BASE_B + p.tec_b + tjb) % UInt8
     W = BYTE_LANES
     Q = nsegments(M, W)
     length(dp) < Q * W && resize!(dp, Q * W)
@@ -258,6 +224,7 @@ struct Origin
     desc::String
     start::Int                      # coordinate of the first residue
     complement::Bool                # whether coordinates decrease from there
+    length::Int                     # of the whole target
 end
 
 """
@@ -266,7 +233,7 @@ end
 Search the digital sequence `dsq` for matches to the model of `st`, and append a hit for each.
 Call with subnormals flushed to zero.
 """
-function search_long_target!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::AbstractVector{UInt8}, origin::Origin, options::DNASearchOptions, counts::SearchCounts)
+function search_long_target!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::AbstractVector{UInt8}, origin::Origin, options::SearchOptions, counts::SearchCounts)
     L = length(dsq)
     L == 0 && return hits
     windows = empty!(st.windows)
@@ -279,7 +246,7 @@ function search_long_target!(hits::Vector{Hit}, ws::Workspace, st::LongTargetSta
 end
 
 "Pass a window of a target, which starts at its residue `from`, through the rest of the filters."
-function search_window!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::AbstractVector{UInt8}, from::Int, origin::Origin, options::DNASearchOptions, counts::SearchCounts)
+function search_window!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::AbstractVector{UInt8}, from::Int, origin::Origin, options::SearchOptions, counts::SearchCounts)
     model, bg = st.model, st.bg
     p = model.p
     L = length(dsq)
@@ -304,7 +271,7 @@ function search_window!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, d
         filter_sc = scaled_bias(null_score(bg, n), bias, BIAS_LENGTH_VITERBI, L)
         lm = LengthModel(n)
         score = (filter_sc + LOG2 * Float32(gumbel_invsurv(options.F2, vit_mu, vit_lambda)) + 3.0) * SCALE_W
-        threshold = ceil(Int, score + 500 - lm.move_w + BASE_W) % Int16
+        threshold = ceil_int(score + 500 - lm.move_w + BASE_W) % Int16
         windows = empty!(st.gapped_windows)
         viterbi_score(p, lm, ws.words, x, L, Int(threshold), windows)
     end
@@ -321,12 +288,15 @@ function search_window!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, d
     return
 end
 
+"`ceil(x)`, or the least integer if `x` is out of range (when a filter passes everything), as in C."
+ceil_int(x) = abs(x) < 2.0^31 ? ceil(Int32, x) : typemin(Int32)
+
 "The bias filter's score, with the bias scaled down in windows longer than `limit`."
 scaled_bias(null_sc::Float32, bias::Float32, limit::Int, L::Int) =
     Float32(null_sc + bias * Float64(Float32(min(L, limit)) / Float32(L)))
 
 "Add the hits in a window that starts at residue `from`. Returns whether it passes the Forward filter."
-function find_hits!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::AbstractVector{UInt8}, from::Int, overlap::Int, origin::Origin, options::DNASearchOptions, counts::SearchCounts)
+function find_hits!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::AbstractVector{UInt8}, from::Int, overlap::Int, origin::Origin, options::SearchOptions, counts::SearchCounts)
     model, bg = st.model, st.bg
     p = model.p
     L = length(dsq)
@@ -365,7 +335,7 @@ function find_hits!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::
         d.log_pvalue = exp_logsurv(d.score, tau, lambda)
         place!(d, origin, from)
         push!(hits, Hit(
-            origin.index, origin.name, origin.acc, origin.desc, -1, d.score, d.bias, d.log_pvalue,
+            origin.index, origin.name, origin.acc, origin.desc, d.score, d.bias, d.log_pvalue,
             0.0, 1, 1f0, 1, 0, 0, 1, [d], false, false,
         ))
     end
@@ -378,7 +348,7 @@ function place!(d::Domain, origin::Origin, from::Int)
     d.env_from, d.env_to = at(d.env_from), at(d.env_to)
     a = d.alignment
     d.alignment = Alignment(
-        a.hmm_name, a.hmm_from, a.hmm_to, a.model_length, a.seq_name, at(a.seq_from), at(a.seq_to), a.seq_length,
+        a.hmm_name, a.hmm_from, a.hmm_to, a.model_length, a.seq_name, at(a.seq_from), at(a.seq_to), origin.length,
         a.model, a.match, a.sequence, a.posterior, a.rf, a.cs,
     )
     return d

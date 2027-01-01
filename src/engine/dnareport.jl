@@ -1,13 +1,5 @@
 # The reports that nhmmer writes.
 
-query_name(r::DNASearchResult) = r.hmm.name
-query_acc(r::DNASearchResult) = r.hmm.acc
-
-# A width of `nothing` is no limit
-description(h::Hit, width) = isnothing(width) ? h.desc : truncated(h.desc, max(32, width))
-less(::Nothing, n) = nothing
-less(width::Int, n) = width - n
-
 """
     write_results(io, result::DNASearchResult; acc=false, noali=false, textw=120)
 
@@ -15,11 +7,8 @@ Write the result of a DNA search in the format of `nhmmer`. With `acc`, accessio
 instead of names where there are any; with `noali`, alignments are left out. `textw` is the
 width of the text, or `nothing` for no limit.
 """
-function write_results(io::IO, r::DNASearchResult; acc::Bool=false, noali::Bool=false, textw::Union{Int,Nothing}=TEXT_WIDTH)
-    hmm = r.hmm
-    println(io, "Query:       ", hmm.name, "  [M=", hmm.M, "]")
-    isnothing(hmm.acc) || println(io, "Accession:   ", hmm.acc)
-    isnothing(hmm.desc) || println(io, "Description: ", hmm.desc)
+function write_results(io::IO, r::DNASearchResult; acc::Bool=false, noali::Bool=false, textw::Union{Integer,Nothing}=TEXT_WIDTH)
+    write_query(io, r.query)
     write_hit_list(io, r, acc, textw)
     print(io, "\n\n")
     write_hit_details(io, r, acc, noali, textw)
@@ -29,8 +18,8 @@ function write_results(io::IO, r::DNASearchResult; acc::Bool=false, noali::Bool=
 end
 
 function write_hit_list(io::IO, r::DNASearchResult, acc::Bool, textw)
-    w = max(8, acc ? r.widths.shown : r.widths.name)
-    posw = max(6, r.widths.position)
+    w = max(8, acc ? r.shown_width : r.name_width)
+    posw = max(6, r.position_width)
     print(io, "Scores for complete hits:\n")
     for (e, sc, bias, name, from, to, desc) in (
         ("E-value", " score", " bias", "Sequence", "start", "end", "Description"),
@@ -45,8 +34,8 @@ function write_hit_list(io::IO, r::DNASearchResult, acc::Bool, textw)
             significant = false
         end
         a = h.domains[1].alignment
-        @printf(io, "  %s %6.1f %5.1f  %s %s %s  %s\n", evalue_string(h.evalue), h.score, h.bias, padright(shown_name(h, acc), w),
-            lpad(a.seq_from, posw), lpad(a.seq_to, posw), description(h, less(textw, w + 2posw + 32)))
+        @printf(io, "  %s %6.1f %5.1f  %s %s %s %s\n", evalue_string(h.evalue), h.score, h.bias, padright(shown_name(h, acc), w),
+            lpad(a.seq_from, posw), lpad(a.seq_to, posw), truncated(h.desc, description_width(textw, w + 2posw + 32)))
     end
     isempty(r) && print(io, "\n   [No hits detected that satisfy reporting thresholds]\n")
 end
@@ -55,13 +44,13 @@ function write_hit_details(io::IO, r::DNASearchResult, acc::Bool, noali::Bool, t
     println(io, "Annotation for each hit ", noali ? "" : " (and alignments)", ":")
     for h in r
         name = shown_name(h, acc)
-        println(io, ">> ", name, "  ", description(h, less(textw, ncodeunits(name) + 5)))
+        println(io, ">> ", name, "  ", truncated(h.desc, description_width(textw, ncodeunits(name) + 5)))
         print(io,
             "    score  bias    Evalue   hmmfrom    hmm to     alifrom    ali to      envfrom    env to       sq len      acc\n",
             "   ------ ----- ---------   -------   -------    --------- ---------    --------- ---------    ---------    ----\n")
         d = h.domains[1]
         a = d.alignment
-        L = h.seq_length
+        L = a.seq_length
         @printf(io, " %c %6.1f %5.1f %s %9d %9d %c%c %9d %9d %c%c %9d %9d %c%c %9d    %4.2f\n",
             d.included ? '!' : '?', d.score, d.bias, evalue_string(h.evalue),
             a.hmm_from, a.hmm_to, edge(a.hmm_from == 1, '['), edge(a.hmm_to == a.model_length, ']'),
@@ -69,7 +58,7 @@ function write_hit_details(io::IO, r::DNASearchResult, acc::Bool, noali::Bool, t
             d.env_from, d.env_to, edge(d.env_from == 1, '['), edge(d.env_to == L, ']'), L, d.accuracy)
         if !noali
             @printf(io, "\n  Alignment:\n  score: %.1f bits\n", d.score)
-            write_alignment(io, a, something(textw, typemax(Int32)); hmm_name=acc ? something(r.hmm.acc, a.hmm_name) : a.hmm_name, seq_name=name)
+            write_alignment(io, a, textw; hmm_name=shown_name(r.query, acc), seq_name=name)
         end
         println(io)
     end
@@ -79,7 +68,7 @@ end
 function write_statistics(io::IO, r::DNASearchResult)
     c, o = r.counts, r.options
     print(io, "Internal pipeline statistics summary:\n-------------------------------------\n")
-    @printf(io, "Query model(s):              %15d  (%d nodes)\n", 1, r.hmm.M)
+    @printf(io, "Query model(s):              %15d  (%d nodes)\n", c.models, c.nodes)
     @printf(io, "Target sequences:            %15d  (%d residues searched)\n", c.sequences, c.residues)
     fraction(n) = general_format(n / c.residues, 3)
     for (name, n, p) in (("SSV", c.msv, o.F1), ("bias", c.bias, o.F1), ("Vit", c.viterbi, o.F2), ("Fwd", c.forward, o.F3))
@@ -88,7 +77,7 @@ function write_statistics(io::IO, r::DNASearchResult)
     covered = sum(h -> last(span(h)) - first(span(h)) + 1, r; init=0)
     @printf(io, "Total number of hits:        %15d  (%s)\n", length(r), fraction(covered))
     @printf(io, "# CPU time: %.2fu 0.00s %s Elapsed: %s\n", r.cpu_seconds, time_string(r.cpu_seconds), time_string(r.elapsed_seconds))
-    @printf(io, "# Mc/sec: %.2f\n", c.residues * Float64(r.hmm.M) / (r.elapsed_seconds * 1.0e6))
+    @printf(io, "# Mc/sec: %.2f\n", c.residues * Float64(c.nodes) / (r.elapsed_seconds * 1.0e6))
 end
 
 strand_field(h::Hit) = forward_strand(h) ? "   +  " : "   -  "
@@ -99,10 +88,10 @@ strand_field(h::Hit) = forward_strand(h) ? "   +  " : "   -  "
 Write the hits of a DNA search as a table, in the format of `nhmmer --tblout`.
 """
 function write_target_table(io::IO, r::DNASearchResult; header::Bool=true)
-    name, acc = query_name(r), something(query_acc(r), "")
-    qw, tw = max(20, ncodeunits(name)), max(20, r.widths.name)
-    qaw, taw = max(10, ncodeunits(acc)), max(10, r.widths.acc)
-    posw = max(7, r.widths.position)
+    name, acc = r.query.name, something(r.query.acc, "")
+    qw, tw = max(20, ncodeunits(name)), max(20, r.name_width)
+    qaw, taw = max(10, ncodeunits(acc)), max(10, r.acc_width)
+    posw = max(7, r.position_width)
     columns = ("alifrom", "ali to", "envfrom", "env to", "sq len")
     if header
         print(io, '#', padright(" target name", tw - 1), ' ', padright("accession", taw), ' ', padright("query name", qw), ' ', padright("accession", qaw),
@@ -115,7 +104,7 @@ function write_target_table(io::IO, r::DNASearchResult; header::Bool=true)
         a = d.alignment
         @printf(io, "%s %s %s %s %7d %7d %s %s %s %s %s %s %s %6.1f %5.1f  %s\n",
             padright(h.name, tw), padright(or_dash(h.acc), taw), padright(name, qw), padright(or_dash(acc), qaw), a.hmm_from, a.hmm_to,
-            (lpad(x, posw) for x in (a.seq_from, a.seq_to, d.env_from, d.env_to, h.seq_length))...,
+            (lpad(x, posw) for x in (a.seq_from, a.seq_to, d.env_from, d.env_to, a.seq_length))...,
             strand_field(h), evalue_string(h.evalue), h.score, h.bias, or_dash(h.desc))
     end
 end
@@ -126,9 +115,9 @@ end
 Write the hits of a DNA search as a table, in the format of `nhmmer --dfamtblout`.
 """
 function write_dfam_table(io::IO, r::DNASearchResult)
-    name = query_name(r)
-    qw, tw, aw = max(20, ncodeunits(name)), max(20, r.widths.name), max(20, r.widths.acc)
-    posw = max(7, r.widths.position)
+    name = r.query.name
+    qw, tw, aw = max(20, ncodeunits(name)), max(20, r.name_width), max(20, r.acc_width)
+    posw = max(7, r.position_width)
     columns = ("ali-st", "ali-en", "env-st", "env-en", "sq-len")
     print(io, "# hit scores\n# ----------\n#\n")
     print(io, "# ", padright("target name", tw - 1), ' ', padright("acc", aw), ' ', padright("query name", qw),
@@ -139,8 +128,8 @@ function write_dfam_table(io::IO, r::DNASearchResult)
         d = h.domains[1]
         a = d.alignment
         @printf(io, "%s  %s %s %6.1f %s %5.1f %7d %7d %s %s %s %s %s %s   %s\n",
-            padright(h.name, tw), padright(or_dash(query_acc(r)), aw), padright(name, qw), h.score, evalue_string(h.evalue), h.bias,
-            a.hmm_from, a.hmm_to, strand_field(h), (lpad(x, posw) for x in (a.seq_from, a.seq_to, d.env_from, d.env_to, h.seq_length))..., or_dash(h.desc))
+            padright(h.name, tw), padright(or_dash(r.query.acc), aw), padright(name, qw), h.score, evalue_string(h.evalue), h.bias,
+            a.hmm_from, a.hmm_to, strand_field(h), (lpad(x, posw) for x in (a.seq_from, a.seq_to, d.env_from, d.env_to, a.seq_length))..., or_dash(h.desc))
     end
 end
 
@@ -193,10 +182,10 @@ Write what each column of the alignments contributes to the score, as `nhmmer --
 """
 function write_alignment_scores(io::IO, r::DNASearchResult)
     isempty(r) && return
-    p = SearchProfile(r.hmm, Background(r.hmm.abc))
+    p = SearchProfile(r.query, Background(r.query.abc))
     for h in r
         a = h.domains[1].alignment
-        print(io, r.hmm.name, ' ', h.name, ' ', a.seq_from, ' ', a.seq_to, " :")
+        print(io, r.query.name, ' ', h.name, ' ', a.seq_from, ' ', a.seq_to, " :")
         for sc in alignment_scores(p, a)
             sc == -Inf ? print(io, " >") : @printf(io, " %.3f", sc)
         end
@@ -204,4 +193,4 @@ function write_alignment_scores(io::IO, r::DNASearchResult)
     end
 end
 
-MSA(r::DNASearchResult) = significant_alignment(r, "nhmmer")
+MSA(r::DNASearchResult; program="nhmmer") = align_hits(r, program; all_consensus=false)

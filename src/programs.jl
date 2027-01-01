@@ -27,6 +27,97 @@ write_settings(io::IO, width::Int, settings) = foreach(settings) do (what, value
     isnothing(value) || print(io, padright("# $what:", width), value, '\n')
 end
 
+# --- options that the search programs share ---------------------------------------------
+
+"Options for the text output, as [`write_results`](@ref) takes them, from those of the programs."
+function text_options(; acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing)
+    notextw && !isnothing(textw) && throw(ArgumentError("these options are mutually exclusive: notextw, textw"))
+    isnothing(textw) || textw >= TEXT_WIDTH || throw(ArgumentError("textw must be at least $TEXT_WIDTH"))
+    return (; acc, noali, textw=notextw ? nothing : something(textw, TEXT_WIDTH))
+end
+
+"""
+Write the options of a search to the header of its report, those that are not the defaults.
+`text` and `options` are the keyword arguments of [`text_options`](@ref) and
+[`SearchOptions`](@ref), and `target` is what reports call the targets.
+"""
+function write_search_settings(io::IO, target, text, options)
+    write_text_settings(io, text)
+    write_threshold_settings(io, target, options)
+    write_scoring_settings(io, options)
+end
+
+write_text_settings(io::IO, text) = write_settings(io, 35, (
+    "prefer accessions over names" => text.acc ? "yes" : nothing,
+    "show alignments in output" => text.noali ? "no" : nothing,
+    "max ASCII text line length" => isnothing(text.textw) ? "unlimited" : text.textw == TEXT_WIDTH ? nothing : text.textw,
+))
+
+"The value of an option, or `nothing` if it is the default."
+function given(options, name::Symbol, default=nothing)
+    x = get(values(options), name, nothing)
+    return x == default ? nothing : x
+end
+
+function write_threshold_settings(io::IO, target, options; first_filter="MSV", thresholds=(MSV_THRESHOLD, VITERBI_THRESHOLD, FORWARD_THRESHOLD))
+    function real(name, default=nothing; prefix="")
+        x = given(options, name, default)
+        return isnothing(x) ? nothing : prefix * general_format(x, 6)
+    end
+    evalue(name, default) = real(name, default; prefix="E-value <= ")
+    score(name) = real(name; prefix="score >= ")
+    flag(name, text) = isnothing(given(options, name, false)) ? nothing : text
+    write_settings(io, 35, (
+        "$target reporting threshold" => evalue(:E, DEFAULT_E),
+        "$target reporting threshold" => score(:T),
+        "domain reporting threshold" => evalue(:domE, DEFAULT_E),
+        "domain reporting threshold" => score(:domT),
+        "$target inclusion threshold" => evalue(:incE, DEFAULT_INCE),
+        "$target inclusion threshold" => score(:incT),
+        "domain inclusion threshold" => evalue(:incdomE, DEFAULT_INCE),
+        "domain inclusion threshold" => score(:incdomT),
+        "model-specific thresholding" => flag(:cut_ga, "GA cutoffs"),
+        "model-specific thresholding" => flag(:cut_nc, "NC cutoffs"),
+        "model-specific thresholding" => flag(:cut_tc, "TC cutoffs"),
+        "Max sensitivity mode" => flag(:max, "on [all heuristic filters off]"),
+    ))
+    write_settings(io, 32, (
+        "$first_filter filter P threshold" => real(:F1, thresholds[1]; prefix="<= "),
+        "Vit filter P threshold" => real(:F2, thresholds[2]; prefix="<= "),
+        "Fwd filter P threshold" => real(:F3, thresholds[3]; prefix="<= "),
+    ))
+    write_settings(io, 35, ("biased composition HMM filter" => flag(:nobias, "off"),))
+end
+
+function write_scoring_settings(io::IO, options)
+    size(name) = (x = given(options, name); isnothing(x) ? nothing : @sprintf("%.0f", x))
+    write_settings(io, 35, (
+        "null2 bias corrections" => isnothing(given(options, :nonull2, false)) ? nothing : "off",
+        "sequence search space set to" => size(:Z),
+        "domain search space set to" => size(:domZ),
+    ))
+    write_seed_setting(io, options)
+end
+
+function write_seed_setting(io::IO, options)
+    seed = given(options, :seed, 42)
+    write_settings(io, 35, (
+        "random number seed" => seed == 0 ? "one-time arbitrary" : nothing,
+        "random number seed set to" => seed, # HMMER writes both when it is zero
+    ))
+end
+
+"The command that would run a program, given pairs of options and values."
+function command_line(program, options, arguments...)
+    words = Any[program]
+    for (name, value) in options
+        (isnothing(value) || value === false) && continue
+        push!(words, length(String(name)) == 1 ? "-$name" : "--$name")
+        value === true || push!(words, value)
+    end
+    return join((words..., arguments...), ' ')
+end
+
 """
 The options to build models, from keyword arguments named like the flags of the programs. Flags
 that are not given are `false` or `nothing`.
@@ -228,7 +319,7 @@ function write_build_row(io::IO, idx::Int, msa::MSA, b::BuildResult, bg::Backgro
 end
 
 """
-    hmmsearch(hmmfile, seqdb; Z=nothing, E=nothing, cpu=nothing)
+    hmmsearch(hmmfile, seqdb; cpu=nothing, acc=false, noali=false, notextw=false, textw=nothing, options...)
 
 Search the sequence database `seqdb` with the profile HMMs in `hmmfile`.
 
@@ -237,19 +328,25 @@ Returns a named tuple with the paths of the output files:
 - `A`: multiple alignment of all significant hits
 - `tblout`: table of sequences with hits
 - `domtblout`: table of domains
+- `pfamtblout`: tables of sequences and domains, in the format of Pfam
 
 Keyword arguments mirror the command-line options of the `hmmsearch` program:
-- `Z`: number of sequences to assume in the calculation of E-values
-- `E`: report sequences with E-values up to this one; 10 by default
 - `cpu`: number of threads to use; by default, all the threads of the Julia session
+- `acc`: if `true`, show accessions instead of names in the main report, where available
+- `noali`: if `true`, leave out the alignments of the main report
+- `textw`: maximum width of the lines of the main report; 120 by default, which is the minimum
+- `notextw`: if `true`, do not limit the width of lines
+- `E`, `T`, `domE`, `domT`, `incE`, `incT`, `incdomE`, `incdomT`, `cut_ga`, `cut_nc`, `cut_tc`,
+  `Z`, `domZ`, `nonull2`, `seed`, `F1`, `F2`, `F3`, `nobias`, `max`: see [`search`](@ref)
 
 To get the hits as Julia objects, see [`search`](@ref).
 """
-function hmmsearch(hmmfile, seqdb; Z=nothing, E=nothing, cpu=nothing)
+function hmmsearch(hmmfile, seqdb; cpu=nothing, acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...)
+    text = text_options(; acc, noali, notextw, textw)
+    search_options = SearchOptions(; options...)
     hmms = HMMReader(hmmfile)
     isfile(seqdb) || fail("Failed to open sequence file ", seqdb, " for reading")
-    paths = with_output_files(4) do files, io, alignment, tblout, domtblout
-        names = ("o", "A", "tblout", "domtblout")
+    paths = with_output_files(5) do files, io, alignment, tblout, domtblout, pfamtblout
         write_banner(io, "hmmsearch", "search profile(s) against a sequence database")
         write_settings(io, 35, (
             "query HMM file" => hmmfile,
@@ -258,15 +355,15 @@ function hmmsearch(hmmfile, seqdb; Z=nothing, E=nothing, cpu=nothing)
             "MSA of all hits saved to file" => files[2],
             "per-seq hits tabular output" => files[3],
             "per-dom hits tabular output" => files[4],
-            "sequence reporting threshold" => isnothing(E) ? nothing : "E-value <= $(general_format(E, 6))",
-            "sequence search space set to" => isnothing(Z) ? nothing : @sprintf("%.0f", Z),
-            "number of worker threads" => cpu,
+            "pfam-style tabular hit output" => files[5],
         ))
+        write_search_settings(io, "sequence", text, options)
+        write_settings(io, 35, ("number of worker threads" => cpu,))
         print(io, RULE, "\n\n")
         header = true
         threads = something(cpu, Threads.nthreads())
-        search(hmms, seqdb; E=something(E, 10.0), Z, threads) do result
-            write_results(io, result)
+        search(hmms, seqdb, search_options, threads) do result
+            write_results(io, result; text...)
             msa = MSA(result)
             if isnothing(msa)
                 println(io, "# No hits satisfy inclusion thresholds; no alignment saved")
@@ -276,15 +373,16 @@ function hmmsearch(hmmfile, seqdb; Z=nothing, E=nothing, cpu=nothing)
             end
             write_target_table(tblout, result; header)
             write_domain_table(domtblout, result; header)
+            write_pfam_table(pfamtblout, result)
             header = false
         end
         println(io, "[ok]")
-        options = ["-o" => files[1], "-A" => files[2], "--tblout" => files[3], "--domtblout" => files[4], "-E" => E, "-Z" => Z, "--cpu" => cpu]
-        command = join(("hmmsearch", ("$k $v" for (k, v) in options if !isnothing(v))..., hmmfile, seqdb), ' ')
-        foreach(table -> write_table_tail(table, hmmfile, seqdb, command), (tblout, domtblout))
+        outputs = (:o, :A, :tblout, :domtblout, :pfamtblout) .=> files
+        command = command_line("hmmsearch", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., :cpu => cpu), hmmfile, seqdb)
+        foreach(table -> write_table_tail(table, "hmmsearch", "SEARCH", hmmfile, seqdb, command), (tblout, domtblout, pfamtblout))
     end
-    o, A, tblout, domtblout = paths
-    return (; o, A, tblout, domtblout)
+    o, A, tblout, domtblout, pfamtblout = paths
+    return (; o, A, tblout, domtblout, pfamtblout)
 end
 
 """

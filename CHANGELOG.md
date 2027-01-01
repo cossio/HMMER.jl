@@ -19,6 +19,7 @@ HMMER.jl is now a port of HMMER 3.4 to Julia, instead of a wrapper of its binari
 - `hmmbuild` has all the options of the original program, except `singlemx`, `mx` and `mxfile`. `build` has them too, in a more compact form.
 - Inputs can be streams (`IO`) or `"-"`, the standard input.
 - `build` also makes models of single sequences, from a score matrix, as `phmmer` does.
+- `hmmsearch` takes all the options of the program, except `--tformat`, and returns the output of `--pfamtblout`. `HMMER.search` takes those that change the results.
 
 ## 1.5.1
 

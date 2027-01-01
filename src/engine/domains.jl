@@ -17,10 +17,11 @@ struct Workspace
     null2::Vector{Float32}
     trace::Trace
     rng::KnuthRNG
+    reseed::Bool                    # restart `rng` for each region, for reproducible results
 end
 Workspace(seed::Integer=42) = Workspace(
     UInt8[], Int16[], DPMatrix(), DPMatrix(), DPMatrix(), DPMatrix(),
-    Float32[], Float32[], Float32[], Float32[], Float32[], Trace(), KnuthRNG(seed),
+    Float32[], Float32[], Float32[], Float32[], Float32[], Trace(), KnuthRNG(seed), seed != 0,
 )
 
 """
@@ -424,7 +425,7 @@ function cluster_domains!(ws::Workspace, p::SearchProfile, lm::LengthModel, sq::
     reshape!(ws.bck, p.M, n, true)
     fill!(view(n2, from:to), 0f0)
     segments = Segment[]
-    seed!(ws.rng, ws.rng.seed)
+    ws.reseed && seed!(ws.rng, ws.rng.seed)
     tr = ws.trace
     for t in 1:nsamples
         stochastic_trace!(tr, ws.rng, ws.fwd, p, lm)

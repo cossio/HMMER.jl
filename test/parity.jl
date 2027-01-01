@@ -10,7 +10,7 @@ data(name) = joinpath(@__DIR__, "data", name)
 # depend on the platform. This package follows what it does on x86-64 Linux to the last digit.
 const EXACT = Sys.islinux() && Sys.ARCH === :x86_64
 
-const VARIABLE = ["# CPU", "# Mc/sec", "# Date", "# Option", "# output", "# processed", "# Alignment of", "# MSA of", "# per-", "DATE"]
+const VARIABLE = ["# CPU", "# Mc/sec", "# Date", "# Option", "# output", "# processed", "# Alignment of", "# MSA of", "# per-", "# pfam", "# Current", "DATE"]
 relevant_lines(path) = filter(l -> !any(p -> startswith(l, p), VARIABLE), readlines(path))
 
 const MAX_Z = 100_000 # in the searches below
@@ -144,13 +144,17 @@ end
 
 function compare_search(hmmfile, seqdb; options...)
     flags = String[]
-    foreach(((k, v),) -> append!(flags, (length(string(k)) == 1 ? "-$k" : "--$k", string(v))), pairs(options))
-    silently(`$(HMMER_jll.hmmsearch()) $flags -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --domtblout $(tmp("domtblout")) $hmmfile $seqdb`)
+    for (k, v) in pairs(options)
+        push!(flags, length(string(k)) == 1 ? "-$k" : "--$k")
+        v === true || push!(flags, string(v))
+    end
+    silently(`$(HMMER_jll.hmmsearch()) $flags -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --domtblout $(tmp("domtblout")) --pfamtblout $(tmp("pfamtblout")) $hmmfile $seqdb`)
     found = HMMER.hmmsearch(hmmfile, seqdb; options...)
     @test same_output(found.o, tmp("output"))
     @test same_output(found.A, tmp("hits"))
     @test same_output(found.tblout, tmp("tblout"))
     @test same_output(found.domtblout, tmp("domtblout"))
+    @test same_output(found.pfamtblout, tmp("pfamtblout"))
 end
 
 function compare_align(hmmfile, seqfile, format)
@@ -169,4 +173,32 @@ end
     end
     compare_align(hmmfile, difficult, "stockholm")
     compare_align(hmmfile, data("$name.sto"), "afa")
+end
+
+@testset "search options" begin
+    name, hmmfile = MODELS[2] # fn3, with several domains in many sequences
+    hmm = HMMER.read_hmm(hmmfile)
+    hmm.acc, hmm.desc = "PF00041.13", "Fibronectin type III domain"
+    hmm.ga, hmm.tc, hmm.nc = (8.0, 7.2), (30.0, 5.0), (7.9, 7.1)
+    hmmfile = tmp("annotated.hmm")
+    HMMER.write_hmm(hmmfile, hmm)
+    difficult = tmp("difficult.sto") # a format with accessions
+    sequences = HMMER.read_sequences(difficult_sequences(data("$name.sto"), collect("ACDEFGHIKLMNPQRSTVWY"), 150))
+    filter!(sq -> length(sq) > 0, sequences)
+    open(difficult, "w") do io
+        println(io, "# STOCKHOLM 1.0")
+        width = maximum(length, sequences)
+        for (i, sq) in enumerate(sequences)
+            isodd(i) && println(io, "#=GS ", sq.name, " AC ACC", i, "\n#=GS ", sq.name, " DE ", "long description "^12)
+        end
+        foreach(sq -> println(io, rpad(sq.name, 10), rpad(String(sq), width, '-')), sequences)
+        println(io, "//")
+    end
+    for options in (
+        (; T=20, domT=5, incT=25.5, incdomT=10), (; domE=1.0e-3, incE=1.0e-4, incdomE=1.0e-6, domZ=1000), (; T=5, incE=1),
+        (; cut_ga=true), (; cut_nc=true), (; cut_tc=true, Z=10), (; max=true, E=1000), (; F1=0.3, F2=0.1, F3=0.01),
+        (; nobias=true, F1=0.1), (; nonull2=true), (; seed=7), (; acc=true, noali=true), (; acc=true, textw=150), (; notextw=true),
+    )
+        compare_search(hmmfile, difficult; options..., cpu=1)
+    end
 end
