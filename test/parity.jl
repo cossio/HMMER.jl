@@ -35,27 +35,28 @@ function same_output(path, reference)
     return false
 end
 
+# File names must differ in more than case, which macOS ignores.
 const TMP = mktempdir()
 tmp(name) = joinpath(TMP, name)
 silently(cmd) = run(pipeline(cmd; stdout=devnull))
 
 const MODELS = map(["globins4", "fn3", "MADE1"]) do name
     msafile = data("$name.sto")
-    silently(`$(HMMER_jll.hmmbuild()) -o $(tmp("o")) -O $(tmp("O")) $(tmp("$name.hmm")) $msafile`)
+    silently(`$(HMMER_jll.hmmbuild()) -o $(tmp("output")) -O $(tmp("processed")) $(tmp("$name.hmm")) $msafile`)
     built = HMMER.hmmbuild(msafile)
     @testset "hmmbuild $name" begin
         @test same_output(built.hmmout, tmp("$name.hmm"))
-        @test same_output(built.o, tmp("o"))
-        @test same_output(built.O, tmp("O"))
+        @test same_output(built.o, tmp("output"))
+        @test same_output(built.O, tmp("processed"))
     end
     name => tmp("$name.hmm")
 end
 
 @testset "hmmbuild options" begin
-    silently(`$(HMMER_jll.hmmbuild()) -n foo --amino -o $(tmp("o")) -O $(tmp("O")) $(tmp("hmm")) $(data("globins4.sto"))`)
+    silently(`$(HMMER_jll.hmmbuild()) -n foo --amino -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $(data("globins4.sto"))`)
     built = HMMER.hmmbuild(data("globins4.sto"); n="foo", amino=true)
-    @test same_output(built.hmmout, tmp("hmm"))
-    @test same_output(built.o, tmp("o"))
+    @test same_output(built.hmmout, tmp("model"))
+    @test same_output(built.o, tmp("output"))
 end
 
 @testset "hmmfetch" begin
@@ -99,17 +100,17 @@ end
 function compare_search(hmmfile, seqdb; options...)
     flags = String[]
     foreach(((k, v),) -> append!(flags, (length(string(k)) == 1 ? "-$k" : "--$k", string(v))), pairs(options))
-    silently(`$(HMMER_jll.hmmsearch()) $flags -o $(tmp("o")) -A $(tmp("A")) --tblout $(tmp("t")) --domtblout $(tmp("d")) $hmmfile $seqdb`)
+    silently(`$(HMMER_jll.hmmsearch()) $flags -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --domtblout $(tmp("domtblout")) $hmmfile $seqdb`)
     found = HMMER.hmmsearch(hmmfile, seqdb; options...)
-    @test same_output(found.o, tmp("o"))
-    @test same_output(found.A, tmp("A"))
-    @test same_output(found.tblout, tmp("t"))
-    @test same_output(found.domtblout, tmp("d"))
+    @test same_output(found.o, tmp("output"))
+    @test same_output(found.A, tmp("hits"))
+    @test same_output(found.tblout, tmp("tblout"))
+    @test same_output(found.domtblout, tmp("domtblout"))
 end
 
 function compare_align(hmmfile, seqfile, format)
-    silently(`$(HMMER_jll.hmmalign()) --outformat $format -o $(tmp("a")) $hmmfile $seqfile`)
-    @test same_output(HMMER.hmmalign(hmmfile, seqfile; outformat=format).o, tmp("a"))
+    silently(`$(HMMER_jll.hmmalign()) --outformat $format -o $(tmp("aligned")) $hmmfile $seqfile`)
+    @test same_output(HMMER.hmmalign(hmmfile, seqfile; outformat=format).o, tmp("aligned"))
 end
 
 @testset "searches with $name" for (name, hmmfile) in MODELS
