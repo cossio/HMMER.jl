@@ -11,11 +11,14 @@ HMMER.jl is now a port of HMMER 3.4 to Julia, instead of a wrapper of its binari
 - `hmmbuild`, `hmmsearch`, `hmmfetch`, `hmmalign` and `esl_reformat` no longer start a process. The returned named tuples have the same output files as before, but not `process`, `stdout` and `stderr`; and the keyword argument `wait` is gone.
 - If something fails they throw an exception, usually an `HMMERError`, instead of leaving a message in `stderr`.
 - `hmmsearch` uses all the threads of the Julia session (`julia --threads`) unless `cpu` is given.
-- These inputs that HMMER can read are not supported: HMM files in binary format (`.h3m`) or from HMMER2, NCBI BLAST databases, and FM-index files. Indices next to an HMM file (from `hmmpress` or `hmmfetch --index`) are ignored.
+- These inputs that HMMER can read are not supported: HMM files in binary format (`.h3m`), NCBI BLAST databases, and FM-index files. Indices next to an HMM file (from `hmmpress` or `hmmfetch --index`) are ignored.
 
 ### Added
 
 - Functions that work with Julia objects instead of files: `build`, `search`, `align`, `fetch_hmm`, and functions to read and write profiles, alignments and sequences.
+- The programs `hmmemit`, `hmmconvert` (except to binary files), `hmmstat`, `hmmlogo`, `hmmsim` and `alimask`; and the corresponding functions for Julia objects: `emit`, `emit_alignment`, `consensus`, `model_statistics`, `logo`, `simulate_scores`, `mask` and `match_columns`.
+- `hmmalign` has all the options of the original program, such as `mapali` and `trim`; and `hmmfetch` has `f` and `O`.
+- HMM files of HMMER2 can be read and written, as well as all the versions of the format of HMMER3.
 - `hmmbuild` has all the options of the original program, except `singlemx`, `mx` and `mxfile`. `build` has them too, in a more compact form.
 - Inputs can be streams (`IO`) or `"-"`, the standard input.
 

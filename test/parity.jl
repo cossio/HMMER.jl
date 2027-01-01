@@ -51,6 +51,17 @@ const TMP = mktempdir()
 tmp(name) = joinpath(TMP, name)
 silently(cmd) = run(pipeline(cmd; stdout=devnull))
 
+"Options of a program, written as in the command line."
+flags(options) = [
+    x for (k, v) in pairs(options) for name in (replace(string(k), "x_no_" => "x-no-"),)
+        for x in (length(name) == 1 && k !== :s ? "-$name" : "--$name", string(v)) if !(v === true && x == "true")
+]
+"Compare the standard output of a program."
+function compare(program::Symbol, arguments...; options...)
+    run(pipeline(`$(getproperty(HMMER_jll, program)()) $(flags(options)) $(collect(arguments))`; stdout=tmp("expected")))
+    @test same_output(getproperty(HMMER, program)(arguments...; options...).o, tmp("expected"))
+end
+
 const MODELS = map(["globins4", "fn3", "MADE1"]) do name
     msafile = data("$name.sto")
     silently(`$(HMMER_jll.hmmbuild()) -o $(tmp("output")) -O $(tmp("processed")) $(tmp("$name.hmm")) $msafile`)
@@ -78,8 +89,7 @@ end
         "MADE1" => (; w_beta=0.001),
         "MADE1" => (; w_length=77),
     )
-        flags = [x for (k, v) in pairs(options) for x in (v === true ? ("--$k",) : ("--$k", string(v)))]
-        silently(`$(HMMER_jll.hmmbuild()) $flags -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $(data("$name.sto"))`)
+        silently(`$(HMMER_jll.hmmbuild()) $(flags(options)) -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $(data("$name.sto"))`)
         built = HMMER.hmmbuild(data("$name.sto"); options...)
         @test same_output(built.hmmout, tmp("model"))
         @test same_output(built.o, tmp("output"))
@@ -90,6 +100,8 @@ end
 @testset "hmmfetch" begin
     several = tmp("several.hmm")
     write(several, join(read(path, String) for (_, path) in MODELS[1:2]))
+    write(tmp("keys"), "fn3\n# a comment\nglobins4 too\n")
+    compare(:hmmfetch, several, tmp("keys"); f=true)
     silently(`$(HMMER_jll.hmmfetch()) -o $(tmp("fetched")) $several fn3`)
     @test read(HMMER.hmmfetch(several, "fn3").o) == read(tmp("fetched"))
 end
@@ -126,9 +138,7 @@ function difficult_sequences(source, alphabet, n)
 end
 
 function compare_search(hmmfile, seqdb; options...)
-    flags = String[]
-    foreach(((k, v),) -> append!(flags, (length(string(k)) == 1 ? "-$k" : "--$k", string(v))), pairs(options))
-    silently(`$(HMMER_jll.hmmsearch()) $flags -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --domtblout $(tmp("domtblout")) $hmmfile $seqdb`)
+    silently(`$(HMMER_jll.hmmsearch()) $(flags(options)) -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --domtblout $(tmp("domtblout")) $hmmfile $seqdb`)
     found = HMMER.hmmsearch(hmmfile, seqdb; options...)
     @test same_output(found.o, tmp("output"))
     @test same_output(found.A, tmp("hits"))
@@ -152,4 +162,49 @@ end
     end
     compare_align(hmmfile, difficult, "stockholm")
     compare_align(hmmfile, data("$name.sto"), "afa")
+    compare(:hmmalign, hmmfile, difficult; mapali=data("$name.sto"), trim=true, outformat="pfam")
+end
+
+@testset "samples and properties of $name" for (name, hmmfile) in MODELS
+    compare(:hmmemit, hmmfile; seed=7, N=20)
+    compare(:hmmemit, hmmfile; seed=7, N=20, a=true)
+    compare(:hmmemit, hmmfile; C=true, minl=0.3, minu=0.6)
+    for mode in (:local, :unilocal, :glocal, :uniglocal)
+        compare(:hmmemit, hmmfile; seed=7, N=20, p=true, L=50, mode => true)
+    end
+    compare(:hmmstat, hmmfile)
+    for option in (:height_relent_all, :height_relent_abovebg, :height_score)
+        compare(:hmmlogo, hmmfile; option => true)
+    end
+    for options in ((;), (; outfmt="3/a"), (; outfmt="3/c"), (; var"2"=true))
+        compare(:hmmconvert, hmmfile; options...)
+    end
+end
+
+@testset "HMMER2 models" begin
+    foreach(name -> compare(:hmmconvert, data("testsuite/$name.h2.hmm")), ("ecori", "20aa"))
+end
+
+@testset "alimask" begin
+    for (name, options) in (
+        "globins4" => (; alirange="5-20,30-31"), "fn3" => (; modelrange="5-20,30-31"),
+        "fn3" => (; modelrange="5-20", symfrac=0.9, wgsc=true), "MADE1" => (; modelrange="5-20", hand=true),
+    )
+        silently(`$(HMMER_jll.alimask()) -o $(tmp("output")) $(flags(options)) $(data("$name.sto")) $(tmp("masked"))`)
+        result = HMMER.alimask(data("$name.sto"); options...)
+        @test same_output(result.postmsafile, tmp("masked"))
+        @test same_output(result.o, tmp("output"))
+    end
+    compare(:alimask, data("fn3.sto"); model2ali="5-20,30-31")
+    compare(:alimask, data("fn3.sto"); ali2model="5-20,30-31")
+end
+
+@testset "hmmsim" begin
+    for (name, options) in (
+        "globins4" => (; vit=true, a=true), "fn3" => (; fwd=true, tmin=0.05, tmax=0.5, tpoints=3), "MADE1" => (; msv=true, nu=1.5),
+        "fn3" => (; hyb=true, bgcomp=true), "MADE1" => (; ls=true), "globins4" => (; fwd=true, s=true, bgflat=true),
+        "fn3" => (; fast=true), "globins4" => (; fast=true, fwd=true, x_no_lengthmodel=true), "globins4" => (; fast=true, msv=true, sw=true),
+    )
+        compare(:hmmsim, tmp("$name.hmm"); seed=5, N=200, options...)
+    end
 end
