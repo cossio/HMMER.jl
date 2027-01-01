@@ -17,6 +17,8 @@ hmmbuild
 hmmsearch
 hmmpress
 hmmscan
+phmmer
+jackhmmer
 nhmmer
 nhmmscan
 hmmfetch
@@ -57,6 +59,8 @@ simulate_scores
 
 ```@docs
 search
+search_iteratively
+SearchRound
 scan
 SearchResult
 Hit

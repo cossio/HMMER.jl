@@ -16,7 +16,7 @@ struct Trace
 end
 Trace() = Trace(UInt8[], Int32[], Int32[], Float32[])
 Base.length(tr::Trace) = length(tr.st)
-Base.sizehint!(tr::Trace, n::Integer) = (foreach(x -> sizehint!(x, n), (tr.st, tr.k, tr.i, tr.pp)); tr)
+Base.sizehint!(tr::Trace, n::Integer) = (foreach(v -> sizehint!(v, n), (tr.st, tr.k, tr.i, tr.pp)); tr)
 Base.empty!(tr::Trace) = (foreach(empty!, (tr.st, tr.k, tr.i, tr.pp)); tr)
 
 function append_state!(tr::Trace, st::UInt8, k::Integer, i::Integer, pp::Float32=0f0)
@@ -57,7 +57,7 @@ are numbered by alignment column. With `repair`, D→I and I→D transitions, wh
 are replaced by match states.
 """
 function trace_from_alignment(row::Vector{UInt8}, isconsensus::AbstractVector{Bool}, abc::Alphabet; repair::Bool=true)
-    tr = Trace()
+    tr = sizehint!(Trace(), length(row) + 2)
     append_state!(tr, State.B, 0, 0)
     k = 0
     for (col, x) in enumerate(row)

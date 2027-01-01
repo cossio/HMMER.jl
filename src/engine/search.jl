@@ -64,6 +64,42 @@ open_database(r::SequenceReader, abc::Alphabet) = r.format === :fasta && r.abc =
 open_database(sequences::Vector{Sequence}, ::Alphabet) = sequences
 open_database(sequences, ::Alphabet) = collect(Sequence, sequences)
 
+"""
+A sequence, and the model made from it to search for its relatives. In an iterative search,
+`previous` has the names of the targets that were included in the round before.
+"""
+struct SequenceQuery
+    sequence::Sequence
+    hmm::ProfileHMM
+    previous::Union{Set{String},Nothing}
+end
+model(hmm::ProfileHMM) = hmm
+model(q::SequenceQuery) = q.hmm
+
+const SCORE_SYSTEM_OPTIONS = (:popen, :pextend, :mx, :mxfile)
+const CALIBRATION_OPTIONS = (:seed, :EmL, :EmN, :EvL, :EvN, :EfL, :EfN, :Eft)
+
+"Split keyword arguments into those called `names` and the others."
+function take_options(kws, names)
+    all = (; kws...)
+    return pairs(NamedTuple{filter(in(names), keys(all))}(all)), pairs(NamedTuple{filter(!in(names), keys(all))}(all))
+end
+
+"Make queries from sequences as they are needed, several at a time. `calibration` is that of [`BuildOptions`](@ref)."
+function sequence_queries(sequences, system::ScoreSystem, calibration, threads::Integer)
+    return Iterators.flatten(Iterators.map(Iterators.partition(sequences, 64)) do batch
+        queries = Vector{SequenceQuery}(undef, length(batch))
+        parallel_foreach(() -> nothing, length(batch), threads) do _, i
+            queries[i] = SequenceQuery(digitized(batch[i], system.abc), build(batch[i], system; calibration...), nothing)
+        end
+        queries
+    end)
+end
+
+"The alphabet of queries. Text is taken as protein."
+query_alphabet(sequences::AbstractVector{Sequence}) = isempty(sequences) ? AMINO : something(first(sequences).abc, AMINO)
+query_alphabet(r::SequenceReader) = something(r.abc, AMINO)
+
 "What one thread found in one block for one query."
 struct BlockResult
     block::Int
@@ -115,6 +151,31 @@ end
 search(hmm::ProfileHMM, sequences; kws...) = only(search([hmm], sequences; kws...))
 
 """
+    search(query::Sequence, sequences; popen=0.02, pextend=0.4, mx="BLOSUM62", mxfile=nothing, kws...)
+
+Search for sequences similar to `query`, as `phmmer` does. With a vector of query sequences,
+returns a vector of results.
+
+The model of the query is made by [`build`](@ref), which explains the arguments above. The others
+are those of a search with a profile HMM.
+"""
+function search(queries::AbstractVector{Sequence}, sequences; kws...)
+    results = SearchResult[]
+    search(r -> push!(results, r), queries, sequences; kws...)
+    return results
+end
+search(query::Sequence, sequences; kws...) = only(search([query], sequences; kws...))
+
+function search(f, queries::Union{AbstractVector{Sequence},SequenceReader}, sequences; threads::Integer=Threads.nthreads(), kws...)
+    forscores, others = take_options(kws, SCORE_SYSTEM_OPTIONS)
+    calibration, others = take_options(others, CALIBRATION_OPTIONS)
+    calibration = BuildOptions(; calibration...).calibration
+    options = SearchOptions(; calibration.seed, others...)
+    system = ScoreSystem(query_alphabet(queries); forscores...)
+    return search(f, sequence_queries(queries, system, calibration, threads), sequences, options, threads)
+end
+
+"""
     search(f, hmms, sequences; kws...)
 
 Call `f(result)` for each model in turn. This does not keep the results of all models in
@@ -128,10 +189,10 @@ function search(f, hmms, sequences, options::SearchOptions, threads::Integer)
     # several models go through the database together, to parse it fewer times
     for batch in Iterators.partition(hmms, 64)
         if isnothing(abc)
-            abc = first(batch).abc
+            abc = model(first(batch)).abc
             database = open_database(sequences, abc)
         end
-        for hmm in batch
+        for hmm in map(model, batch)
             hmm.abc === abc || fail("models of different alphabets in one search")
             isnothing(hmm.evparam) && fail("model ", hmm.name, " is not calibrated")
             options.cutoffs === :none || model_cutoffs(hmm, options)
@@ -141,11 +202,11 @@ function search(f, hmms, sequences, options::SearchOptions, threads::Integer)
     return nothing
 end
 
-function search_batch(hmms, database::Database, abc::Alphabet, options::SearchOptions, threads::Int)
+function search_batch(queries, database::Database, abc::Alphabet, options::SearchOptions, threads::Int)
     bg = Background(abc)
-    profiles = [SearchProfile(hmm, bg) for hmm in hmms]
+    profiles = [SearchProfile(model(q), bg) for q in queries]
     work = blocks(database)
-    found = [BlockResult[] for _ in hmms]
+    found = [BlockResult[] for _ in queries]
     guard = ReentrantLock()
     # the workspace and backgrounds of a thread
     state() = (Workspace(options.seed), [set_filter!(Background(abc), p.M, p.composition) for p in profiles])
@@ -157,7 +218,9 @@ function search_batch(hmms, database::Database, abc::Alphabet, options::SearchOp
     elapsed = time() - started
     return combine_blocks(found, elapsed) do i, hits, counts, times
         counts.models, counts.nodes = 1, profiles[i].M
-        SearchResult(profiles[i].hmm, hits, counts, options, times...)
+        q = queries[i]
+        query, previous = q isa SequenceQuery ? (q.sequence, q.previous) : (q, nothing)
+        SearchResult(query, hits, counts, options, times...; previous)
     end
 end
 

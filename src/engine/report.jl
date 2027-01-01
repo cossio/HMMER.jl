@@ -10,8 +10,9 @@ function write_banner(io::IO, program, purpose)
 end
 
 # As in C, widths count bytes
-padright(s, w) = string(s, " "^max(0, w - ncodeunits(s)))
-padleft(s, w) = string(" "^max(0, w - ncodeunits(s)), s)
+padright(s::AbstractString, w)::String = ncodeunits(s) >= w ? s : string(s, " "^(w - ncodeunits(s)))
+padleft(s::AbstractString, w)::String = ncodeunits(s) >= w ? s : string(" "^(w - ncodeunits(s)), s)
+padleft(n::Integer, w) = padleft(string(n), w)
 "At most `n` bytes of `s`, as `%.*s` prints."
 truncated(s::String, ::Nothing) = s
 truncated(s::String, n::Int) = ncodeunits(s) <= n ? s : String(codeunits(s)[1:n])
@@ -25,6 +26,10 @@ Format `x` with `digits` significant digits (at most 6), as C's `%g` does. (Juli
 notation before rounding: it prints 9.99e-5 as `1e-04` rather than `0.0001`.)
 """
 function general_format(x::Real, digits::Int)
+    digits == 2 && 1e-290 < x < 1e290 && return short_format(Float64(x))
+    return exact_format(x, digits)
+end
+function exact_format(x::Real, digits::Int)
     isfinite(x) || return isnan(x) ? "nan" : x > 0 ? "inf" : "-inf"
     s = Printf.format(EXPONENT_FORMATS[digits], x)
     mantissa, exponent = split(s, 'e')
@@ -33,7 +38,57 @@ function general_format(x::Real, digits::Int)
     -4 <= e < digits || return string(trim(mantissa), 'e', exponent)
     return String(trim(Printf.format(FIXED_FORMATS[digits - e], x)))
 end
-evalue_string(x) = lpad(general_format(x, 2), 9)
+evalue_string(x) = padleft(general_format(x, 2), 9)
+
+# Reports have many numbers, and `Printf` is slow: it would take longer to write some results
+# than to find them. These two functions give the same as C's `%.2g` and `%.*f`.
+
+"`general_format(x, 2)`, for an `x` that is neither huge nor tiny."
+function short_format(x::Float64)
+    e = floor(Int, log10(x))
+    m = x / exp10(Float64(e - 1))
+    if m < 10
+        e -= 1
+        m = x / exp10(Float64(e - 1))
+    end
+    r = round(Int, m)
+    abs(abs(m - r) - 0.5) < 1e-9 && return exact_format(x, 2) # a tie, or too close to one
+    r == 100 && ((r, e) = (10, e + 1))
+    a, b = divrem(r, 10)
+    e == 1 && return string(r)
+    e == 0 && return b == 0 ? string(a) : string(a, '.', b)
+    -4 <= e < 0 && return string("0.", "0"^(-e - 1), b == 0 ? a : r)
+    return string(a, b == 0 ? "" : ".$b", e < 0 ? "e-" : "e+", abs(e) < 10 ? "0" : "", abs(e))
+end
+
+"`x` with `decimals` decimals, from one to three, in at least `width` columns."
+function fixed(x::AbstractFloat, decimals::Int, width::Int)
+    unit = 10^decimals
+    y = abs(Float64(x)) * unit
+    # leave infinities, and what is a tie or too close to one
+    y < 1e8 && abs(abs(y - round(y)) - 0.5) > 1e-6 || return padleft(Printf.format(FIXED_FORMATS[decimals + 1], x), width)
+    rest = round(Int, y)
+    negative = signbit(x)
+    len = max(width, negative + 1 + decimals + ndigits(rest ÷ unit))
+    text = Base.StringVector(len)
+    fill!(text, UInt8(' '))
+    at = len
+    for _ in 1:decimals
+        rest, digit = divrem(rest, 10)
+        text[at] = UInt8('0') + digit % UInt8
+        at -= 1
+    end
+    text[at] = UInt8('.')
+    while true
+        at -= 1
+        rest, digit = divrem(rest, 10)
+        text[at] = UInt8('0') + digit % UInt8
+        rest == 0 && break
+    end
+    negative && (text[at - 1] = UInt8('-'))
+    return String(text)
+end
+fixed1(x::AbstractFloat, width::Int) = fixed(x, 1, width)
 or_dash(s) = isempty(s) ? "-" : s
 or_dash(::Nothing) = "-"
 
@@ -50,12 +105,23 @@ Write a search result in the format of the HMMER programs. Options:
 """
 function write_results(io::IO, r::SearchResult; acc::Bool=false, noali::Bool=false, textw::Union{Integer,Nothing}=TEXT_WIDTH)
     write_query(io, r.query)
+    write_hits(io, r; acc, noali, textw)
+    println(io, "//")
+end
+
+"All of the report but the description of the query."
+function write_hits(io::IO, r::SearchResult; acc::Bool=false, noali::Bool=false, textw::Union{Integer,Nothing}=TEXT_WIDTH)
     write_targets(io, r, acc, textw)
     print(io, "\n\n")
     write_domains(io, r, acc, noali, textw)
     print(io, "\n\n")
     write_statistics(io, r)
-    println(io, "//")
+end
+
+"Mark targets that are included for the first time, or no longer, in an iterative search."
+function novelty(r::SearchResult, h::Hit)
+    isnothing(r.previous) && return ' '
+    return h.included == (h.name in r.previous) ? ' ' : h.included ? '+' : '-'
 end
 
 write_query(io::IO, hmm::ProfileHMM) = write_query(io, hmm, "M")
@@ -77,15 +143,20 @@ function write_targets(io::IO, r::SearchResult, acc::Bool, textw)
         "    E-value  score  bias    E-value  score  bias    exp  N  ", padright(r.scan ? "Model" : "Sequence", w), " Description\n",
         "    ------- ------ -----    ------- ------ -----   ---- --  ", padright("--------", w), " -----------\n")
     significant = true
+    row = IOBuffer()
     for h in r
         if significant && !h.included
             print(io, "  ------ inclusion threshold ------\n")
             significant = false
         end
         d = h.domains[h.best_domain]
-        @printf(io, "  %s %6.1f %5.1f  %s %6.1f %5.1f  %5.1f %2d  %s  %s\n",
-            evalue_string(h.evalue), h.score, h.bias, evalue_string(d.i_evalue), d.score, d.bias,
-            h.expected_domains, count(d -> d.reported, h.domains), padright(shown_name(h, acc), w), truncated(h.desc, descw))
+        print(row, novelty(r, h), ' ')
+        join(row, (
+            evalue_string(h.evalue), fixed1(h.score, 6), fixed1(h.bias, 5), "", evalue_string(d.i_evalue), fixed1(d.score, 6), fixed1(d.bias, 5), "",
+            fixed1(h.expected_domains, 5), padleft(count(d -> d.reported, h.domains), 2), "", padright(shown_name(h, acc), w), "", truncated(h.desc, descw),
+        ), ' ')
+        println(row)
+        write(io, take!(row))
     end
     isempty(r) && print(io, "\n   [No hits detected that satisfy reporting thresholds]\n")
 end
@@ -94,36 +165,46 @@ edge(at_edge, c) = at_edge ? c : '.'
 
 function write_domains(io::IO, r::SearchResult, acc::Bool, noali::Bool, textw)
     print(io, "Domain annotation for each ", r.scan ? "model" : "sequence", noali ? "" : " (and alignments)", ":\n")
+    buffer = IOBuffer()
     for h in r
-        name = shown_name(h, acc)
-        print(io, ">> ", name, "  ", truncated(h.desc, description_width(textw, ncodeunits(name) + 5)), '\n')
-        reported = filter(d -> d.reported, h.domains)
-        if isempty(reported)
-            print(io, "   [No individual domains that satisfy reporting thresholds (although complete target did)]\n\n")
-            continue
-        end
-        print(io,
-            "   #    score  bias  c-Evalue  i-Evalue hmmfrom  hmm to    alifrom  ali to    envfrom  env to     acc\n",
-            " ---   ------ ----- --------- --------- ------- -------    ------- -------    ------- -------    ----\n")
-        for (n, d) in enumerate(reported)
-            a = d.alignment
-            @printf(io, " %3d %c %6.1f %5.1f %s %s %7d %7d %c%c %7d %7d %c%c %7d %7d %c%c %4.2f\n",
-                n, d.included ? '!' : '?', d.score, d.bias, evalue_string(d.c_evalue), evalue_string(d.i_evalue),
-                a.hmm_from, a.hmm_to, edge(a.hmm_from == 1, '['), edge(a.hmm_to == a.model_length, ']'),
-                a.seq_from, a.seq_to, edge(a.seq_from == 1, '['), edge(a.seq_to == a.seq_length, ']'),
-                d.env_from, d.env_to, edge(d.env_from == 1, '['), edge(d.env_to == a.seq_length, ']'), d.accuracy)
-        end
-        println(io)
-        noali && continue
-        print(io, "  Alignments for each domain:\n")
-        for (n, d) in enumerate(reported)
-            @printf(io, "  == domain %d  score: %.1f bits;  conditional E-value: %s\n", n, d.score, general_format(d.c_evalue, 2))
-            hmm_name, seq_name = acc ? alignment_accessions(r, h, d.alignment) : (d.alignment.hmm_name, d.alignment.seq_name)
-            write_alignment(io, d.alignment, textw; hmm_name, seq_name)
-            println(io)
-        end
+        write_domains(buffer, r, h, acc, noali, textw)
+        write(io, take!(buffer))
     end
     isempty(r) && print(io, "\n   [No targets detected that satisfy reporting thresholds]\n")
+end
+
+function write_domains(io::IO, r::SearchResult, h::Hit, acc::Bool, noali::Bool, textw)
+    name = shown_name(h, acc)
+    print(io, ">> ", name, "  ", truncated(h.desc, description_width(textw, ncodeunits(name) + 5)), '\n')
+    reported = filter(d -> d.reported, h.domains)
+    if isempty(reported)
+        print(io, "   [No individual domains that satisfy reporting thresholds (although complete target did)]\n\n")
+        return nothing
+    end
+    print(io,
+        "   #    score  bias  c-Evalue  i-Evalue hmmfrom  hmm to    alifrom  ali to    envfrom  env to     acc\n",
+        " ---   ------ ----- --------- --------- ------- -------    ------- -------    ------- -------    ----\n")
+    edges(from, to, length) = string(edge(from == 1, '['), edge(to == length, ']'))
+    for (n, d) in enumerate(reported)
+        a = d.alignment
+        join(io, (
+            "", padleft(n, 3), d.included ? "!" : "?", fixed1(d.score, 6), fixed1(d.bias, 5), evalue_string(d.c_evalue), evalue_string(d.i_evalue),
+            padleft(a.hmm_from, 7), padleft(a.hmm_to, 7), edges(a.hmm_from, a.hmm_to, a.model_length),
+            padleft(a.seq_from, 7), padleft(a.seq_to, 7), edges(a.seq_from, a.seq_to, a.seq_length),
+            padleft(d.env_from, 7), padleft(d.env_to, 7), edges(d.env_from, d.env_to, a.seq_length), fixed(d.accuracy, 2, 4),
+        ), ' ')
+        println(io)
+    end
+    println(io)
+    noali && return nothing
+    print(io, "  Alignments for each domain:\n")
+    for (n, d) in enumerate(reported)
+        print(io, "  == domain ", n, "  score: ", fixed1(d.score, 0), " bits;  conditional E-value: ", general_format(d.c_evalue, 2), '\n')
+        hmm_name, seq_name = acc ? alignment_accessions(r, h, d.alignment) : (d.alignment.hmm_name, d.alignment.seq_name)
+        write_alignment(io, d.alignment, textw; hmm_name, seq_name)
+        println(io)
+    end
+    return nothing
 end
 
 """
@@ -147,7 +228,7 @@ function write_alignment(io::IO, a::Alignment, width::Union{Integer,Nothing}; hm
     i, k = a.seq_from, a.hmm_from
     for from in 1:block:n
         cols = from:min(from + block - 1, n)
-        part(line) = String(codeunits(line)[cols])
+        part(line) = SubString(line, first(cols), last(cols))
         from > 1 && println(io)
         nk = count(!=(UInt8('.')), view(codeunits(a.model), cols))
         ni = count(!=(UInt8('-')), view(codeunits(a.sequence), cols))
@@ -155,8 +236,8 @@ function write_alignment(io::IO, a::Alignment, width::Union{Integer,Nothing}; hm
         isnothing(a.rf) || println(io, margin, ' ', part(a.rf), " RF")
         println(io, "  ", padleft(hmm_name, namew), ' ', lpad(k, coordw), ' ', part(a.model), ' ', rpad(k + nk - 1, coordw))
         println(io, margin, ' ', part(a.match))
-        first, last = ni > 0 ? (lpad(i, coordw), rpad(i + step * (ni - 1), coordw)) : (lpad('-', coordw), lpad('-', coordw))
-        println(io, "  ", padleft(seq_name, namew), ' ', first, ' ', part(a.sequence), ' ', last)
+        start, stop = ni > 0 ? (lpad(i, coordw), rpad(i + step * (ni - 1), coordw)) : (lpad('-', coordw), lpad('-', coordw))
+        println(io, "  ", padleft(seq_name, namew), ' ', start, ' ', part(a.sequence), ' ', stop)
         println(io, margin, ' ', part(a.posterior), " PP")
         k += nk
         i += step * ni
@@ -208,13 +289,18 @@ function write_target_table(io::IO, r::SearchResult; header::Bool=true)
         print(io, '#', padleft("-"^19, tw - 1), ' ', padleft("-"^10, taw), ' ', padleft("-"^20, qw), ' ', padleft("-"^10, qaw),
             " --------- ------ ----- --------- ------ -----   --- --- --- --- --- --- --- --- ---------------------\n")
     end
+    query = string(padright(r.query.name, qw), ' ', padright(or_dash(r.query.acc), qaw))
+    row = IOBuffer()
     for h in r
         d = h.domains[h.best_domain]
-        @printf(io, "%s %s %s %s %s %6.1f %5.1f %s %6.1f %5.1f %5.1f %3d %3d %3d %3d %3d %3d %3d %s\n",
-            padright(h.name, tw), padright(or_dash(h.acc), taw), padright(r.query.name, qw), padright(or_dash(r.query.acc), qaw),
-            evalue_string(h.evalue), h.score, h.bias, evalue_string(d.i_evalue), d.score, d.bias, h.expected_domains,
-            h.nregions, h.nclustered, h.noverlaps, h.nenvelopes, length(h.domains),
-            count(d -> d.reported, h.domains), count(d -> d.included, h.domains), or_dash(h.desc))
+        join(row, (
+            padright(h.name, tw), padright(or_dash(h.acc), taw), query, evalue_string(h.evalue), fixed1(h.score, 6), fixed1(h.bias, 5),
+            evalue_string(d.i_evalue), fixed1(d.score, 6), fixed1(d.bias, 5), fixed1(h.expected_domains, 5),
+            padleft(h.nregions, 3), padleft(h.nclustered, 3), padleft(h.noverlaps, 3), padleft(h.nenvelopes, 3), padleft(length(h.domains), 3),
+            padleft(count(d -> d.reported, h.domains), 3), padleft(count(d -> d.included, h.domains), 3), or_dash(h.desc),
+        ), ' ')
+        println(row)
+        write(io, take!(row))
     end
 end
 
@@ -234,15 +320,22 @@ function write_domain_table(io::IO, r::SearchResult; header::Bool=true)
         print(io, '#', padleft("-"^19, tw - 1), ' ', padleft("-"^10, taw), " ----- ", padleft("-"^20, qw), ' ', padleft("-"^10, qaw),
             " ----- --------- ------ ----- --- --- --------- --------- ------ ----- ----- ----- ----- ----- ----- ----- ---- ---------------------\n")
     end
+    query = string(padright(r.query.name, qw), ' ', padright(or_dash(r.query.acc), qaw))
+    row = IOBuffer()
     for h in r
         reported = filter(d -> d.reported, h.domains)
         for (n, d) in enumerate(reported)
             a = d.alignment
             tlen, qlen = r.scan ? (a.model_length, a.seq_length) : (a.seq_length, a.model_length)
-            @printf(io, "%s %s %5d %s %s %5d %s %6.1f %5.1f %3d %3d %s %s %6.1f %5.1f %5d %5d %5d %5d %5d %5d %4.2f %s\n",
-                padright(h.name, tw), padright(or_dash(h.acc), taw), tlen, padright(r.query.name, qw), padright(or_dash(r.query.acc), qaw), qlen,
-                evalue_string(h.evalue), h.score, h.bias, n, length(reported), evalue_string(d.c_evalue), evalue_string(d.i_evalue), d.score, d.bias,
-                a.hmm_from, a.hmm_to, a.seq_from, a.seq_to, d.env_from, d.env_to, d.accuracy, or_dash(h.desc))
+            join(row, (
+                padright(h.name, tw), padright(or_dash(h.acc), taw), padleft(tlen, 5), query, padleft(qlen, 5),
+                evalue_string(h.evalue), fixed1(h.score, 6), fixed1(h.bias, 5), padleft(n, 3), padleft(length(reported), 3),
+                evalue_string(d.c_evalue), evalue_string(d.i_evalue), fixed1(d.score, 6), fixed1(d.bias, 5),
+                padleft(a.hmm_from, 5), padleft(a.hmm_to, 5), padleft(a.seq_from, 5), padleft(a.seq_to, 5),
+                padleft(d.env_from, 5), padleft(d.env_to, 5), fixed(d.accuracy, 2, 4), or_dash(h.desc),
+            ), ' ')
+            println(row)
+            write(io, take!(row))
         end
     end
 end
@@ -258,9 +351,14 @@ function write_pfam_table(io::IO, r::SearchResult)
     print(io, "# Sequence scores\n# ---------------\n#\n")
     print(io, "# ", padright("name", w - 1), "   bits   E-value   n   exp  bias    description\n")
     print(io, "# ", padleft("-"^19, w - 1), " ------ --------- --- ----- -----    ---------------------\n")
+    row = IOBuffer()
     for h in r
-        @printf(io, "%s  %6.1f %s %3d %5.1f %5.1f    %s\n",
-            padright(h.name, w), h.score, evalue_string(h.evalue), length(h.domains), h.expected_domains, h.bias, or_dash(h.desc))
+        join(row, (
+            padright(h.name, w), "", fixed1(h.score, 6), evalue_string(h.evalue), padleft(length(h.domains), 3),
+            fixed1(h.expected_domains, 5), fixed1(h.bias, 5), "", "", "", or_dash(h.desc),
+        ), ' ')
+        println(row)
+        write(io, take!(row))
     end
     domains = [(h, n, d) for h in r for (n, d) in enumerate(Iterators.filter(d -> d.reported, h.domains))]
     function before((h1, _, a), (h2, _, b))
@@ -274,9 +372,13 @@ function write_pfam_table(io::IO, r::SearchResult)
     print(io, "# ", padleft("-"^19, w - 1), " ------ --------- ----- ----- ------ ------ ------ ------ ------ ------      ---------------------\n")
     for (h, n, d) in domains
         a = d.alignment
-        @printf(io, "%s  %6.1f %s %5d %5.1f %6d %6d %6d %6d %6d %6d     %s\n",
-            padright(h.name, w), d.score, evalue_string(d.i_evalue), n, d.bias,
-            d.env_from, d.env_to, a.seq_from, a.seq_to, a.hmm_from, a.hmm_to, or_dash(h.desc))
+        join(row, (
+            padright(h.name, w), "", fixed1(d.score, 6), evalue_string(d.i_evalue), padleft(n, 5), fixed1(d.bias, 5),
+            padleft(d.env_from, 6), padleft(d.env_to, 6), padleft(a.seq_from, 6), padleft(a.seq_to, 6),
+            padleft(a.hmm_from, 6), padleft(a.hmm_to, 6), "", "", "", "", or_dash(h.desc),
+        ), ' ')
+        println(row)
+        write(io, take!(row))
     end
 end
 
@@ -288,19 +390,30 @@ function write_table_tail(io::IO, program, mode, query, target, command)
 end
 
 """
-    MSA(result::SearchResult)
+    MSA(result::SearchResult; with_query=false)
 
 Multiple alignment of the significant domains to the model, or `nothing` if there are none.
-The targets of the search must be sequences.
+The targets of the search must be sequences. If the query is a sequence, `with_query=true` puts
+it in the first row.
 """
-MSA(r::SearchResult; program="hmmsearch") = align_hits(r, program; all_consensus=true)
+MSA(r::SearchResult; with_query::Bool=false, program=r.query isa Sequence ? "phmmer" : "hmmsearch") =
+    align_hits(r, program; all_consensus=true, with_query)
 
-function align_hits(r, program; all_consensus::Bool)
+function align_hits(r, program; all_consensus::Bool, with_query::Bool=false)
     r.scan && throw(ArgumentError("cannot align hits to different models"))
     abc = r.query.abc::Alphabet
-    M = 0
+    M = with_query ? length(r.query) : 0
+    nonempty(s) = isnothing(s) || isempty(s) ? nothing : s
     seqs, traces, names = Vector{UInt8}[], Trace[], String[]
     accs, descs = Union{String,Nothing}[], Union{String,Nothing}[]
+    if with_query
+        sq = r.query::Sequence
+        push!(seqs, sq.residues)
+        push!(traces, consensus_trace(length(sq)))
+        push!(names, sq.name)
+        push!(accs, nonempty(sq.acc))
+        push!(descs, nonempty(sq.desc))
+    end
     for h in r, d in h.domains
         d.included || continue
         a = d.alignment
@@ -308,23 +421,31 @@ function align_hits(r, program; all_consensus::Bool)
         push!(seqs, digitize(abc, filter(!=(UInt8('-')), codeunits(a.sequence))))
         push!(traces, Trace(a))
         push!(names, string(h.name, '/', a.seq_from, '-', a.seq_to))
-        push!(accs, isempty(h.acc) ? nothing : h.acc)
+        push!(accs, nonempty(h.acc))
         push!(descs, string("[subseq from] ", isempty(h.desc) ? h.name : h.desc))
     end
     isempty(seqs) && return nothing
-    msa = align_traces(seqs, names, traces, M, abc; all_consensus, pp_from=1)
+    msa = align_traces(seqs, names, traces, M, abc; all_consensus, pp_from=with_query ? 2 : 1)
     all(isnothing, accs) || (msa.sqacc = accs)
     msa.sqdesc = descs
-    nonempty(s) = isnothing(s) || isempty(s) ? nothing : s
     msa.name, msa.acc, msa.desc = r.query.name, nonempty(r.query.acc), nonempty(r.query.desc)
     msa.author = "$program (HMMER $HMMER_VERSION)"
     return msa
 end
 
+"Path of a sequence that matches each node of a model."
+function consensus_trace(M::Int)
+    tr = Trace()
+    append_state!(tr, State.B, 0, 0)
+    foreach(k -> append_state!(tr, State.M, k, k), 1:M)
+    append_state!(tr, State.E, 0, 0)
+    return tr
+end
+
 decode_pp(c::UInt8) = c == UInt8('0') ? 0.01f0 : c == UInt8('*') ? 1f0 : c == UInt8('.') ? 0f0 : Float32((c - UInt8('0')) / 10.0)
 
 function Trace(a::Alignment)
-    tr = Trace()
+    tr = sizehint!(Trace(), length(a.model) + 6)
     foreach(s -> append_state!(tr, s, 0, 0), (State.S, State.N, State.B))
     k, i = a.hmm_from - 1, 1
     for (m, x, p) in zip(codeunits(a.model), codeunits(a.sequence), codeunits(a.posterior))

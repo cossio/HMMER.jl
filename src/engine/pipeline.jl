@@ -257,6 +257,8 @@ struct SearchResult{Q<:Union{ProfileHMM,Sequence}} <: AbstractVector{Hit}
     shown_width::Int            # of accessions, or names if there are none
     cpu_seconds::Float64
     elapsed_seconds::Float64
+    # in an iterative search, the names of the targets that were included in the previous round
+    previous::Union{Set{String},Nothing}
 end
 Base.size(r::SearchResult) = size(r.hits)
 Base.getindex(r::SearchResult, i::Int) = r.hits[i]
@@ -280,7 +282,7 @@ end
 # HMMER sorts by score if that is how hits are included, and by P-value otherwise
 sort_key(x::Union{Hit,Domain}, o::SearchOptions) = isnothing(o.incT) && o.cutoffs === :none ? -x.log_pvalue : Float64(x.score)
 
-function SearchResult(query, hits::Vector{Hit}, counts::SearchCounts, options::SearchOptions, cpu_seconds, elapsed_seconds; scan::Bool=false)
+function SearchResult(query, hits::Vector{Hit}, counts::SearchCounts, options::SearchOptions, cpu_seconds, elapsed_seconds; scan::Bool=false, previous=nothing)
     Z = something(options.Z, Float64(scan ? counts.models : counts.sequences))
     hits = filter(h -> may_report(h.score, h.log_pvalue, h.index, options), hits)
     name_width = maximum(h -> ncodeunits(h.name), hits; init=0)
@@ -312,7 +314,7 @@ function SearchResult(query, hits::Vector{Hit}, counts::SearchCounts, options::S
         end
         h.noverlaps > 0 && drop_duplicate_domains!(h.domains)
     end
-    return SearchResult(query, scan, hits, counts, Z, domZ, options, name_width, acc_width, shown_width, cpu_seconds, elapsed_seconds)
+    return SearchResult(query, scan, hits, counts, Z, domZ, options, name_width, acc_width, shown_width, cpu_seconds, elapsed_seconds, previous)
 end
 
 "Overlapping envelopes can lead to the same alignment; report only the best of those."

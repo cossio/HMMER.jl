@@ -353,7 +353,7 @@ function sequence_model(sq::Sequence, system::ScoreSystem)
 end
 
 """
-    build(sequence; popen=0.02, pextend=0.4, mx="BLOSUM62", mxfile=nothing, abc=AMINO, seed=42)
+    build(sequence; popen=0.02, pextend=0.4, mx="BLOSUM62", mxfile=nothing, abc=AMINO, calibration...)
 
 Build a profile HMM from a single [`Sequence`](@ref), as `phmmer` does with its queries.
 
@@ -361,14 +361,16 @@ The probabilities of residues come from a score matrix: `mx` is the name of a bu
 (PAM30, PAM70, PAM120, PAM240, BLOSUM45, BLOSUM50, BLOSUM62, BLOSUM80, BLOSUM90 or, for nucleic
 acids, DNA1), and `mxfile` is the path of a file with another. `popen` and `pextend` are the
 probabilities of opening and of extending a gap. `abc` is the alphabet of `sequence`, if it is
-text.
+text. `seed`, `EmL`, `EmN`, `EvL`, `EvN`, `EfL`, `EfN` and `Eft` control the calibration of
+E-values, as when building from an alignment.
 """
-function build(sq::Sequence; abc::Alphabet=something(sq.abc, AMINO), seed::Integer=42, kws...)
-    return build(sq, ScoreSystem(abc; kws...); seed)
+function build(sq::Sequence; abc::Alphabet=something(sq.abc, AMINO), popen=0.02, pextend=0.4, mx=nothing, mxfile=nothing, calibration...)
+    return build(sq, ScoreSystem(abc; popen, pextend, mx, mxfile); calibration...)
 end
-function build(sq::Sequence, system::ScoreSystem; seed::Integer=42)
+function build(sq::Sequence, system::ScoreSystem; calibration...)
+    options = BuildOptions(; calibration...).calibration
     hmm = sequence_model(sq, system)
-    calibrate!(hmm, Background(hmm.abc); seed)
+    calibrate!(hmm, Background(hmm.abc); options...)
     isnucleic(hmm.abc) && (hmm.max_length = maximum_length(hmm))
     return hmm
 end

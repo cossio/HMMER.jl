@@ -10,7 +10,10 @@ data(name) = joinpath(@__DIR__, "data", name)
 # depend on the platform. This package follows what it does on x86-64 Linux to the last digit.
 const EXACT = Sys.islinux() && Sys.ARCH === :x86_64
 
-const VARIABLE = ["# CPU", "# Mc/sec", "# Date", "# Option", "# output", "# hits ", "# alignment scores", "# hmm output", "# number of worker", "# processed", "# Alignment of", "# MSA of", "# per-", "# pfam", "# Current", "DATE"]
+const VARIABLE = [
+    "# HMM checkpoint", "# MSA checkpoint", "# CPU", "# Mc/sec", "# Date", "# Option", "# output", "# hits ", "# alignment scores", "# hmm output",
+    "# number of worker", "# processed", "# Alignment of", "# MSA of", "# per-", "# pfam", "# Current", "DATE",
+]
 relevant_lines(path) = filter(l -> !any(p -> startswith(l, p), VARIABLE), readlines(path))
 
 const MAX_Z = 100_000 # in the searches below
@@ -357,6 +360,52 @@ end
     compare_scan(hmmdb, difficult_sequences(data("globins4.sto"), collect("ACDEFGHIKLMNPQRSTVWY"), 40); qformat="fasta", cpu=0)
     compare_scan(hmmdb, data("7LESS_DROME"); cpu=1)
     compare_scan(compare_press(tmp("dna.hmm"), HMMER.read_hmms(last(MODELS[3]))), difficult_sequences(data("MADE1.sto"), collect("ACGT"), 20))
+end
+
+function compare_phmmer(seqfile, seqdb; options...)
+    silently(`$(HMMER_jll.phmmer()) $(flags(options)) -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --domtblout $(tmp("domtblout")) --pfamtblout $(tmp("pfamtblout")) $seqfile $seqdb`)
+    found = HMMER.phmmer(seqfile, seqdb; options...)
+    for (name, path) in zip(("output", "hits", "tblout", "domtblout", "pfamtblout"), (found.o, found.A, found.tblout, found.domtblout, found.pfamtblout))
+        @test same_output(path, tmp(name))
+    end
+end
+
+function compare_jackhmmer(seqfile, seqdb; options...)
+    c, julia = mktempdir(), mktempdir()
+    silently(`$(HMMER_jll.jackhmmer()) $(flags(options)) -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --domtblout $(tmp("domtblout")) --chkhmm $c/round --chkali $c/round $seqfile $seqdb`)
+    found = HMMER.jackhmmer(seqfile, seqdb; chkhmm="$julia/round", chkali="$julia/round", options...)
+    for (name, path) in zip(("output", "hits", "tblout", "domtblout"), (found.o, found.A, found.tblout, found.domtblout))
+        @test same_output(path, tmp(name))
+    end
+    # models and alignments of each round
+    @test readdir(julia) == readdir(c) != []
+    for name in intersect(readdir(julia), readdir(c))
+        @test same_output(joinpath(julia, name), joinpath(c, name))
+    end
+end
+
+@testset "phmmer and jackhmmer" begin
+    queries = tmp("queries.fa")
+    sequences = HMMER.read_sequences(data("fn3.sto"))
+    open(io -> foreach(sq -> HMMER.write_fasta(io, sq), sequences[1:2]), queries, "w")
+    open(io -> print(io, ">empty\n>short with a description\nACDEF\n"), queries, "a")
+    difficult = annotated_sequences(tmp("difficult.sto"), 150)
+    for compare in (compare_phmmer, compare_jackhmmer)
+        compare(data("HBB_HUMAN"), data("globins45.fa"); cpu=1)
+        for options in (
+            (; T=5.5, domT=3, incT=20, incdomT=12), (; E=0.1, domE=0.01, incE=1.0e-5, incdomE=1.0e-4, Z=1000, domZ=12), (; max=true, acc=true),
+            (; popen=0.1, pextend=0.3, mx="PAM120", nonull2=true, textw=150),
+            (; mxfile=data("testsuite/formats.BLOSUM62"), EmL=100, EmN=150, EvL=120, EvN=130, EfL=90, EfN=110, Eft=0.05, seed=7, notextw=true),
+        )
+            compare(queries, difficult; options..., cpu=1)
+        end
+    end
+    for options in (
+        (; N=1), (; N=3, fragthresh=1.0, wgsc=true, eclust=true, eid=0.4), (; N=3, wblosum=true, wid=0.4, ere=1.0, esigma=20.0),
+        (; N=3, wnone=true, enone=true, plaplace=true), (; N=3, eset=3.5, pnone=true),
+    )
+        compare_jackhmmer(queries, difficult; options..., cpu=1)
+    end
 end
 
 function command_flags(options)

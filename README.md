@@ -8,7 +8,7 @@ A Julia port of [HMMER](http://hmmer.org) 3.4, software to search and align biol
 There are two ways to use it:
 
 - Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmalign` and [others](https://cossio.github.io/HMMER.jl/dev/reference/)) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
-- `build`, `search`, `scan`, `search_dna`, `scan_dna` and `align` work with Julia objects, without files.
+- `build`, `search`, `search_iteratively`, `scan`, `search_dna`, `scan_dna` and `align` work with Julia objects, without files.
 
 ## Installation
 
@@ -39,6 +39,16 @@ aligned = HMMER.align(hmm, targets)
 ```
 
 Use `HMMER.read_hmm`, `HMMER.read_msa` and `HMMER.read_sequences` to read files. `HMMER.search` also takes the path of a sequence file. Start Julia with several threads to search in parallel.
+
+A single sequence can also be the query, as in `phmmer`, and `HMMER.search_iteratively` makes a better model from the hits of each round, as `jackhmmer` does:
+
+```julia
+query = HMMER.read_sequences("query.fasta")[1]
+hits = HMMER.search(query, "database.fasta")
+rounds = HMMER.search_iteratively(query, "database.fasta"; N=3)
+last(rounds).result # the hits of the last round
+last(rounds).msa # their alignment to the query
+```
 
 ### Build a profile and search a sequence database
 

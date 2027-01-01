@@ -62,22 +62,25 @@ function given(options, name::Symbol, default=nothing)
     return x == default ? nothing : x
 end
 
-function write_threshold_settings(io::IO, target, options; first_filter="MSV", thresholds=(MSV_THRESHOLD, VITERBI_THRESHOLD, FORWARD_THRESHOLD))
+function write_threshold_settings(
+    io::IO, target, options; default_incE=DEFAULT_INCE, from=">=",
+    first_filter="MSV", thresholds=(MSV_THRESHOLD, VITERBI_THRESHOLD, FORWARD_THRESHOLD),
+)
     function real(name, default=nothing; prefix="")
         x = given(options, name, default)
         return isnothing(x) ? nothing : prefix * general_format(x, 6)
     end
     evalue(name, default) = real(name, default; prefix="E-value <= ")
-    score(name) = real(name; prefix="score >= ")
+    score(name, from=">=") = real(name; prefix="score $from ")
     flag(name, text) = isnothing(given(options, name, false)) ? nothing : text
     write_settings(io, 35, (
         "$target reporting threshold" => evalue(:E, DEFAULT_E),
-        "$target reporting threshold" => score(:T),
+        "$target reporting threshold" => score(:T, from),
         "domain reporting threshold" => evalue(:domE, DEFAULT_E),
-        "domain reporting threshold" => score(:domT),
-        "$target inclusion threshold" => evalue(:incE, DEFAULT_INCE),
+        "domain reporting threshold" => score(:domT, from),
+        "$target inclusion threshold" => evalue(:incE, default_incE),
         "$target inclusion threshold" => score(:incT),
-        "domain inclusion threshold" => evalue(:incdomE, DEFAULT_INCE),
+        "domain inclusion threshold" => evalue(:incdomE, default_incE),
         "domain inclusion threshold" => score(:incdomT),
         "model-specific thresholding" => flag(:cut_ga, "GA cutoffs"),
         "model-specific thresholding" => flag(:cut_nc, "NC cutoffs"),
@@ -410,13 +413,7 @@ function hmmsearch(hmmfile, seqdb; cpu=nothing, tformat=nothing, acc::Bool=false
         threads = something(cpu, Threads.nthreads())
         search(hmms, database, search_options, threads) do result
             write_results(io, result; text...)
-            msa = MSA(result)
-            if isnothing(msa)
-                println(io, "# No hits satisfy inclusion thresholds; no alignment saved")
-            else
-                write_msa(alignment, msa, "stockholm")
-                println(io, "# Alignment of ", nseq(msa), " hits satisfying inclusion thresholds saved to: ", files[2])
-            end
+            write_hits_alignment(io, alignment, MSA(result), text, files[2])
             write_target_table(tblout, result; header)
             write_domain_table(domtblout, result; header)
             write_pfam_table(pfamtblout, result)
@@ -429,6 +426,13 @@ function hmmsearch(hmmfile, seqdb; cpu=nothing, tformat=nothing, acc::Bool=false
     end
     o, A, tblout, domtblout, pfamtblout = paths
     return (; o, A, tblout, domtblout, pfamtblout)
+end
+
+"Save the alignment of the hits of a search, if there are any, and say so in the report."
+function write_hits_alignment(io::IO, alignment::IO, msa::Union{MSA,Nothing}, text, path)
+    isnothing(msa) && return println(io, "# No hits satisfy inclusion thresholds; no alignment saved")
+    write_msa(alignment, msa, isnothing(text.textw) ? "pfam" : "stockholm")
+    println(io, "# Alignment of ", nseq(msa), " hits satisfying inclusion thresholds saved to: ", path)
 end
 
 """

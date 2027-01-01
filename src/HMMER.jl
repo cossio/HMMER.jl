@@ -5,14 +5,14 @@ with profile hidden Markov models.
 module HMMER
 
 # programs
-public hmmbuild, hmmsearch, hmmpress, hmmscan, hmmfetch, hmmalign, hmmemit
+public hmmbuild, hmmsearch, hmmpress, hmmscan, phmmer, jackhmmer, hmmfetch, hmmalign, hmmemit
 public hmmconvert, hmmstat, hmmlogo, hmmsim, alimask, esl_reformat
 public nhmmer, nhmmscan
 # profile HMMs
 public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
 public emit, emit_alignment, consensus, model_statistics, logo, simulate_scores
 # searches
-public search, scan, SearchResult, Hit, Domain, Alignment
+public search, search_iteratively, SearchRound, scan, SearchResult, Hit, Domain, Alignment
 public write_results, write_target_table, write_domain_table, write_pfam_table
 public search_dna, scan_dna, DNASearchResult, write_dfam_table, write_alignment_scores, alignment_scores
 # sequences and alignments
@@ -70,6 +70,7 @@ include("engine/pressed.jl")
 include("engine/scan.jl")
 include("engine/dnascan.jl")
 include("engine/report.jl")
+include("engine/iterate.jl")
 include("engine/dnareport.jl")
 include("core/calibrate.jl")
 include("core/emit.jl")
@@ -77,6 +78,7 @@ include("core/stats.jl")
 include("engine/simulate.jl")
 
 include("programs.jl")
+include("sequence_programs.jl")
 include("dnaprograms.jl")
 include("precompile.jl")
 

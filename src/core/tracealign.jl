@@ -97,7 +97,7 @@ function align_traces(sequences::AbstractVector{Vector{UInt8}}, names, traces::V
     for k in 1:M
         used[k] && (msa.rf[column[k + 1]] = UInt8('x'))
     end
-    if haspp
+    if !isnothing(pp)
         msa.pp = pp
         msa.pp_cons = map(1:alen) do c
             pp_count[c] > 0 ? encode_pp(Float32(pp_total[c] / pp_count[c])) : UInt8('.')
