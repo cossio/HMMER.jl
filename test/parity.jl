@@ -97,6 +97,24 @@ end
     end
 end
 
+@testset "hmmbuild with a score matrix" begin
+    # for the alignment with one sequence; gaps have fixed probabilities also in the other
+    sequence(residues) = "# STOCKHOLM 1.0\n#=GF ID one\nseq1 $residues\n//\n"
+    write(tmp("proteins.sto"), sequence("ACDEFGHIKL-MNPQRSTVWYXACDEF"),
+        "# STOCKHOLM 1.0\n#=GF ID two\nseq1 ACDEFGHIKLMNPQ\nseq2 ACD-FGHIKLMNPQ\n//\n")
+    write(tmp("dna1.sto"), sequence("ACGTACGTTAGCATCGATCGATNCATGCTAGCTAGC"))
+    for (name, options) in (
+        "proteins" => (; singlemx=true), "proteins" => (; singlemx=true, popen=0.1, mx="PAM30"),
+        "dna1" => (; singlemx=true), "dna1" => (; singlemx=true, pextend=0.5, w_length=300),
+    )
+        silently(`$(HMMER_jll.hmmbuild()) $(flags(options)) -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $(tmp("$name.sto"))`)
+        built = HMMER.hmmbuild(tmp("$name.sto"); options...)
+        @test same_output(built.hmmout, tmp("model"))
+        @test same_output(built.o, tmp("output"))
+        @test same_output(built.O, tmp("processed"))
+    end
+end
+
 @testset "models of single sequences" begin
     residues = "ACDEFGHIKLMNPQRSTVWYBJZOUXWCCCXWWWUHHHOC"
     matrices = filter(!=("DNA1"), collect(keys(HMMER.SCORE_MATRICES)))
@@ -121,6 +139,16 @@ end
     compare(:hmmfetch, several, tmp("keys"); f=true)
     silently(`$(HMMER_jll.hmmfetch()) -o $(tmp("fetched")) $several fn3`)
     @test read(HMMER.hmmfetch(several, "fn3").o) == read(tmp("fetched"))
+    # the index holds the name of the file
+    silently(`$(HMMER_jll.hmmfetch()) --index $several`)
+    index = several * ".ssi"
+    expected = read(index)
+    rm(index)
+    @test HMMER.hmmfetch(several; index=true).ssi == index
+    @test read(index) == expected
+    compare(:hmmfetch, several, tmp("keys"); f=true)
+    @test read(HMMER.hmmfetch(several, "fn3").o) == read(tmp("fetched"))
+    rm(index)
 end
 
 "Difficult sequences: with several copies of a domain, mutated, fragmentary or repetitive."
@@ -205,6 +233,11 @@ end
     end
     for options in ((;), (; outfmt="3/a"), (; outfmt="3/c"), (; var"2"=true))
         compare(:hmmconvert, hmmfile; options...)
+    end
+    for options in ((; b=true), (; b=true, outfmt="3/a"), (; b=true, outfmt="3/b"))
+        binary = HMMER.hmmconvert(hmmfile; options...).o
+        @test read(binary) == read(`$(HMMER_jll.hmmconvert()) $(flags(options)) $hmmfile`)
+        compare(:hmmconvert, binary)
     end
 end
 

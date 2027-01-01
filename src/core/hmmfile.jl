@@ -57,19 +57,21 @@ function write_probabilities(io::IO, buf::Vector{UInt8}, p::AbstractVector{Float
 end
 
 """
-    write_hmm(file, hmm; format="3/f")
-    write_hmm(io, hmm; format="3/f")
+    write_hmm(file, hmm; format="3/f", binary=false)
+    write_hmm(io, hmm; format="3/f", binary=false)
 
-Write one [`ProfileHMM`](@ref), or an iterable of them, in an ASCII format of HMMER: the current one,
-`"3/f"`, an older one, from `"3/a"` to `"3/e"`, or that of HMMER2, `"2"`.
+Write one [`ProfileHMM`](@ref), or an iterable of them, in an ASCII or binary format of HMMER: the
+current one, `"3/f"`, an older one, from `"3/a"` to `"3/e"`, or that of HMMER2, `"2"`, which is
+only ASCII.
 """
 write_hmm(path::AbstractString, hmm; kws...) = open(io -> write_hmm(io, hmm; kws...), path, "w")
 write_hmm(io::IO, hmms; kws...) = foreach(hmm -> write_hmm(io, hmm; kws...), hmms)
 
-function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString="3/f")
-    format == "2" && return write_hmmer2(io, hmm)
+function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString="3/f", binary::Bool=false)
+    format == "2" && !binary && return write_hmmer2(io, hmm)
     format in ("3/a", "3/b", "3/c", "3/d", "3/e", "3/f") || fail("No such 3.x output format code ", format, ".")
     version = last(format)
+    binary && return write_binary_hmm(io, hmm; version)
     K = hmm.abc.K
     yesno(x) = isnothing(x) ? "no" : "yes"
     println(io, "HMMER", format, " [", HMMER_VERSION, " | ", HMMER_DATE, version == 'f' ? "]" : "; reverse compatibility mode]")
@@ -480,14 +482,65 @@ end
 """
     fetch_hmm(input, key) -> ProfileHMM
 
-Retrieve the profile HMM named `key`, or with accession `key`, from an HMM file or `IO`.
+Retrieve the profile HMM named `key`, or with accession `key`, from an HMM file or `IO`. This is fast
+if the file has an index, from [`hmmfetch`](@ref) or [`hmmpress`](@ref), that is not older than it.
 """
 function fetch_hmm(path::Input, key::AbstractString)
+    indexed = open_index(path)
+    isnothing(indexed) || return fetch_indexed(indexed..., key)
     for hmm in HMMReader(path)
-        (hmm.name == key || hmm.acc == key) && return hmm
+        has_key(hmm, key) && return hmm
     end
     return fail("HMM ", key, " not found in file ", input_name(path))
 end
+has_key(hmm::ProfileHMM, key) = hmm.name == key || hmm.acc == key
 
-"The profile HMMs of an input that have a name or accession in `keys`."
-fetch_hmms(path::Input, keys) = [hmm for hmm in HMMReader(path) if hmm.name in keys || hmm.acc in keys]
+"""
+The profile HMMs of an input that have a name or accession in `keys`. They are in the order of the
+keys, which must all be there, if the file has an index; and otherwise in that of the file.
+"""
+function fetch_hmms(path::Input, keys)
+    indexed = open_index(path)
+    isnothing(indexed) || return [fetch_indexed(indexed..., key) for key in keys]
+    keys = Set(keys)
+    return [hmm for hmm in HMMReader(path) if hmm.name in keys || hmm.acc in keys]
+end
+
+"An index of an HMM file and a reader of the file that it is for; or `nothing`."
+function open_index(path::Input)
+    path isa AbstractString && isfile(path) || return nothing
+    for (index, file) in ((path * ".h3i", path * ".h3m"), (path * ".ssi", path))
+        isfile(index) && isfile(file) && mtime(index) >= mtime(path) || continue
+        return SSIIndex(index), HMMReader(Mmap.mmap(file), file)
+    end
+    return nothing
+end
+
+function fetch_indexed(index::SSIIndex, r::HMMReader, key)
+    record = find_record(index, key)
+    isnothing(record) && fail("HMM ", key, " not found in SSI index for file ", r.path)
+    0 <= record.offset < length(r.bytes) || fail("SSI index ", index.path, " is not for this version of ", r.path)
+    hmm = next_hmm!(HMMReader(r.bytes, r.path, record.offset + 1, record.offset + 1, 0, 0, nothing))
+    !isnothing(hmm) && has_key(hmm, key) || fail("SSI index ", index.path, " is not for this version of ", r.path)
+    return hmm
+end
+
+"Write the index of an HMM file, next to it. Returns how many models and accessions it has."
+function index_hmms(path::AbstractString)
+    path == "-" && fail("Can't use - with --index, can't index <stdin>.")
+    isfile(path) && open(io -> read(io, 2), path) == [0x1f, 0x8b] && fail("can't index HMM file ", path, ", which is compressed")
+    isfile(path * ".ssi") && fail("SSI index ", path, ".ssi already exists; delete or rename it")
+    r = HMMReader(path)
+    records, aliases = IndexedRecord[], Pair{String,String}[]
+    while true
+        # where the next model starts
+        offset = something(findnext(!isspace ∘ Char, r.bytes, r.pos), r.pos) - 1
+        hmm = next_hmm!(r)
+        isnothing(hmm) && break
+        push!(records, IndexedRecord(hmm.name, 1, offset))
+        isnothing(hmm.acc) || push!(aliases, hmm.acc => hmm.name)
+    end
+    index = sprint(io -> write_ssi(io, [String(path)], records, aliases))
+    write(path * ".ssi", index)
+    return (; models=length(records), accessions=length(aliases))
+end

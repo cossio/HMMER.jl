@@ -158,7 +158,7 @@ function asserted_alphabet(amino::Bool, dna::Bool, rna::Bool)
 end
 
 "The lines that `hmmbuild` prints about the options that differ from the defaults."
-function build_settings(o::BuildOptions, cpu)
+function build_settings(o::BuildOptions, cpu; singlemx::Bool=false, mx=nothing, mxfile=nothing)
     d = BuildOptions()
     used(name, show=string) = (x = getfield(o, name); x == getfield(d, name) ? nothing : show(x))
     fitted(name, show=string) = (x = o.calibration[name]; x == d.calibration[name] ? nothing : show(x))
@@ -184,8 +184,11 @@ function build_settings(o::BuildOptions, cpu)
         "seq length for Fwd exp tau fit" => fitted(:EfL),
         "seq number for Fwd exp tau fit" => fitted(:EfN),
         "tail mass for Fwd exp tau fit" => fitted(:Eft, fixed),
+        "use score matrix for 1-seq MSAs" => singlemx ? "on" : nothing,
         "gap open probability" => used(:popen, fixed),
         "gap extend probability" => used(:pextend, fixed),
+        "subst score matrix (built-in)" => mx,
+        "subst score matrix (file)" => mxfile,
         "max insert length" => used(:maxinsertlen),
         "number of worker threads" => cpu,
         (o.calibration.seed == 0 ? "random number seed" : "random number seed set to") =>
@@ -239,6 +242,14 @@ Estimation of the parameters:
 - `popen`, `pextend`: fix the probabilities of opening and extending a gap
 - `maxinsertlen`: limit to the expected length of insertions
 
+Alignments of a single sequence:
+- `singlemx`: make their models from a score matrix, as `phmmer` does, and not as those of
+  other alignments. Then the model has the name of the sequence, and `popen` and `pextend` are, by
+  default, 0.02 and 0.4 or, for nucleic acids, 0.03125 and 0.75; for all alignments, as in the
+  original program.
+- `mx`, `mxfile`: name of a built-in score matrix, or path of a file with another, as for
+  [`build`](@ref)
+
 Calibration of E-values, and others:
 - `EmL=200`, `EmN=200`, `EvL=200`, `EvN=200`, `EfL=100`, `EfN=200`: length and number of random
   sequences for the MSV, Viterbi and Forward scores
@@ -249,9 +260,11 @@ Calibration of E-values, and others:
 
 To build models from alignments in memory, see [`build`](@ref).
 """
-function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::Bool=false, informat=nothing, cpu=nothing, flags...)
+function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::Bool=false, informat=nothing, cpu=nothing,
+                  singlemx::Bool=false, mx=nothing, mxfile=nothing, flags...)
     started = time()
     options = build_options(; flags...)
+    isnothing(mx) || isnothing(mxfile) || throw(ArgumentError("`mx` and `mxfile` are mutually exclusive"))
     abc = something(asserted_alphabet(amino, dna, rna), :guess)
     msas = MSAReader(msafile; format=informat, abc)
     threads = max(1, something(cpu, Threads.nthreads()))
@@ -264,23 +277,31 @@ function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::B
             "output directed to file" => o,
             "processed alignment resaved to" => O,
             "input alignment is asserted as" => amino ? "protein" : dna ? "DNA" : rna ? "RNA" : nothing,
-            build_settings(options, cpu)...,
+            build_settings(options, cpu; singlemx, mx, mxfile)...,
         ))
         print(io, RULE, "\n\n")
         write_build_header(io, msas.abc)
         count = 0
         bg = Background(msas.abc)
+        system = nothing
+        if singlemx
+            popen = something(options.popen, isnucleic(msas.abc) ? 0.03125 : 0.02)
+            pextend = something(options.pextend, isnucleic(msas.abc) ? 0.75 : 0.4)
+            system = ScoreSystem(msas.abc; popen, pextend, mx, mxfile)
+            options = build_options(; flags..., popen, pextend)
+        end
         for batch in Iterators.partition(msas, 4 * threads)
             names = [build_name(msa, n, msafile, count + i, length(batch)) for (i, msa) in enumerate(batch)]
             built = Vector{BuildResult}(undef, length(batch))
             parallel_foreach(() -> nothing, length(batch), threads) do _, i
-                built[i] = build_with_traces(batch[i], names[i], options)
+                single = singlemx && nseq(batch[i]) == 1
+                built[i] = single ? build_single(batch[i], names[i], system, options) : build_with_traces(batch[i], names[i], options)
             end
             for (msa, b) in zip(batch, built)
                 count += 1
                 write_build_row(io, count, msa, b, bg)
                 write_hmm(hmmfile, b.hmm)
-                write_msa(processed, processed_alignment(b), "stockholm")
+                isempty(b.traces) || write_msa(processed, processed_alignment(b), "stockholm")
             end
         end
         count == 0 && fail("Alignment input appears empty?")
@@ -289,6 +310,17 @@ function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::B
     end
     hmmout, o, O = paths
     return (; hmmout, o, O)
+end
+
+"The model of an alignment that has only one sequence, from a score matrix."
+function build_single(msa::MSA, name, system::ScoreSystem, options::BuildOptions)
+    hmm = sequence_model(Sequence(msa, 1), system)
+    hmm.eff_nseq = 1
+    calibrate!(hmm, Background(hmm.abc); options.calibration...)
+    set_max_length!(hmm, options)
+    msa = copy_for_editing(msa)
+    msa.name = name
+    return BuildResult(hmm, msa, Trace[])
 end
 
 "Name for the model of alignment `idx` of a file, read in a batch of `nbatch`."
@@ -491,6 +523,7 @@ end
 """
     hmmfetch(hmmfile, key; O=false)
     hmmfetch(hmmfile, keyfile; f=true)
+    hmmfetch(hmmfile; index=true)
 
 Retrieve the profile HMM with name or accession `key` from `hmmfile`; with `f=true`, all those
 with a name or accession in `keyfile`, which has one on each line. Lines that start with `#`, what
@@ -499,10 +532,25 @@ follows the first word of a line, and keys that are not in `hmmfile` are ignored
 Returns a named tuple `(; o)` with the path of a file with the models. It is a temporary file,
 unless `O=true`, which writes the model to a file named `key` in the current directory.
 
+With `index=true`, make an index that lets later calls find models quickly. It is a file next to
+`hmmfile`, with the extension `.ssi`, and its path is also returned: `(; o, ssi)`. If there is an
+index, from here or from [`hmmpress`](@ref), all the keys must be in `hmmfile`, and models are
+written in the order of the keys. An index older than `hmmfile` is ignored.
+
 To get a model as a Julia object, see [`fetch_hmm`](@ref).
 """
-function hmmfetch(hmmfile, key; f::Bool=false, O::Bool=false)
-    exclusive(; f, O)
+function hmmfetch(hmmfile, key=nothing; f::Bool=false, O::Bool=false, index::Bool=false)
+    exclusive(; f, O, index)
+    index == isnothing(key) || throw(ArgumentError("a key is needed, except with option `index`"))
+    if index
+        models, accessions = index_hmms(hmmfile)
+        ssi = string(hmmfile, ".ssi")
+        o, = with_output_files(1) do _, io
+            print(io, "Working...    done.\nIndexed ", models, " HMMs (", models, " names",
+                accessions > 0 ? " and $accessions accessions" : "", ").\nSSI index written to file ", ssi, '\n')
+        end
+        return (; o, ssi)
+    end
     f && check_standard_input(hmmfile, key)
     hmms = f ? fetch_hmms(hmmfile, read_keys(key)) : fetch_hmm(hmmfile, key)
     if O
@@ -515,11 +563,12 @@ end
 
 "The names in a file of keys: the first word of each line, without comments."
 function read_keys(keyfile)
-    keys = Set{String}()
+    keys, seen = String[], Set{String}()
     for line in eachsplit(String(read_file(keyfile)), '\n')
         words = split(line)
         (isempty(words) || startswith(words[1], '#')) && continue
-        words[1] in keys && fail("HMM key ", words[1], " occurs more than once in file ", input_name(keyfile))
+        words[1] in seen && fail("HMM key ", words[1], " occurs more than once in file ", input_name(keyfile))
+        push!(seen, words[1])
         push!(keys, words[1])
     end
     return keys
@@ -623,14 +672,15 @@ Returns a named tuple `(; o)` with the path of the converted file.
 
 Keyword arguments mirror the command-line options of the `hmmconvert` program:
 - `a`: write the ASCII format of HMMER3 (the default)
+- `b`: write the binary format of HMMER3
 - `var"2"`: write the ASCII format of HMMER2, in its `ls` (glocal) mode. Written as `var"2"=true`.
 - `outfmt`: write an older version of the format of HMMER3, from `"3/a"` to `"3/f"`, the current one
 """
-function hmmconvert(hmmfile; a::Bool=false, var"2"::Bool=false, outfmt=nothing)
-    exclusive(; a, var"2")
+function hmmconvert(hmmfile; a::Bool=false, b::Bool=false, var"2"::Bool=false, outfmt=nothing)
+    exclusive(; a, b, var"2")
     exclusive(; var"2", outfmt=!isnothing(outfmt))
     format = var"2" ? "2" : something(outfmt, "3/f")
-    o, = with_output_files((_, io) -> write_hmm(io, HMMReader(hmmfile); format), 1)
+    o, = with_output_files((_, io) -> write_hmm(io, HMMReader(hmmfile); format, binary=b), 1)
     return (; o)
 end
 
