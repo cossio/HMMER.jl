@@ -28,9 +28,7 @@ Documenter.makedocs(
     ),
 )
 
-# Two builds that deploy at the same time (e.g. of `main` and of a pull request) push to the same
-# branch, and GitHub rejects the second. Trying again starts from the updated branch.
-retry(Documenter.deploydocs; delays = (5, 15, 30))(
+Documenter.deploydocs(
     repo = "github.com/cossio/HMMER.jl.git",
     devbranch = "main",
     push_preview = true,
