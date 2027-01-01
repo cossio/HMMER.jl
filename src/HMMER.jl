@@ -24,7 +24,7 @@ import Dates
 import Mmap
 import Printf
 import Random
-import SIMD
+using Base.Cartesian: @nexprs
 using Dates: DateTime, dayabbr, day, monthabbr, now, year
 using CodecZlib: GzipDecompressor
 using PrecompileTools: @compile_workload, @setup_workload

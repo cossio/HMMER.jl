@@ -13,6 +13,18 @@ const VecS = Vec{BYTE_LANES,Int8}
 const VecW = Vec{WORD_LANES,Int16}
 const VecF = Vec{4,Float32}
 
+# SIMD has these functions, but not in its public API. They compile to the same single instructions.
+"`a + b`, limited to the range of the type."
+@inline add_saturate(a::V, b::V) where {V<:Vec{<:Any,<:Unsigned}} = a + min(b, ~a)
+@inline add_saturate(a::V, b::V) where {V<:Vec{<:Any,<:Signed}} = saturating(+, a, b)
+"`a - b`, limited to the range of the type."
+@inline sub_saturate(a::V, b::V) where {V<:Vec{<:Any,<:Unsigned}} = max(a, b) - b
+@inline sub_saturate(a::V, b::V) where {V<:Vec{<:Any,<:Signed}} = saturating(-, a, b)
+@inline function saturating(op, a::Vec{W,T}, b::Vec{W,T}) where {W,T<:Signed}
+    Wide = Vec{W,widen(T)}
+    return Vec{W,T}(max(min(op(Wide(a), Wide(b)), Wide(typemax(T))), Wide(typemin(T))))
+end
+
 nsegments(M, lanes) = max(2, (M - 1) ÷ lanes + 1)
 
 # Order of the striped transition scores into (B, M, I, D) or out of (M, I) a node

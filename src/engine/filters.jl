@@ -55,7 +55,7 @@ end
     W = BYTE_LANES
     return quote
         $(Expr(:meta, :noinline))
-        Base.Cartesian.@nexprs $B j -> (s_j = VecS(Int8(-128)))
+        @nexprs $B j -> (s_j = VecS(Int8(-128)))
         stride = 2P + $W
         lo = b0 * $W
         o = P - 2 + lo
@@ -64,8 +64,8 @@ end
             n = min(L - i, o - lo + 1)
             for k in 0:(n - 1)
                 row = table + Int(unsafe_load(dsq, i + k + 1)) * stride + o - k
-                Base.Cartesian.@nexprs $B j -> begin
-                    s_j = SIMD.sub_saturate(s_j, vload(VecS, row + (j - 1) * $W))
+                @nexprs $B j -> begin
+                    s_j = sub_saturate(s_j, vload(VecS, row + (j - 1) * $W))
                     best = max(best, reinterpret(VecB, s_j))
                 end
             end
@@ -135,7 +135,7 @@ function multiple_segments_score(p, table::Ptr{V}, lm::LengthModel, dp::Vector{U
     bias, base, tec = V(p.bias_b % UInt8), V(BASE_B % UInt8), V(p.tec_b % UInt8)
     tjbm = V((lm.tjb_b + p.tbm_b) % UInt8)
     xJ = V(0x00)
-    xB = SIMD.sub_saturate(base, tjbm)
+    xB = sub_saturate(base, tjbm)
     GC.@preserve dp begin
         d = pointer(dp)
         for i in 1:L
@@ -143,16 +143,16 @@ function multiple_segments_score(p, table::Ptr{V}, lm::LengthModel, dp::Vector{U
             xE = V(0x00)
             mp = shift_up(vload(V, d + (Q - 1) * W), 0x00)
             for q in 0:(Q - 1)
-                sv = SIMD.add_saturate(max(mp, xB), bias)
-                sv = SIMD.sub_saturate(sv, vload(V, row + q * W))
+                sv = add_saturate(max(mp, xB), bias)
+                sv = sub_saturate(sv, vload(V, row + q * W))
                 xE = max(xE, sv)
                 mp = vload(V, d + q * W)
                 vstore(sv, d + q * W)
             end
             xE = max_all(xE)
             Int(xE[1]) + p.bias_b >= 255 && return Inf32
-            xJ = max(xJ, SIMD.sub_saturate(xE, tec))
-            xB = SIMD.sub_saturate(max(base, xJ), tjbm)
+            xJ = max(xJ, sub_saturate(xE, tec))
+            xB = sub_saturate(max(base, xJ), tjbm)
         end
     end
     return (Float32(Int(xJ[1]) - lm.tjb_b) - Float32(BASE_B)) / SCALE_B - 3f0
@@ -192,11 +192,11 @@ function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq
             ipv = shift_up(vload(VecW, c + 2S), lowest)
             c = d
             for _ in 1:Q
-                sv = SIMD.add_saturate(xBv, vload(VecW, t))
-                sv = max(sv, SIMD.add_saturate(mpv, vload(VecW, t + S)))
-                sv = max(sv, SIMD.add_saturate(ipv, vload(VecW, t + 2S)))
-                sv = max(sv, SIMD.add_saturate(dpv, vload(VecW, t + 3S)))
-                sv = SIMD.add_saturate(sv, vload(VecW, row))
+                sv = add_saturate(xBv, vload(VecW, t))
+                sv = max(sv, add_saturate(mpv, vload(VecW, t + S)))
+                sv = max(sv, add_saturate(ipv, vload(VecW, t + 2S)))
+                sv = max(sv, add_saturate(dpv, vload(VecW, t + 3S)))
+                sv = add_saturate(sv, vload(VecW, row))
                 row += S
                 xEv = max(xEv, sv)
                 mpv = vload(VecW, c)
@@ -204,10 +204,10 @@ function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq
                 ipv = vload(VecW, c + 2S)
                 vstore(sv, c)
                 vstore(dcv, c + S)
-                dcv = SIMD.add_saturate(sv, vload(VecW, t + 4S))
+                dcv = add_saturate(sv, vload(VecW, t + 4S))
                 dmax = max(dmax, dcv)
-                sv = SIMD.add_saturate(mpv, vload(VecW, t + 5S))
-                vstore(max(sv, SIMD.add_saturate(ipv, vload(VecW, t + 6S))), c + 2S)
+                sv = add_saturate(mpv, vload(VecW, t + 5S))
+                vstore(max(sv, add_saturate(ipv, vload(VecW, t + 6S))), c + 2S)
                 t += 7S
                 c += 3S
             end
@@ -227,7 +227,7 @@ function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq
                 for _ in 1:Q
                     dv = max(dcv, vload(VecW, c))
                     vstore(dv, c)
-                    dcv = SIMD.add_saturate(dv, vload(VecW, t))
+                    dcv = add_saturate(dv, vload(VecW, t))
                     c += 3S
                     t += S
                 end
@@ -241,7 +241,7 @@ function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq
                         improving || break
                         dv = max(dcv, old)
                         vstore(dv, c)
-                        dcv = SIMD.add_saturate(dv, vload(VecW, t))
+                        dcv = add_saturate(dv, vload(VecW, t))
                         c += 3S
                         t += S
                     end

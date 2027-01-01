@@ -70,8 +70,7 @@ function fixed(x::AbstractFloat, decimals::Int, width::Int)
     rest = round(Int, y)
     negative = signbit(x)
     len = max(width, negative + 1 + decimals + ndigits(rest ÷ unit))
-    text = Base.StringVector(len)
-    fill!(text, UInt8(' '))
+    text = fill(UInt8(' '), len)
     at = len
     for _ in 1:decimals
         rest, digit = divrem(rest, 10)

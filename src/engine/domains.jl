@@ -205,7 +205,7 @@ function domain_alignment(p::SearchProfile, sq::Sequence, tr::Trace, offset::Int
     z1 = findfirst(==(State.M), tr.st)::Int
     z2 = findprev(==(State.M), tr.st, findnext(==(State.E), tr.st, z1)::Int)::Int
     n = z2 - z1 + 1
-    model, match, seq, pp = ntuple(_ -> Base.StringVector(n), 4)
+    model, match, seq, pp = ntuple(_ -> Vector{UInt8}(undef, n), 4)
     consensus = hmm.consensus::Vector{UInt8}
     for (c, z) in enumerate(z1:z2)
         st, k = tr.st[z], Int(tr.k[z])
@@ -256,14 +256,14 @@ function null2_odds!(null2::Vector{Float32}, p::SearchProfile, ox::DPMatrix, out
         for x in 0:4:(abc.K - 1)
             a = pointer(ox.dp)
             r = pointer(p.fwd_odds) + x * Q * VS
-            Base.Cartesian.@nexprs 4 n -> sv_n = VecF(0f0)
+            @nexprs 4 n -> sv_n = VecF(0f0)
             for _ in 1:Q
                 m, i = vload(VecF, a), vload(VecF, a + 2VS)
-                Base.Cartesian.@nexprs 4 n -> sv_n = sv_n + m * vload(VecF, r + (n - 1) * Q * VS) + i
+                @nexprs 4 n -> sv_n = sv_n + m * vload(VecF, r + (n - 1) * Q * VS) + i
                 a += 3VS
                 r += VS
             end
-            Base.Cartesian.@nexprs 4 n -> null2[x + n] = hsum(sv_n) + outside
+            @nexprs 4 n -> null2[x + n] = hsum(sv_n) + outside
         end
     end
     average_scores!(null2, abc)

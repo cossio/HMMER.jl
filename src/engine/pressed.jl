@@ -302,8 +302,8 @@ The best score of the diagonals that start at vectors `first` to `first + 2B - 1
     W = PRESSED_LANES
     step = quote # score residue i + 1 with the first diagonal at vector q
         row = scores + Int(unsafe_load(dsq, i + 1)) * stride + q * $W
-        Base.Cartesian.@nexprs $B j -> begin
-            s_j = SIMD.sub_saturate(s_j, vload(VecP, row + 2 * $W * (j - 1)))
+        @nexprs $B j -> begin
+            s_j = sub_saturate(s_j, vload(VecP, row + 2 * $W * (j - 1)))
             best = max(best, reinterpret(Vec{2 * $W,UInt8}, s_j))
         end
         i += 1
@@ -330,7 +330,7 @@ The best score of the diagonals that start at vectors `first` to `first + 2B - 1
     end
     return quote
         $(Expr(:meta, :noinline))
-        Base.Cartesian.@nexprs $B j -> (s_j = VecP(Int8(-128)))
+        @nexprs $B j -> (s_j = VecP(Int8(-128)))
         i, q = 0, first
         2 * $B > Q && $wrap_all
         while true
