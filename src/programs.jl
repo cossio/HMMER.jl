@@ -714,9 +714,9 @@ function hmmstat(hmmfile)
         println(io, "# ", join(("-"^abs(w) for w in widths), ' '))
         for (i, hmm) in enumerate(HMMReader(hmmfile))
             s = model_statistics(hmm)
-            @printf(io, "%-6d %s %s %8d %8.2f %6d %6.2f %6.2f %6.2f %6.2f\n", i, padright(hmm.name, 20),
-                padright(something(hmm.acc, "-"), 12), hmm.nseq, hmm.eff_nseq, hmm.M,
-                s.relent, s.info, s.position_relent, s.composition_kld)
+            @printf(io, "%-6d %s %s %8d %8.2f %6d", i, padright(hmm.name, 20),
+                padright(something(hmm.acc, "-"), 12), hmm.nseq, hmm.eff_nseq, hmm.M)
+            println(io, c_numbers(@sprintf(" %6.2f %6.2f %6.2f %6.2f", s.relent, s.info, s.position_relent, s.composition_kld)))
         end
     end
     return (; o)
@@ -887,7 +887,8 @@ Score random sequences with each profile HMM in `hmmfile`, and fit the distribut
 Returns a named tuple with the paths of the output files:
 - `o`: table with a row for each model
 - `efile`: E-value of each sequence by rank
-- `ffile`: number and fraction of the sequences that have a P-value below `pthresh`
+- `ffile`: number and fraction of the sequences that have a P-value below `pthresh`;
+  empty with `fwd`, as in HMMER 3.4
 - `pfile`: observed and fitted probabilities of scores above each value
 - `xfile`: scores, as binary 64-bit floating point numbers
 - `afile`: length and score of the best alignment of each sequence; only with the option `a`
@@ -957,10 +958,12 @@ function hmmsim(
             end
             scores, lengths = simulate_scores(rng, hmm, bg, options, Threads.nthreads(); lengths=a)
             all(isfinite, scores) || fail("some sequences have no alignment to model ", hmm.name)
-            # the hybrid algorithm has no estimate of its location
-            surv = fwd || hyb ? exp_surv : gumbel_surv
-            passing = count(x -> surv(x, location, lambda) <= pthresh, scores)
-            @printf(ffile, "%s\t%d\t%.4f\n", hmm.name, passing, passing / N)
+            if !fwd
+                # the hybrid algorithm has no estimate of its location
+                surv = hyb ? exp_surv : gumbel_surv
+                passing = count(x -> surv(x, location, lambda) <= pthresh, scores)
+                @printf(ffile, "%s\t%d\t%.4f\n", hmm.name, passing, passing / N)
+            end
             a && foreach((len, x) -> @printf(only(afile), "%d  %.3f\n", len, x), lengths, scores)
             v && foreach(x -> @printf(io, "%.3f\n", x), scores)
             write(xfile, scores)
@@ -971,6 +974,12 @@ function hmmsim(
     end
     return NamedTuple{names}(Tuple(paths))
 end
+
+"""
+The numbers in `s` as C prints them, which differ for infinity and for those that are not defined.
+The latter, from 0/0, are negative on x86-64. A space before makes room for the sign.
+"""
+c_numbers(s) = replace(s, " NaN" => "-nan", "NaN" => "-nan", "Inf" => "inf")
 
 "Fractions of the best scores to fit."
 function tail_masses(tmin::Real, tmax::Real, tpoints::Integer, linear::Bool)
@@ -1003,7 +1012,7 @@ function write_gumbel_fits(io::IO, pfile::IO, efile::IO, name, scores, pmu, plam
         1.0, mu, lambda, evalue(mu, lambda), fixed, evalue(fixed, HMMSIM_LOG2),
         corrected, evalue(corrected, plambda), pmu, plambda, evalue(pmu, plambda),
     )
-        @printf(io, " %8.4f", x)
+        print(io, c_numbers(@sprintf(" %8.4f", x)))
     end
     if !isempty(lengths)
         total, squares = Float64(sum(lengths)), Float64(sum(abs2, lengths))
@@ -1033,7 +1042,7 @@ function write_tail_fits(io::IO, pfile::IO, efile::IO, name, scores, ptau, plamb
             mass, mu, lambda, n * mass * exp_surv(tenth, mu, lambda), mu, n * mass * exp_surv(tenth, mu, HMMSIM_LOG2),
             ptau, plambda, n * exp_surv(tenth, ptau, plambda),
         )
-            @printf(io, " %8.4f", x)
+            print(io, c_numbers(@sprintf(" %8.4f", x)))
         end
         println(io)
     end
@@ -1060,7 +1069,7 @@ end
 function write_curve(f, io::IO, from::Float64, to::Float64)
     x = from
     while x <= to
-        @printf(io, "%f\t%g\n", x, f(x))
+        print(io, c_numbers(@sprintf("%f\t%g\n", x, f(x))))
         x += 0.1
     end
     println(io, '&')

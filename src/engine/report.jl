@@ -427,7 +427,7 @@ function align_hits(r, program; all_consensus::Bool, with_query::Bool=false)
     isempty(seqs) && return nothing
     msa = align_traces(seqs, names, traces, M, abc; all_consensus, pp_from=with_query ? 2 : 1)
     all(isnothing, accs) || (msa.sqacc = accs)
-    msa.sqdesc = descs
+    all(isnothing, descs) || (msa.sqdesc = descs)
     msa.name, msa.acc, msa.desc = r.query.name, nonempty(r.query.acc), nonempty(r.query.desc)
     msa.author = "$program (HMMER $HMMER_VERSION)"
     return msa

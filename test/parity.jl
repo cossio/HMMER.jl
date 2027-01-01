@@ -24,6 +24,7 @@ function similar_tokens(a, b)
     # C HMMER takes P-values below the normal range as zero on x86-64, as this package does
     # everywhere, but not on ARM. They are multiplied by the number of sequences, at most MAX_Z.
     x == 0 && 0 < y < floatmin(Float64) * MAX_Z && return true
+    isnan(x) && isnan(y) && return true # the sign depends on the platform
     # coordinates, counts and lengths must be the same
     isnothing(tryparse(Int, a)) || isnothing(tryparse(Int, b)) || return false
     # a difference of 0.1 bits in a score is one of 7% in its E-value
@@ -77,13 +78,18 @@ const MODELS = map(["globins4", "fn3", "MADE1"]) do name
     name => tmp("$name.hmm")
 end
 
-@testset "hmmbuild options" begin
-    silently(`$(HMMER_jll.hmmbuild()) -n foo --amino -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $(data("globins4.sto"))`)
-    built = HMMER.hmmbuild(data("globins4.sto"); n="foo", amino=true)
+"Compare the models, the summary and the alignments of `hmmbuild`."
+function compare_build(msafile; options...)
+    silently(`$(HMMER_jll.hmmbuild()) $(flags(options)) -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $msafile`)
+    built = HMMER.hmmbuild(msafile; options...)
     @test same_output(built.hmmout, tmp("model"))
     @test same_output(built.o, tmp("output"))
+    @test same_output(built.O, tmp("processed"))
+end
 
+@testset "hmmbuild options" begin
     for (name, options) in (
+        "globins4" => (; n="foo", amino=true),
         "MADE1" => (; hand=true),
         "globins4" => (; fast=true, symfrac=0.9, fragthresh=0.9, wgsc=true, eclust=true, eid=0.4, plaplace=true),
         "fn3" => (; wblosum=true, wid=0.3, ere=0.9, esigma=100.0, pextend=0.3),
@@ -92,11 +98,7 @@ end
         "MADE1" => (; w_beta=0.001),
         "MADE1" => (; w_length=77),
     )
-        silently(`$(HMMER_jll.hmmbuild()) $(flags(options)) -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $(data("$name.sto"))`)
-        built = HMMER.hmmbuild(data("$name.sto"); options...)
-        @test same_output(built.hmmout, tmp("model"))
-        @test same_output(built.o, tmp("output"))
-        @test same_output(built.O, tmp("processed"))
+        compare_build(data("$name.sto"); options...)
     end
 end
 
@@ -110,11 +112,7 @@ end
         "proteins" => (; singlemx=true), "proteins" => (; singlemx=true, popen=0.1, mx="PAM30"),
         "dna1" => (; singlemx=true), "dna1" => (; singlemx=true, pextend=0.5, w_length=300),
     )
-        silently(`$(HMMER_jll.hmmbuild()) $(flags(options)) -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $(tmp("$name.sto"))`)
-        built = HMMER.hmmbuild(tmp("$name.sto"); options...)
-        @test same_output(built.hmmout, tmp("model"))
-        @test same_output(built.o, tmp("output"))
-        @test same_output(built.O, tmp("processed"))
+        compare_build(tmp("$name.sto"); options...)
     end
 end
 
@@ -482,3 +480,5 @@ end
         end
     end
 end
+
+include("parity_paths.jl")

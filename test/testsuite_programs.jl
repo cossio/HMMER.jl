@@ -252,7 +252,7 @@ end
         @test count(r"^-?\d+\.\d+$"m, contents(result.o)) == (haskey(options, :v) ? 100 : 0)
         @test filesize(result.xfile) == 800
         @test length(table(result.efile, 2)) == 101
-        @test startswith(contents(result.ffile), "Caudal_act\t")
+        @test haskey(options, :fwd) ? filesize(result.ffile) == 0 : startswith(contents(result.ffile), "Caudal_act\t") # as in C
         @test count(==("&"), readlines(result.pfile)) == 3
         @test haskey(result, :afile) == haskey(options, :a)
     end
