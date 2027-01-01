@@ -12,6 +12,9 @@ function with_fields(x::T; changes...) where {T}
     return T(; fields..., changes...)
 end
 
+"`s`, or `nothing` if it is empty."
+nonempty(s) = isnothing(s) || isempty(s) ? nothing : s
+
 six_decimals(x) = @sprintf("%f", x)
 
 """

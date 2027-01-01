@@ -120,7 +120,7 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString="3/f", binary
             write_probabilities(io, buf, view(hmm.match, :, k + 1))
             print(io, ' ', lpad(isnothing(hmm.map) ? "-" : string(hmm.map[k]), 6))
             if version >= 'e'
-                masked = version >= 'f' && !isnothing(hmm.mm) && hmm.mm[k] == UInt8('m')
+                masked = version >= 'f' && ismasked(hmm, k)
                 write(io, ' ', masked ? unknown : annotation(hmm.consensus, k))
             end
             write(io, ' ', annotation(hmm.rf, k))
@@ -515,7 +515,7 @@ end
 "Write the index of an HMM file, next to it. Returns how many models and accessions it has."
 function index_hmms(path::AbstractString)
     path == "-" && fail("Can't use - with --index, can't index <stdin>.")
-    isfile(path) && open(io -> read(io, 2), path) == [0x1f, 0x8b] && fail("can't index HMM file ", path, ", which is compressed")
+    isfile(path) && isgzipped(path) && fail("can't index HMM file ", path, ", which is compressed")
     isfile(path * ".ssi") && fail("SSI index ", path, ".ssi already exists; delete or rename it")
     r = HMMReader(path)
     records, aliases = IndexedRecord[], Pair{String,String}[]

@@ -380,13 +380,13 @@ end
 
 "Set the match odds of a profile to those of its `emissions` relative to the background `f`."
 function set_odds!(p::SearchProfile, emissions::Matrix{Float32}, f::Vector{Float32})
-    abc, M, mm = p.abc, p.M, p.hmm.mm
+    abc, M = p.abc, p.M
     K, Kp = abc.K, abc.Kp
     sc = Vector{Float32}(undef, Kp)
     Q = nsegments(M, 4)
     for k in 1:M
         fill!(sc, -Inf32)
-        masked = !isnothing(mm) && mm[k] == UInt8('m')
+        masked = ismasked(p.hmm, k)
         for x in 1:K
             sc[x] = masked ? 0f0 : Float32(log(Float64(emissions[x, k]) / f[x]))
         end

@@ -462,7 +462,7 @@ the `hmmpress` program:
 function hmmpress(hmmfile; f::Bool=false)
     hmmfile == "-" && fail("Can't use - for <hmmfile> argument: can't index standard input")
     hmms = HMMReader(hmmfile)
-    open(io -> read(io, 2), hmmfile) == [0x1f, 0x8b] && fail("HMM file ", hmmfile, " must be a normal file, not gzipped or a stdin pipe")
+    isgzipped(hmmfile) && fail("HMM file ", hmmfile, " must be a normal file, not gzipped or a stdin pipe")
     h3m, h3i, h3f, h3p = map(suffix -> hmmfile * suffix, PRESSED_SUFFIXES)
     for (what, path) in (("SSI index file", h3i), ("Binary HMM file", h3m), ("Binary MSV filter file", h3f), ("Binary profile file", h3p))
         !f && isfile(path) && fail(what, " ", path, " already exists;\nDelete old hmmpress indices first")

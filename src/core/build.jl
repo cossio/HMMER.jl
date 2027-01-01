@@ -279,10 +279,8 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     hmm.nc = cutoff(nc1, nc2)
 
     calibrate!(hmm, bg; options.calibration...)
-    if !isnothing(hmm.mm)
-        for k in 1:(M - 1)
-            hmm.mm[k] == UInt8('m') && (hmm.match[:, k + 1] .= bg.f)
-        end
+    for k in 1:(M - 1)
+        ismasked(hmm, k) && (hmm.match[:, k + 1] .= bg.f)
     end
     set_max_length!(hmm, options)
     hmm.checksum = chksum

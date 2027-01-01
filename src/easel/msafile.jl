@@ -57,8 +57,9 @@ function read_file(path::AbstractString)
     end
     return endswith(path, ".gz") ? gunzip(data) : maybe_gunzip(data)
 end
-maybe_gunzip(data::Vector{UInt8}) =
-    length(data) > 2 && data[1] == 0x1f && data[2] == 0x8b ? gunzip(data) : data
+isgzipped(data::Vector{UInt8}) = length(data) > 2 && data[1] == 0x1f && data[2] == 0x8b
+isgzipped(path::AbstractString) = isgzipped(open(io -> read(io, 3), path))
+maybe_gunzip(data::Vector{UInt8}) = isgzipped(data) ? gunzip(data) : data
 
 mutable struct LineReader
     const data::Vector{UInt8}

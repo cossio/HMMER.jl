@@ -48,9 +48,8 @@ end
 
 "Copy the accessions and descriptions of sequences to an alignment of them."
 function annotate_sequences!(msa::MSA, seqs)
-    optional(s) = isempty(s) ? nothing : s
-    any(sq -> !isempty(sq.acc), seqs) && (msa.sqacc = Union{String,Nothing}[optional(sq.acc) for sq in seqs])
-    any(sq -> !isempty(sq.desc), seqs) && (msa.sqdesc = Union{String,Nothing}[optional(sq.desc) for sq in seqs])
+    any(sq -> !isempty(sq.acc), seqs) && (msa.sqacc = [nonempty(sq.acc) for sq in seqs])
+    any(sq -> !isempty(sq.desc), seqs) && (msa.sqdesc = [nonempty(sq.desc) for sq in seqs])
     return msa
 end
 

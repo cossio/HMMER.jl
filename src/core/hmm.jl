@@ -52,6 +52,9 @@ function Base.show(io::IO, hmm::ProfileHMM)
 end
 alphabet_name(abc::Alphabet) = abc.type === :amino ? "amino" : String(abc.type)
 
+"Whether the mask of the alignment that made the model covers match state `k`."
+ismasked(hmm::ProfileHMM, k::Int) = !isnothing(hmm.mm) && hmm.mm[k] == UInt8('m')
+
 "Expected use of each match state, and of each insert state (nodes 0 to M)."
 function occupancy(hmm::ProfileHMM)
     t = hmm.transitions
