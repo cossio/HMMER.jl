@@ -19,6 +19,10 @@ function format_symbol(formats, name)
     return haskey(formats, fmt) ? fmt : nothing
 end
 
+"Likewise, but an unknown format is an error; `kind` says what of."
+known_format(formats, name, kind) =
+    @something format_symbol(formats, name) fail(name, " is not a recognized ", kind, " format")
+
 "Can files of this alignment format hold more than one alignment?"
 ismultirecord(format::Symbol) = format in (:stockholm, :pfam, :phylip, :phylips)
 
@@ -46,15 +50,16 @@ function read_file(path::AbstractString)
     path == "-" && return maybe_gunzip(read(stdin))
     isfile(path) || ispath(path) && !isdir(path) || fail("couldn't open ", path, " for reading")
     data = try
-        filesize(path) > 2^28 ? Mmap.mmap(path) : read(path)
+        open(io -> filesize(io) > 2^28 ? Mmap.mmap(io) : read(io), path)
     catch e
-        e isa Union{SystemError,Base.IOError} || rethrow()
+        e isa SystemError || rethrow()
         fail("couldn't open ", path, " for reading")
     end
     return endswith(path, ".gz") ? gunzip(data) : maybe_gunzip(data)
 end
-maybe_gunzip(data::Vector{UInt8}) =
-    length(data) > 2 && data[1] == 0x1f && data[2] == 0x8b ? gunzip(data) : data
+isgzipped(data::Vector{UInt8}) = length(data) > 2 && data[1] == 0x1f && data[2] == 0x8b
+isgzipped(path::AbstractString) = isgzipped(open(io -> read(io, 3), path))
+maybe_gunzip(data::Vector{UInt8}) = isgzipped(data) ? gunzip(data) : data
 
 mutable struct LineReader
     const data::Vector{UInt8}
@@ -84,6 +89,14 @@ function nextdata!(r::LineReader)
         line = nextline!(r)
     end
     return line
+end
+
+"The value of `f()`, after which the reader goes back to where it was."
+function lookahead(f, r::LineReader)
+    pos, lineno = r.pos, r.lineno
+    value = f()
+    r.pos, r.lineno = pos, lineno
+    return value
 end
 
 "Split off the first whitespace-delimited token: `(token, rest)`, or `nothing` if there is none."
@@ -177,7 +190,7 @@ detected from the file name and contents.
 Sequences are kept as text by default. If `abc` is an [`Alphabet`](@ref) they are digitized,
 and with `abc=:guess` the alphabet is guessed first, and is then found in the field `abc`.
 """
-struct MSAReader
+struct MSAReader <: RecordReader{MSA}
     lines::LineReader
     source::String              # file name, or an empty string
     format::Symbol
@@ -203,8 +216,7 @@ function MSAReader(data::Vector{UInt8}, source::AbstractString; format=nothing, 
         guess isa String && openfail(guess)
         fmt, namewidth = guess
     else
-        fmt = format_symbol(MSA_FORMATS, format)
-        isnothing(fmt) && fail(format, " is not a recognized alignment file format")
+        fmt = known_format(MSA_FORMATS, format, "alignment file")
     end
     if abc === :guess
         abc = guess_msa_alphabet(data, fmt, namewidth)
@@ -216,12 +228,6 @@ function MSAReader(data::Vector{UInt8}, source::AbstractString; format=nothing, 
     return MSAReader(LineReader(data), source, fmt, abc, msa_inmap(fmt, abc), namewidth)
 end
 
-Base.IteratorSize(::Type{MSAReader}) = Base.SizeUnknown()
-Base.eltype(::Type{MSAReader}) = MSA
-function Base.iterate(r::MSAReader, _=nothing)
-    msa = read_next(r)
-    return isnothing(msa) ? nothing : (msa, nothing)
-end
 Base.show(io::IO, r::MSAReader) = print(io, "MSAReader(", repr(r.source), ", ", repr(r.format), ")")
 
 """
@@ -241,6 +247,22 @@ end
 Read all alignments of a file or `IO`. See [`MSAReader`](@ref) for the arguments.
 """
 read_msas(input; kws...) = collect(MSAReader(input; kws...))
+
+"The first line of the next alignment, after blank lines and comments; `nothing` at the end of the input."
+function first_line!(r::MSAReader)
+    data = r.lines.data
+    iscomment(line) = hasprefix(data, line, "#") && (
+        r.format in (:stockholm, :pfam) ? !hasprefix(data, line, "# STOCKHOLM") :
+        r.format === :selex && !hasprefix(data, line, "#=")
+    )
+    line = nextdata!(r.lines)
+    while !isnothing(line) && iscomment(line)
+        line = nextdata!(r.lines)
+    end
+    return line
+end
+
+has_next(r::MSAReader) = lookahead(() -> !isnothing(first_line!(r)), r.lines)
 
 "Read an alignment; `nothing` at the end of the input."
 function read_next(r::MSAReader)
@@ -567,10 +589,7 @@ end
 
 function read_stockholm(r::MSAReader)
     data = r.lines.data
-    line = nextdata!(r.lines)
-    while !isnothing(line) && hasprefix(data, line, "#") && !hasprefix(data, line, "# STOCKHOLM")
-        line = nextdata!(r.lines)
-    end
+    line = first_line!(r)
     isnothing(line) && return nothing
     hasprefix(data, line, "# STOCKHOLM 1.") || parsefail(r, "missing Stockholm header")
 
@@ -853,7 +872,7 @@ the end of each. Returns names and descriptions, or `nothing` at the end of the 
 """
 function read_fasta_records(f, done, r::MSAReader, what::String)
     data = r.lines.data
-    line = nextdata!(r.lines)
+    line = first_line!(r)
     isnothing(line) && return nothing
     names = String[]
     descs = Union{String,Nothing}[]
@@ -1011,7 +1030,7 @@ end
 
 function read_clustal(r::MSAReader)
     data = r.lines.data
-    line = nextdata!(r.lines)
+    line = first_line!(r)
     isnothing(line) && return nothing
     tok, rest = token(data, line)
     (r.format === :clustal && !hasprefix(data, tok, "CLUSTAL") || !contains_bytes(data, rest, "alignment")) &&
@@ -1030,7 +1049,7 @@ function read_clustal(r::MSAReader)
 end
 
 function read_psiblast(r::MSAReader)
-    line = nextdata!(r.lines)
+    line = first_line!(r)
     isnothing(line) && return nothing
     msa = MSA(Vector{UInt8}[], String[], r.abc)
     msa.rf = rf = UInt8[]
@@ -1069,10 +1088,7 @@ function read_selex_block!(r::MSAReader)
     data = r.lines.data
     iscomment(line) = hasprefix(data, line, "#") && !hasprefix(data, line, "#=")
     block = Tuple{String,UnitRange{Int},Int}[]
-    line = nextdata!(r.lines)
-    while !isnothing(line) && iscomment(line)
-        line = nextdata!(r.lines)
-    end
+    line = first_line!(r)
     while !isnothing(line) && !isblank(data, line)
         k = findfirst(tag -> hasprefix(data, line, tag), SELEX_TAGS)
         iscomment(line) || push!(block, (isnothing(k) ? "seq" : SELEX_TAGS[k], line, r.lines.lineno))
@@ -1188,7 +1204,7 @@ end
 
 function read_phylip(r::MSAReader)
     data = r.lines.data
-    line = nextdata!(r.lines)
+    line = first_line!(r)
     isnothing(line) && return nothing
     header = "first PHYLIP line should be <nseq> <alen>: "
     tok, rest = token(data, line)
@@ -1277,8 +1293,7 @@ Write an alignment to a file or `IO` in any of the formats of [`MSAReader`](@ref
 """
 write_msa(path::AbstractString, msa::MSA, format) = open(io -> write_msa(io, msa, format), path, "w")
 function write_msa(io::IO, msa::MSA, format)
-    fmt = format_symbol(MSA_FORMATS, format)
-    isnothing(fmt) && fail(format, " is not a recognized alignment file format")
+    fmt = known_format(MSA_FORMATS, format, "alignment file")
     buffer = IOBuffer()
     rows = isnothing(msa.abc) ? msa.rows : [textize(msa.abc, row) for row in msa.rows]
     if fmt in (:stockholm, :pfam)

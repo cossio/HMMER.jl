@@ -25,8 +25,8 @@ function DNAOptions(
     max::Bool=false, F1=nothing, F2=nothing, F3=nothing, nobias::Bool=false, options...,
 )
     exclusive(; watson, crick)
-    isnothing(w_beta) || 0 <= w_beta <= 1 || throw(ArgumentError("`w_beta` must be between 0 and 1"))
-    isnothing(w_length) || w_length >= 4 || throw(ArgumentError("`w_length` must be at least 4"))
+    check_fraction(w_beta, :w_beta)
+    check_option(isnothing(w_length) || w_length >= 4, :w_length, "at least 4")
     thresholds = Pair{Symbol,Any}[]
     for (name, value) in options
         name in (:E, :T, :incE, :incT, :cut_ga, :cut_nc, :cut_tc, :nonull2, :Z, :seed) ||

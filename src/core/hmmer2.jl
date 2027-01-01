@@ -1,5 +1,7 @@
 # The ASCII format of HMMER2, which has scores in units of 1/1000 bit instead of probabilities.
 
+const HMMER2_ALPHABETS = Dict("nucleic" => DNA, "amino" => AMINO)
+
 "Write a score, or `*` for a probability of zero. `null` is the probability it is relative to."
 function write_hmmer2_score(io::IO, p::Real, null::Real=1)
     p, null = Float32(p), Float32(null)
@@ -23,23 +25,19 @@ function write_hmmer2(file::IO, hmm::ProfileHMM)
     abc, M, t = hmm.abc, hmm.M, hmm.transitions
     K = abc.K
     f = Background(abc).f
-    yesno(x) = isnothing(x) ? "no" : "yes"
     score(p, null=1) = write_hmmer2_score(io, p, null)
     println(io, "HMMER2.0  [converted from ", HMMER_VERSION, "]")
-    println(io, "NAME  ", hmm.name)
-    isnothing(hmm.acc) || println(io, "ACC   ", hmm.acc)
-    isnothing(hmm.desc) || println(io, "DESC  ", hmm.desc)
-    println(io, "LENG  ", M)
-    println(io, "ALPH  ", isnucleic(abc) ? "Nucleic" : "Amino")
-    println(io, "RF    ", yesno(hmm.rf))
-    println(io, "CS    ", yesno(hmm.cs))
-    println(io, "MAP   ", yesno(hmm.map))
-    isnothing(hmm.comlog) || foreach(line -> println(io, "COM    ", line), eachsplit(hmm.comlog, '\n'))
-    hmm.nseq == -1 || println(io, "NSEQ  ", hmm.nseq)
-    isnothing(hmm.date) || println(io, "DATE  ", hmm.date)
-    for (tag, cutoff) in (("GA", hmm.ga), ("TC", hmm.tc), ("NC", hmm.nc))
-        isnothing(cutoff) || @printf(io, "%s    %.1f %.1f\n", tag, cutoff...)
-    end
+    write_header(
+        io, "NAME" => hmm.name, "ACC" => hmm.acc, "DESC" => hmm.desc, "LENG" => M, "ALPH" => isnucleic(abc) ? "Nucleic" : "Amino",
+        "RF" => yesno(hmm.rf), "CS" => yesno(hmm.cs), "MAP" => yesno(hmm.map),
+    )
+    commands = isnothing(hmm.comlog) ? () : eachsplit(hmm.comlog, '\n')
+    write_header(io, ("COM" => " $line" for line in commands)...)
+    cutoff(x) = maybe(c -> @sprintf("%.1f %.1f", c...), x)
+    write_header(
+        io, "NSEQ" => hmm.nseq == -1 ? nothing : hmm.nseq, "DATE" => hmm.date,
+        "GA" => cutoff(hmm.ga), "TC" => cutoff(hmm.tc), "NC" => cutoff(hmm.nc),
+    )
     L = isnucleic(abc) ? 1000 : 350
     move, loop = 1 / (L + 1), L / (L + 1)
     print(io, "XT     ")
@@ -93,62 +91,8 @@ Read a HMMER2 model, after its first line. HMMER2 models have no insertions befo
 match state, and their E-value parameters don't apply to HMMER3, so they are calibrated anew.
 """
 function read_hmmer2!(r::HMMReader)
-    header = ProfileHMM(0, AMINO)
-    abc = nothing
-    M = 0
-    null = Float32[]
-    flags = Dict{String,Bool}()
-    cutoffs = Dict{String,NTuple{2,Float32}}()
-    while true
-        require_line!(r)
-        tag = next_token!(r)
-        if tag == "NAME"
-            header.name = require_token!(r, "name")
-        elseif tag == "ACC"
-            header.acc = require_token!(r, "accession")
-        elseif tag == "DESC"
-            header.desc = rest_of_line!(r)
-        elseif tag == "LENG"
-            M = require_number!(Int, r, "model length")
-            M > 0 || format_error(r, "invalid model length ", M)
-        elseif tag == "ALPH"
-            name = lowercase(require_token!(r, "alphabet"))
-            abc = name == "nucleic" ? DNA : name == "amino" ? AMINO : format_error(r, "unsupported alphabet ", name)
-            check_alphabet!(r, abc)
-        elseif tag in ("RF", "CS", "MAP")
-            flags[tag] = read_flag!(r, tag)
-        elseif tag == "DATE"
-            header.date = rest_of_line!(r)
-        elseif tag == "COM"
-            log_command!(header, rest_of_line!(r))
-        elseif tag == "NSEQ"
-            header.nseq = require_number!(Int, r, "number of sequences")
-        elseif tag in ("GA", "TC", "NC")
-            cutoffs[tag] = (require_number!(Float64, r, "score threshold"), require_number!(Float64, r, "score threshold"))
-        elseif tag == "NULE"
-            isnothing(abc) && format_error(r, "ALPH must precede NULE in HMMER2 save files")
-            null = [read_hmmer2_score!(r, Float32(1 / abc.K)) for _ in 1:(abc.K)]
-        elseif tag == "HMM"
-            break
-        end
-    end
-    isempty(header.name) && format_error(r, "no NAME found for HMM")
-    M > 0 || format_error(r, "no LENG found for HMM")
-    isnothing(abc) && format_error(r, "no ALPH found for HMM")
-    isempty(null) && format_error(r, "no NULE found for HMM")
-
-    hmm = ProfileHMM(M, abc)
-    for field in (:name, :acc, :desc, :date, :comlog, :nseq)
-        setfield!(hmm, field, getfield(header, field))
-    end
-    hmm.ga = get(cutoffs, "GA", nothing)
-    hmm.tc = get(cutoffs, "TC", nothing)
-    hmm.nc = get(cutoffs, "NC", nothing)
-    blank() = fill(UInt8('-'), M)
-    get(flags, "RF", false) && (hmm.rf = blank())
-    get(flags, "CS", false) && (hmm.cs = blank())
-    get(flags, "MAP", false) && (hmm.map = zeros(Int, M))
-
+    hmm, null = read_header!(r, '2')
+    (; M, abc) = hmm
     bg = Background(abc)
     t = hmm.transitions
     hmm.insert .= bg.f

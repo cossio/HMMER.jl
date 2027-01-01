@@ -70,23 +70,15 @@ function write_hit_details(io::IO, r::DNASearchResult, acc::Bool, noali::Bool, t
 end
 
 function write_statistics(io::IO, r::DNASearchResult)
+    write_search_size(io, r)
     c, o = r.counts, r.options
-    print(io, "Internal pipeline statistics summary:\n-------------------------------------\n")
-    if r.scan
-        @printf(io, "Query sequence(s):           %15d  (%d residues searched)\n", c.sequences, c.residues)
-        @printf(io, "Target model(s):             %15d  (%d nodes)\n", c.models, c.nodes)
-    else
-        @printf(io, "Query model(s):              %15d  (%d nodes)\n", c.models, c.nodes)
-        @printf(io, "Target sequences:            %15d  (%d residues searched)\n", c.sequences, c.residues)
-    end
     fraction(n) = general_format(n / (c.residues * c.models), 3)
     for (name, n, p) in (("SSV", c.msv, o.F1), ("bias", c.bias, o.F1), ("Vit", c.viterbi, o.F2), ("Fwd", c.forward, o.F3))
         @printf(io, "%s%15d  (%s); expected (%s)\n", padright("Residues passing $name filter:", 29), n, fraction(n), general_format(p, 3))
     end
     covered = sum(h -> last(span(h)) - first(span(h)) + 1, r; init=0)
     @printf(io, "Total number of hits:        %15d  (%s)\n", length(r), fraction(covered))
-    @printf(io, "# CPU time: %.2fu 0.00s %s Elapsed: %s\n", r.cpu_seconds, time_string(r.cpu_seconds), time_string(r.elapsed_seconds))
-    @printf(io, "# Mc/sec: %.2f\n", c.residues * Float64(c.nodes) / (r.elapsed_seconds * 1.0e6))
+    write_search_speed(io, r)
 end
 
 strand_field(h::Hit) = forward_strand(h) ? "   +  " : "   -  "
@@ -97,9 +89,8 @@ strand_field(h::Hit) = forward_strand(h) ? "   +  " : "   -  "
 Write the hits of a DNA search as a table, in the format of `nhmmer --tblout`.
 """
 function write_target_table(io::IO, r::DNASearchResult; header::Bool=true)
-    name, acc = r.query.name, something(r.query.acc, "")
-    qw, tw = max(20, ncodeunits(name)), max(20, r.name_width)
-    qaw, taw = max(10, ncodeunits(acc)), max(10, r.acc_width)
+    (; name, acc) = r.query
+    tw, taw, qw, qaw = table_widths(r)
     posw = max(7, r.position_width)
     columns = ("alifrom", "ali to", "envfrom", "env to", r.scan ? "modlen" : "sq len")
     if header

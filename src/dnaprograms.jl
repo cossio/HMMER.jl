@@ -10,8 +10,7 @@ function read_dna_queries(input::Input; qformat=nothing, qsingle_seqs::Bool=fals
     read_alignments(format) = collect(MSA, MSAReader(copy(data), path; format, abc=something(abc, :guess)))
     read_sequences(format) = collect(Sequence, SequenceReader(copy(data), path; format, abc=something(abc, :guess)))
     queries = if !isnothing(qformat)
-        format = format_symbol(ALL_FORMATS, qformat)
-        isnothing(format) && fail(qformat, " is not a recognized input sequence file format")
+        format = known_format(ALL_FORMATS, qformat, "input sequence file")
         haskey(MSA_FORMATS, format) && !qsingle_seqs ? read_alignments(format) : read_sequences(format)
     elseif startswith_hmm(data)
         qsingle_seqs && fail("--qsingle_seqs flag is incompatible with an hmm-formatted query file")
@@ -104,23 +103,30 @@ function nhmmer(
         isnothing(scoring) && (scoring = ScoreSystem(query.abc; popen=something(popen, 0.03125), pextend=something(pextend, 0.75), mxfile))
         return build(query, scoring)
     end
-    paths = with_output_files(6) do files, io, alignment, tblout, dfamtblout, aliscoresout, hmmout
+    query_name, target_name = input_name(queryfile), input_name(seqdb)
+    paths = with_output_files(:o, :A, :tblout, :dfamtblout, :aliscoresout, :hmmout) do files, paths
+        io = files.o
         write_banner(io, "nhmmer", "search a DNA model, alignment, or sequence against a DNA database")
         write_settings(io, 35, (
-            "query file" => input_name(queryfile),
-            "target sequence database" => input_name(seqdb),
-            "output directed to file" => files[1],
-            "MSA of all hits saved to file" => files[2],
-            "hits tabular output" => files[3],
-            "hits output in Dfam format" => files[4],
-            "alignment scores output" => files[5],
-            "hmm output" => made_models ? files[6] : nothing,
+            "query file" => query_name,
+            "target sequence database" => target_name,
+            "output directed to file" => paths.o,
+            "MSA of all hits saved to file" => paths.A,
+            "hits tabular output" => paths.tblout,
+            "hits output in Dfam format" => paths.dfamtblout,
+            "alignment scores output" => paths.aliscoresout,
+            "hmm output" => made_models ? paths.hmmout : nothing,
         ))
         write_text_settings(io, text)
-        fraction(x) = isnothing(x) ? nothing : @sprintf("%f", x)
         singlemx && println(io, "# Use score matrix for 1-seq MSAs:  on")
-        write_settings(io, 35, ("gap open probability" => fraction(popen), "gap extend probability" => fraction(pextend), "subst score matrix (file)" => mxfile))
-        write_dna_settings(io, options, abc)
+        write_settings(io, 35, (
+            "gap open probability" => maybe(six_decimals, popen),
+            "gap extend probability" => maybe(six_decimals, pextend),
+            "subst score matrix (file)" => mxfile,
+        ))
+        write_threshold_settings(io, "sequence", options; first_filter="SSV", thresholds=(nothing, DNA_THRESHOLDS[2:3]...))
+        write_settings(io, 35, ("input query is asserted as" => asserted_name(abc),))
+        write_dna_settings(io, options, "database size is set to" => maybe(x -> @sprintf("%.1f Mb", x), given(options, :Z)))
         write_settings(io, 35, (
             "query format asserted" => qformat,
             "query contains individual seqs" => qsingle_seqs ? "on" : nothing,
@@ -129,32 +135,21 @@ function nhmmer(
         write_window_settings(io, w_beta, w_length)
         write_settings(io, 35, ("number of worker threads" => cpu,))
         print(io, RULE, "\n\n")
-        header = true
-        threads = something(cpu, Threads.nthreads())
-        search_dna(Iterators.map(model, queries), targets; threads, search_options...) do result
-            made_models && write_hmm(hmmout, result.query)
-            write_results(io, result; text...)
-            write_target_table(tblout, result; header)
-            write_dfam_table(dfamtblout, result)
-            write_alignment_scores(aliscoresout, result)
-            header = false
-            msa = MSA(result)
-            if isnothing(msa)
-                println(io, "# No hits satisfy inclusion thresholds; no alignment saved")
-            else
-                write_msa(alignment, msa, notextw ? "pfam" : "stockholm")
-                println(io, "# Alignment of ", nseq(msa), " hits satisfying inclusion thresholds saved to: ", files[2])
+        results = function (f)
+            search_dna(Iterators.map(model, queries), targets; threads=thread_count(cpu), search_options...) do result
+                made_models && write_hmm(files.hmmout, result.query)
+                write_alignment_scores(files.aliscoresout, result)
+                f(result)
             end
         end
-        println(io, "[ok]")
-        outputs = (:o, :A, :tblout, :dfamtblout, :aliscoresout) .=> files[1:5]
-        others = (; hmmout=made_models ? files[6] : nothing, acc, noali, notextw, textw, singlemx, popen, pextend, mxfile, dna, rna, qformat, qsingle_seqs, tformat, search_options..., cpu)
-        command = command_line("nhmmer", (outputs..., pairs(others)...), input_name(queryfile), input_name(seqdb))
-        write_table_tail(tblout, "nhmmer", "SEARCH", input_name(queryfile), input_name(seqdb), command)
+        write_reports(results, files, paths, text)
+        outputs = merge(paths, (; hmmout=made_models ? paths.hmmout : nothing))
+        others = (; acc, noali, notextw, textw, singlemx, popen, pextend, mxfile, dna, rna, qformat, qsingle_seqs, tformat)
+        finish_reports(files, "nhmmer", query_name, target_name, outputs, others, search_options, (; cpu))
     end
-    o, A, tblout, dfamtblout, aliscoresout, hmmout = paths
-    made_models || rm(hmmout)
-    return (; o, A, tblout, dfamtblout, aliscoresout, hmmout=made_models ? hmmout : nothing)
+    made_models && return paths
+    rm(paths.hmmout)
+    return merge(paths, (; hmmout=nothing))
 end
 
 """
@@ -190,63 +185,48 @@ function nhmmscan(
     db = open_dna_models(PressedDatabase(hmmdb), 1)
     search_options = DNAOptions(true; options...)
     sequences = SequenceReader(seqfile; format=qformat, db.abc)
-    paths = with_output_files(4) do files, io, tblout, dfamtblout, aliscoresout
+    query = input_name(seqfile)
+    return with_output_files(:o, :tblout, :dfamtblout, :aliscoresout) do files, paths
+        io = files.o
         write_banner(io, "nhmmscan", "search DNA sequence(s) against a DNA profile database")
         write_settings(io, 35, (
-            "query sequence file" => input_name(seqfile),
+            "query sequence file" => query,
             "target HMM database" => hmmdb,
-            "output directed to file" => files[1],
-            "per-seq hits tabular output" => files[2],
-            "hits output in Dfam format" => files[3],
-            "alignment scores output" => files[4],
+            "output directed to file" => paths.o,
+            "per-seq hits tabular output" => paths.tblout,
+            "hits output in Dfam format" => paths.dfamtblout,
+            "alignment scores output" => paths.aliscoresout,
         ))
         write_text_settings(io, text)
         write_threshold_settings(io, "profile", options; thresholds=DNA_THRESHOLDS)
-        flag(name, value="on") = isnothing(given(options, name, false)) ? nothing : value
-        write_settings(io, 35, (
-            "null2 bias corrections" => flag(:nonull2, "off"),
-            "search only top strand" => flag(:watson),
-            "search only bottom strand" => flag(:crick),
-            "sequence search space set to" => isnothing(Z) ? nothing : @sprintf("%.0f", Z),
-        ))
-        write_seed_setting(io, options)
+        write_dna_settings(io, options, "sequence search space set to" => maybe(x -> @sprintf("%.0f", x), Z))
         write_settings(io, 35, ("input seqfile format asserted" => qformat,))
         write_window_settings(io, w_beta, w_length)
-        write_settings(io, 35, ("multithread parallelization" => isnothing(cpu) || cpu == 0 ? nothing : "$cpu workers",)) # 0 is the default of HMMER
+        write_settings(io, 35, ("multithread parallelization" => worker_setting(cpu),))
         print(io, RULE, "\n\n")
-        header = true
-        scan_dna(sequences, db, search_options, something(cpu, Threads.nthreads())) do result
-            write_results(io, result; text...)
-            write_target_table(tblout, result; header)
-            write_dfam_table(dfamtblout, result)
-            write_alignment_scores(aliscoresout, result, db)
-            header = false
+        results = function (f)
+            scan_dna(sequences, db, search_options, thread_count(cpu)) do result
+                write_alignment_scores(files.aliscoresout, result, db)
+                f(result)
+            end
         end
-        println(io, "[ok]")
-        outputs = (:o, :tblout, :dfamtblout, :aliscoresout) .=> files
-        command = command_line("nhmmscan", (outputs..., pairs((; acc, noali, notextw, textw))..., options..., pairs((; Z, qformat, w_beta, w_length, cpu))...), hmmdb, input_name(seqfile))
-        write_table_tail(tblout, "nhmmscan", "SCAN", input_name(seqfile), hmmdb, command)
+        write_reports(results, files, paths, text)
+        finish_reports(files, "nhmmscan", query, hmmdb, paths, (; acc, noali, notextw, textw), options, (; Z, qformat, w_beta, w_length, cpu))
     end
-    o, tblout, dfamtblout, aliscoresout = paths
-    return (; o, tblout, dfamtblout, aliscoresout)
 end
 
-"Write the options of [`search_dna`](@ref), those that are not the defaults, to the header of a report."
-function write_dna_settings(io::IO, options, abc)
-    write_threshold_settings(io, "sequence", options; first_filter="SSV", thresholds=(nothing, DNA_THRESHOLDS[2:3]...))
-    write_settings(io, 35, ("input query is asserted as" => abc === DNA ? "DNA" : abc === RNA ? "RNA" : nothing,))
-    flag(name, text="on") = isnothing(given(options, name, false)) ? nothing : text
-    Z = given(options, :Z)
+"Settings of a search of DNA, after its thresholds. `size` describes the option `Z`."
+function write_dna_settings(io::IO, options, size::Pair)
     write_settings(io, 35, (
-        "null2 bias corrections" => flag(:nonull2, "off"),
-        "search only top strand" => flag(:watson),
-        "search only bottom strand" => flag(:crick),
-        "database size is set to" => isnothing(Z) ? nothing : @sprintf("%.1f Mb", Z),
+        "null2 bias corrections" => flag(options, :nonull2, "off"),
+        "search only top strand" => flag(options, :watson),
+        "search only bottom strand" => flag(options, :crick),
+        size,
     ))
     write_seed_setting(io, options)
 end
 
 write_window_settings(io::IO, w_beta, w_length) = write_settings(io, 35, (
-    "window length beta value" => isnothing(w_beta) ? nothing : general_format(w_beta, 6),
+    "window length beta value" => maybe(x -> general_format(x, 6), w_beta),
     "window length " => w_length,
 ))

@@ -72,8 +72,7 @@ The data to draw a logo of a profile HMM, as `hmmlogo` computes it:
 - `:score`: the log-odds score of the residue, which can be negative
 """
 function logo(hmm::ProfileHMM; height::Symbol=:relent_all)
-    height in (:relent_all, :relent_abovebg, :score) ||
-        throw(ArgumentError("height must be :relent_all, :relent_abovebg or :score, not $(repr(height))"))
+    check_choice(height, :height, (:relent_all, :relent_abovebg, :score))
     M, K, t = hmm.M, hmm.abc.K, hmm.transitions
     f = Background(hmm.abc).f
     heights = zeros(Float32, K, M)

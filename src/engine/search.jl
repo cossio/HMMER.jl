@@ -88,11 +88,9 @@ end
 "Make queries from sequences as they are needed, several at a time. `calibration` is that of [`BuildOptions`](@ref)."
 function sequence_queries(sequences, system::ScoreSystem, calibration, threads::Integer)
     return Iterators.flatten(Iterators.map(Iterators.partition(sequences, 64)) do batch
-        queries = Vector{SequenceQuery}(undef, length(batch))
-        parallel_foreach(() -> nothing, length(batch), threads) do _, i
-            queries[i] = SequenceQuery(digitized(batch[i], system.abc), build(batch[i], system; calibration...), nothing)
+        parallel_map(batch, threads) do sq
+            SequenceQuery(digitized(sq, system.abc), build(sq, system; calibration...), nothing)
         end
-        queries
     end)
 end
 
@@ -193,13 +191,18 @@ function search(f, hmms, sequences, options::SearchOptions, threads::Integer)
             database = open_database(sequences, abc)
         end
         for hmm in map(model, batch)
-            hmm.abc === abc || fail("models of different alphabets in one search")
-            isnothing(hmm.evparam) && fail("model ", hmm.name, " is not calibrated")
+            check_searchable(hmm, abc)
             options.cutoffs === :none || model_cutoffs(hmm, options)
         end
         foreach(f, search_batch(batch, database, abc, options, max(1, Int(threads))))
     end
     return nothing
+end
+
+"Check that `hmm` can be part of a search with others that have alphabet `abc`."
+function check_searchable(hmm::ProfileHMM, abc::Alphabet)
+    hmm.abc === abc || fail("models of different alphabets in one search")
+    isnothing(hmm.evparam) && fail("model ", hmm.name, " is not calibrated")
 end
 
 function search_batch(queries, database::Database, abc::Alphabet, options::SearchOptions, threads::Int)

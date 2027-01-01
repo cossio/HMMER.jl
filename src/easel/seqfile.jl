@@ -25,7 +25,7 @@ contents.
 Sequences are kept as text by default. If `abc` is an [`Alphabet`](@ref) they are digitized,
 and with `abc=:guess` the alphabet is guessed first, and is then found in the field `abc`.
 """
-mutable struct SequenceReader
+mutable struct SequenceReader <: RecordReader{Sequence}
     const lines::LineReader
     const source::String                   # file name, or an empty string
     const format::Symbol
@@ -42,8 +42,7 @@ function SequenceReader(data::Vector{UInt8}, source::AbstractString; format=noth
     if isnothing(format)
         fmt = guess_sequence_format(data, source)
     else
-        fmt = format_symbol(ALL_FORMATS, format)
-        isnothing(fmt) && fail(format, " is not a recognized sequence file format")
+        fmt = known_format(ALL_FORMATS, format, "sequence file")
         haskey(UNSUPPORTED_FORMATS, fmt) && fail(
             fmt === :ncbi ? "NCBI BLAST databases" : "fmindex files",
             " are not supported; use a FASTA file instead",
@@ -69,12 +68,6 @@ function SequenceReader(data::Vector{UInt8}, source::AbstractString; format=noth
     return SequenceReader(r.lines, source, fmt, abc, sequence_inmap(fmt, abc), nothing, nothing, 0)
 end
 
-Base.IteratorSize(::Type{SequenceReader}) = Base.SizeUnknown()
-Base.eltype(::Type{SequenceReader}) = Sequence
-function Base.iterate(r::SequenceReader, _=nothing)
-    sq = read_next(r)
-    return isnothing(sq) ? nothing : (sq, nothing)
-end
 Base.show(io::IO, r::SequenceReader) = print(io, "SequenceReader(", repr(r.source), ", ", repr(r.format), ")")
 
 """
@@ -120,6 +113,30 @@ function sequence_inmap(format::Symbol, abc::Union{Alphabet,Nothing})
         foreach(c -> inmap[UInt8(c) + 1] = DSQ_IGNORED, '0':'9')
     end
     return inmap
+end
+
+"The first line of the next sequence, or `nothing` if there are no more. Not for alignments."
+function first_line!(r::SequenceReader)
+    data = r.lines.data
+    isfirst(line) = r.format in (:genbank, :ddbj) ? hasprefix(data, line, "LOCUS   ") :
+        !all(i -> isspacebyte(data[i]), line)
+    line = nextline!(r.lines)
+    while !isnothing(line) && !isfirst(line)
+        line = nextline!(r.lines)
+    end
+    return line
+end
+
+function has_next(r::SequenceReader)
+    isnothing(r.msas) && return lookahead(() -> !isnothing(first_line!(r)), r.lines)
+    pos, lineno = r.lines.pos, r.lines.lineno
+    try
+        return next_alignment!(r)
+    catch e
+        # go back, for `read_next` to fail in the same way
+        r.lines.pos, r.lines.lineno = pos, lineno
+        return e isa HMMERError || rethrow()
+    end
 end
 
 "Read a sequence; `nothing` at the end of the input."
@@ -255,10 +272,7 @@ end
 
 function embl_header(r::SequenceReader)
     data = r.lines.data
-    line = nextline!(r.lines)
-    while !isnothing(line) && all(i -> isspacebyte(data[i]), line)
-        line = nextline!(r.lines)
-    end
+    line = first_line!(r)
     isnothing(line) && return nothing
     hasprefix(data, line, "ID   ") || sequence_fail_at(r, first(line), "failed to find ID line")
     name = field(data, line[6:end], " ;")
@@ -278,10 +292,7 @@ end
 
 function genbank_header(r::SequenceReader)
     data = r.lines.data
-    line = nextline!(r.lines)
-    while !isnothing(line) && !hasprefix(data, line, "LOCUS   ")
-        line = nextline!(r.lines)
-    end
+    line = first_line!(r)
     isnothing(line) && return nothing
     name = field(data, line[13:end], " ")
     isnothing(name) && sequence_fail_at(r, first(line), "failed to parse name on LOCUS line")
@@ -312,12 +323,18 @@ end
 # ---------------------------------------------------------------------------------------
 # Unaligned sequences from alignments
 
-function read_from_msa(r::SequenceReader)
+"Unless the current alignment has sequences left, go to the next one that has any; `false` if there is none."
+function next_alignment!(r::SequenceReader)
     while isnothing(r.msa) || r.row >= nseq(r.msa)
         r.msa = read_next(r.msas)
         r.row = 0
-        isnothing(r.msa) && return nothing
+        isnothing(r.msa) && return false
     end
+    return true
+end
+
+function read_from_msa(r::SequenceReader)
+    next_alignment!(r) || return nothing
     r.row += 1
     return Sequence(r.msa, r.row)
 end
@@ -331,11 +348,11 @@ function Sequence(msa::MSA, i::Integer)
     row = msa.rows[i]
     abc = msa.abc
     keep = isnothing(abc) ? [c ∉ codeunits("-_.~") for c in row] : [!isgap(abc, x) && !ismissingdata(abc, x) for x in row]
-    annotation(v) = isnothing(v) ? nothing : v[i]
+    annotation(v) = maybe(v -> v[i], v)
     ss = annotation(msa.ss)
     return Sequence(
         msa.names[i], something(annotation(msa.sqacc), ""), something(annotation(msa.sqdesc), ""),
-        row[keep], abc, isnothing(ss) ? nothing : ss[keep], -1,
+        row[keep], abc, maybe(ss -> ss[keep], ss), -1,
     )
 end
 

@@ -64,7 +64,7 @@ function binary_hmm_version(bytes::Vector{UInt8}, pos::Int)
     length(bytes) - pos >= 3 || return nothing
     magic = read_value!(ByteCursor(bytes, pos, ""), UInt32)
     i = findfirst(==(magic), BINARY_HMM_MAGIC)
-    return isnothing(i) ? nothing : 'a' + (i - 1)
+    return maybe(i -> 'a' + (i - 1), i)
 end
 
 "Read the model at the position of `c`, in any of the HMMER3 binary formats."

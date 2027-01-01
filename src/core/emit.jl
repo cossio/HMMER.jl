@@ -43,8 +43,7 @@ end
 
 "How a search profile is aligned to sequences."
 function profile_mode(mode::Symbol)
-    mode in (:local, :unilocal, :glocal, :uniglocal) ||
-        throw(ArgumentError("mode must be :local, :unilocal, :glocal or :uniglocal, not $(repr(mode))"))
+    check_choice(mode, :mode, (:local, :unilocal, :glocal, :uniglocal))
     return (islocal=mode in (:local, :unilocal), multihit=mode in (:local, :glocal))
 end
 
@@ -140,7 +139,7 @@ function consensus(hmm::ProfileHMM; minl::Real=0.0, minu::Real=0.0)
     unknown = lowerbyte(symbol(hmm.abc, unknowncode(hmm.abc)))
     residues = map(1:hmm.M) do k
         p, x = findmax(view(hmm.match, :, k + 1))
-        masked = !isnothing(hmm.mm) && hmm.mm[k] == UInt8('m')
+        masked = ismasked(hmm, k)
         (masked || p < Float32(minl)) && return unknown
         c = symbol(hmm.abc, x - 1)
         return p >= Float32(minu) ? upperbyte(c) : lowerbyte(c)

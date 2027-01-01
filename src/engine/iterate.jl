@@ -77,7 +77,7 @@ end
 function search_iteratively(
     f, query::Sequence, sequences, system::ScoreSystem, model_options::BuildOptions, options::SearchOptions, N::Integer, threads::Integer,
 )
-    N > 0 || throw(ArgumentError("`N` must be positive"))
+    check_option(N > 0, :N, "positive")
     query = digitized(query, system.abc)
     hmm = build(query, system; model_options.calibration...)
     database = open_database(sequences, hmm.abc)

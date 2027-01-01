@@ -227,9 +227,8 @@ Use the built-in score matrix called `mx` or the one in `mxfile`. The default is
 for nucleic acids, DNA1.
 """
 function ScoreSystem(abc::Alphabet; popen::Real=0.02, pextend::Real=0.4, mx=nothing, mxfile=nothing)
-    0 <= popen < 0.5 || throw(ArgumentError("`popen` must be at least 0 and less than 0.5"))
-    0 <= pextend < 1 || throw(ArgumentError("`pextend` must be at least 0 and less than 1"))
-    isnothing(mx) || isnothing(mxfile) || throw(ArgumentError("`mx` and `mxfile` are mutually exclusive"))
+    check_gap_probabilities(popen, pextend)
+    exclusive(; mx, mxfile)
     scores = if isnothing(mxfile)
         name = something(mx, isnucleic(abc) ? "DNA1" : "BLOSUM62")
         matrix = get(SCORE_MATRICES, name, nothing)
