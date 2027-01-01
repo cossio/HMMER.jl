@@ -354,7 +354,9 @@ end
         database = emitted_sequences("emitted.fa", hmmfile, 6)
         rng = HMMER.MersenneRNG(8)
         odd = map(c -> HMMER.rand_roll(rng, 5) == 0 ? residues[HMMER.rand_roll(rng, length(residues)) + 1] : c, join(filter(!startswith('>'), readlines(database))))
-        codes = input("codes.fa", read(database), ">odd\n", odd, "\n>allx\n", residues[end]^100, "\n")
+        # ending with a normal residue: to choose the case of other codes, C reads past the
+        # end of an array at the last position of a query
+        codes = input("codes.fa", read(database), ">odd\n", odd, "A\n>allx\n", residues[end]^100, "A\n")
         compare_search(hmmfile, codes; cpu=1, E=100)
         compare(:hmmalign, hmmfile, codes)
         hmmfile == last(MODELS[1]) || continue
