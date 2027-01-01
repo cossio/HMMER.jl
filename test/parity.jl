@@ -352,7 +352,8 @@ end
         end
     end
 
-    @testset "databases of makehmmerdb" begin
+    # the C programs only make and read these databases on processors with SSE instructions
+    Sys.ARCH === :x86_64 && @testset "databases of makehmmerdb" begin
         for (fasta, options) in (difficult => (;), long => (; bin_length=64, sa_freq=2), long => (; block_size=1))
             flags = [x for (k, v) in pairs(options) for x in ("--$k", string(v))]
             silently(`$(HMMER_jll.makehmmerdb()) $flags $fasta $(tmp("database"))`)
