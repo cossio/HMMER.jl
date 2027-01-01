@@ -203,6 +203,10 @@ function part(hmm, range)
     return HMMER.with_defaults(cut)
 end
 
+# probabilities come from logarithms in the text file, and `expf` depends on the platform
+same_value(a, b) = isequal(a, b)
+same_value(a::Array{Float32}, b::Array{Float32}) = EXACT ? a == b : size(a) == size(b) && all(isapprox.(a, b; rtol=1.0e-6))
+
 """
 Press the same models with both implementations. The files must be the same and each program must
 be able to use those of the other, where the C program has files in the same format.
@@ -213,9 +217,14 @@ function compare_press(path, hmms)
     suffixes = (".h3m", ".h3i", ".h3f", ".h3p")
     original = [read(path * suffix) for suffix in suffixes]
     hmms = HMMER.read_hmms(path)
+    fields = setdiff(fieldnames(HMMER.ProfileHMM), (:abc,))
     from_binary = HMMER.read_hmms(path * ".h3m")
-    @test all(f -> isequal(getfield.(hmms, f), getfield.(from_binary, f)), setdiff(fieldnames(HMMER.ProfileHMM), (:abc,)))
+    for field in fields
+        @test all(splat(same_value), zip(getfield.(hmms, field), getfield.(from_binary, field)))
+    end
     HMMER.hmmpress(path; f=true)
+    from_binary = HMMER.read_hmms(path * ".h3m") # written here, so the same on all platforms
+    @test all(f -> isequal(getfield.(hmms, f), getfield.(from_binary, f)), fields)
     EXACT && @test all(read.(path .* suffixes) .== original)
     return path
 end
