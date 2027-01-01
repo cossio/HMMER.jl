@@ -45,8 +45,8 @@ function SequenceReader(data::Vector{UInt8}, source::AbstractString; format=noth
         fmt = format_symbol(ALL_FORMATS, format)
         isnothing(fmt) && fail(format, " is not a recognized sequence file format")
         haskey(UNSUPPORTED_FORMATS, fmt) && fail(
-            fmt === :ncbi ? "NCBI BLAST databases are not supported" : "fmindex files can only be searched with nhmmer",
-            "; use a FASTA file instead",
+            fmt === :ncbi ? "NCBI BLAST databases" : "fmindex files",
+            " are not supported; use a FASTA file instead",
         )
     end
     if isnothing(fmt) || haskey(MSA_FORMATS, fmt)

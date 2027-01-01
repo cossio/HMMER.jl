@@ -172,13 +172,6 @@ function each_batch(f, sequences, abc::Alphabet, most::Int, residues::Int)
     end
 end
 
-function reverse_complement!(dsq::Vector{UInt8}, abc::Alphabet)
-    table = abc.complement
-    for (i, x) in enumerate(dsq)
-        @inbounds dsq[i] = table[x + 1]
-    end
-    return reverse!(dsq)
-end
 function reverse_complement!(out::Vector{UInt8}, dsq::AbstractVector{UInt8}, abc::Alphabet)
     resize!(out, length(dsq))
     table = abc.complement
@@ -196,8 +189,7 @@ does. Returns a [`DNASearchResult`](@ref): a vector of the [`Hit`](@ref)s, best 
 vector of models, returns a vector of results, and `search_dna(f, hmms, sequences; kws...)`
 calls `f(result)` for each model in turn.
 
-`sequences` is a vector of [`Sequence`](@ref)s, or a file or `IO`. If the file is a database
-made by [`makehmmerdb`](@ref), the search uses an index, and may miss a few hits.
+`sequences` is a vector of [`Sequence`](@ref)s, or a file or `IO`.
 
 The options are those of `nhmmer`:
 - `E=10`: report hits with E-values up to this one. `T`: report those with at least this score
@@ -216,17 +208,6 @@ The options are those of `nhmmer`:
   longer sequences with this probability. By default it is taken from the model.
 - `seed=42`: seeds the sampling that separates overlapping hits; 0 picks an arbitrary seed.
 - `threads`: number of threads to use.
-
-In databases made by `makehmmerdb`, `F1` is 0.03 by default, `max` is not allowed, and the first
-filter extends seeds, which are short matches without gaps. These options define them:
-- `seed_max_depth=15`: maximum length
-- `seed_sc_thresh=14`: score that they need, in bits
-- `seed_sc_density=0.75`: bits per residue that they need
-- `seed_drop_max_len=4`, `seed_drop_lim=0.3`: give up a seed after this many residues with a score
-  that is more than `seed_drop_lim` bits below the maximum
-- `seed_req_pos=5`: how many consecutive residues must have positive scores
-- `seed_consens_match=11`: this many consecutive matches to the consensus are always a seed
-- `seed_ssv_length=100`: length of the region in which a seed is extended
 """
 function search_dna(hmms::AbstractVector{ProfileHMM}, sequences; kws...)
     results = DNASearchResult[]
@@ -236,9 +217,8 @@ end
 search_dna(hmm::ProfileHMM, sequences; kws...) = only(search_dna([hmm], sequences; kws...))
 
 function search_dna(f, hmms, sequences; threads::Integer=Threads.nthreads(), kws...)
-    DNAOptions(; kws...) # throws if they are not valid
+    options = DNAOptions(; kws...)
     targets = dna_targets(sequences)
-    options = DNAOptions(targets; kws...)
     for batch in Iterators.partition(hmms, 64)
         prepared = [nucleic_model(hmm, options) for hmm in batch]
         foreach(f, search_dna_batch(prepared, targets, options, max(1, Int(threads))))
@@ -270,16 +250,12 @@ struct LoadedSequences
 end
 
 """
-What [`search_dna`](@ref) searches: an `FMDatabase`, `LoadedSequences` or a collection of sequences.
-The format of files is detected if it is `nothing`.
+What [`search_dna`](@ref) searches: `LoadedSequences` or a collection of sequences. The format of files is detected if it is `nothing`.
 """
 function dna_targets(input::Input; format=nothing)
     fmt = isnothing(format) ? nothing : format_symbol(ALL_FORMATS, format)
     isnothing(fmt) == isnothing(format) || fail(format, " is not a recognized sequence database file format")
     data = input isa IO ? maybe_gunzip(read(input)) : read_file(input)
-    if fmt === :fmindex || isnothing(fmt) && is_fm_database(data)
-        return FMDatabase(data)
-    end
     return LoadedSequences(data, input isa IO ? "" : input, fmt)
 end
 dna_targets(sequences) = sequences

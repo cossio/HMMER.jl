@@ -19,7 +19,6 @@ hmmpress
 hmmscan
 nhmmer
 nhmmscan
-makehmmerdb
 hmmfetch
 hmmalign
 hmmemit

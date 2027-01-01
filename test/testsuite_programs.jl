@@ -9,8 +9,6 @@
 #   for other programs and options;
 # - i19 and i22 (hmmpgmd, hmmpgmd_shard and hmmc2): the daemon is not ported. It is a server for
 #   websites, and a Julia session already keeps databases in memory;
-# - i20 and the exercises of makehmmerdb, which is not ported: nhmmer searches FASTA files directly, often
-#   as fast as these databases and without missing any hits;
 # - the exercises of other options.
 
 using Test: @test, @test_throws, @testset

@@ -1,11 +1,12 @@
 # HMMER's `testsuite/`, for the programs that search DNA: the exercises of `testsuite.sqc`, and
-# the integration tests i18, i20, iss159, and the parts of i17 and i21 about nhmmer. The original i20 runs
-# `exactmatch`, a program for developers, instead of which this one looks for the same strings
-# with the functions behind nhmmer.
+# the integration tests i18, iss159, and the parts of i17 and i21 about nhmmer.
+#
+# Not here: i20 and the exercises of makehmmerdb. It is not ported, because nhmmer is about as
+# fast without the databases that it makes, and these miss some hits.
 
 using Test: @test, @test_throws, @testset
 import HMMER
-using HMMER: HMMERError, Sequence, hmmbuild, hmmpress, makehmmerdb, nhmmer, nhmmscan, scan_dna, search_dna
+using HMMER: HMMERError, Sequence, hmmbuild, hmmpress, nhmmer, nhmmscan, scan_dna, search_dna
 using Main.HMMERSampling: random_residues, text_sequence
 
 data(name) = joinpath(@__DIR__, "data", "testsuite", name)
@@ -53,10 +54,11 @@ const TARGET_FILE = write_sequences(TARGETS)
     watson, crick = rows(nhmmer(MADE1, TARGET_FILE; watson=true).tblout), rows(nhmmer(MADE1, TARGET_FILE; crick=true).tblout)
     @test all(r -> r[12] == "+", watson) && all(r -> r[12] == "-", crick)
     @test length(watson) + length(crick) == length(found)
-    # incompatible options, and models of proteins
+    # incompatible options, models of proteins, and formats that are not supported
     @test_throws ArgumentError nhmmer(MADE1, TARGET_FILE; watson=true, crick=true)
     @test_throws ArgumentError nhmmer(MADE1, TARGET_FILE; E=1, T=1)
     @test_throws HMMERError nhmmer(data("20aa.hmm"), TARGET_FILE)
+    @test_throws HMMERError nhmmer(MADE1, TARGET_FILE; tformat="fmindex") # a database of makehmmerdb
 end
 
 @testset "exercise nhmmscan" begin
@@ -137,73 +139,6 @@ end
         "0.15 14.1 4.3 random 4499980 4500000 0.28 13.3 3.7 random 3299961 3299979 0.68 12.1 4.4 random 1979941 1979960",
     )
         @test occursin(expected, o)
-    end
-end
-
-const SEQ2 = "GATCTGATAAGTCCCAGGACTTCAGAAGagctgtgagaccttggccaagtcacttcctccttcagGAACATTGCAGTGGG" *
-    "CCTAAGTGCCTCCTCTCGGGACTGGTATGGGGACGGTCATGCAATCTGGACAACATTCACCTTTAAAAGTTTATTGATCT" *
-    "TTTGTGACATGCACGTGGGTTCCCAGTAGCAAGAAACTAAAGGGTCGCAGGCCGGTTTCTGCTAATTTCTTTAATTCCAA"
-const SEQ3 = "GATAAGTattaccaaacataaagccaactgagatgcccaaagggggccactctccttgcttttcctcctttttagaggat" *
-    "ttatttcccatttttcttaaaaaggaagaacaaactgtgccctagggtttactgtgtcagaacagagtgtgccgattgtg" *
-    "gccacattatacagcgttaacctaaaaaaacaaaaaactgtctaacaagattttatggtttatagagcatgattccccgg" *
-    "GATCTGATAAGTCCCAGGACTTCAGATCTGATAAGT"
-
-"Places of a block with the string, as `(sequence, first residue)`."
-function exact_matches(db, block, s)
-    index = block.reversed
-    lower, upper = 0, index.N - 1
-    for x in s
-        c = findfirst(x, "ACGT")
-        lower = index.starts[c] + HMMER.occurrences(index, lower)[c]
-        upper = index.starts[c] + HMMER.occurrences(index, upper + 1)[c] - 1
-    end
-    starts = [index.N - 1 - HMMER.locate(block, rank) - length(s) for rank in lower:upper]
-    return sort([(g.target, g.start + p - g.position) for g in db.segments for p in starts if p in range(g.position; length=g.length - length(s) + 1)])
-end
-
-@testset "i20: exact matches in a database of makehmmerdb" begin
-    sequences = ["GATCTGATAAGTCCCAGGACTTCAGAAGagct", SEQ2, SEQ3]
-    path = write_sequences([Sequence("seq$i", s) for (i, s) in enumerate(sequences)])
-    for options in ((;), (; bin_length=32, sa_freq=1), (; bin_length=4096, sa_freq=64))
-        result = makehmmerdb(path; options...)
-        @test isfile(result.binaryfile) && isfile(result.o)
-        db = HMMER.FMDatabase(read(result.binaryfile))
-        @test db.nblocks == 1 && db.residues == sum(length, sequences)
-        words = ["GATCTGATAAGT", "TGATAAGTCCCA", "AGTCCCAGGACT", "CAGGACTTCAGA", "AGGACTTCAGAA", "TGAATAGTCTAG", "ACGTACGTACGT", "A", "TT"]
-        HMMER.each_block(db) do block
-            for word in words
-                expected = [(i, first(r)) for (i, s) in enumerate(sequences) for r in findall(word, uppercase(s); overlap=true)]
-                @test exact_matches(db, block, word) == expected
-            end
-        end
-    end
-    @test_throws HMMERError makehmmerdb(data("20aa-alitest.fa"))
-    @test_throws ArgumentError makehmmerdb(path; bin_length=100)
-    @test_throws ArgumentError makehmmerdb(path; sa_freq=3)
-end
-
-@testset "searches in databases of makehmmerdb" begin
-    places(hits) = sort([(h.name, h.domains[1].alignment.seq_from, h.domains[1].alignment.seq_to) for h in hits])
-    hmm = HMMER.read_hmm(MADE1)
-    db = makehmmerdb(TARGET_FILE).binaryfile
-    @test places(search_dna(hmm, db)) == places(search_dna(hmm, TARGETS))
-    @test rows(nhmmer(MADE1, db; watson=true).tblout)[1][12] == "+"
-    @test_throws HMMERError nhmmer(MADE1, db; max=true)
-    # many blocks, which divide the sequences
-    db = makehmmerdb(TARGET_FILE; block_size=0.0005).binaryfile
-    @test HMMER.FMDatabase(read(db)).nblocks > 1
-    @test places(search_dna(hmm, db)) == places(search_dna(hmm, TARGETS))
-
-    # at both ends of sequences that are together in the database; HMMER 3.4 misses the last one
-    # in the reverse strand, since it takes its first residue as one of the next sequence
-    rng = HMMER.MersenneRNG(7)
-    consensus = random_dna(rng, 80)
-    hmm = HMMER.build(HMMER.MSA([consensus, consensus], ["a", "b"]; name="ends"))
-    for (strand, s) in (:watson => consensus, :crick => reverse_complement(consensus))
-        targets = [Sequence("s1", random_dna(rng, 400)), Sequence("s2", s * random_dna(rng, 300)),
-            Sequence("s3", random_dna(rng, 200) * s), Sequence("s4", random_dna(rng, 500))]
-        hits = search_dna(hmm, makehmmerdb(write_sequences(targets)).binaryfile; strand => true)
-        @test places(hits) == (strand === :watson ? [("s2", 1, 80), ("s3", 201, 280)] : [("s2", 80, 1), ("s3", 280, 201)])
     end
 end
 

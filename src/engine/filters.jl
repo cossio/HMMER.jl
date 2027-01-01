@@ -213,7 +213,7 @@ function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq
             end
             xE = Int(maximum(xEv))
             if xE >= threshold
-                add_windows!(windows, d, p.M, xE, i, L)
+                add_windows!(windows, d, p.M, xE, i)
                 fill!(dp, lowest)
                 continue
             end
@@ -256,11 +256,11 @@ function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq
 end
 
 "Add the nodes of row `i` with match score `xE` to `windows`, in the order in which HMMER does."
-function add_windows!(windows::Vector, d::Ptr{Int16}, M::Int, xE::Int, i::Int, L::Int)
+function add_windows!(windows::Vector, d::Ptr{Int16}, M::Int, xE::Int, i::Int)
     Q = nsegments(M, WORD_LANES)
     nodes = [k for k in 1:M if unsafe_load(d, 3 * WORD_LANES * ((k - 1) % Q) + (k - 1) ÷ Q + 1) == xE]
     for k in sort!(nodes; by=k -> striped_order(k, M, 8))
-        push!(windows, Window(i, 1, k, L))
+        push!(windows, Window(i, 1, k))
     end
 end
-add_windows!(::Nothing, d, M, xE, i, L) = nothing
+add_windows!(::Nothing, d, M, xE, i) = nothing

@@ -46,9 +46,8 @@ sequences, returns a vector of results, and `scan_dna(f, sequences, hmms; kws...
 `hmms` is a vector of [`ProfileHMM`](@ref)s or the path of a file. A large file is best prepared
 with [`hmmpress`](@ref) once.
 
-The options are those of [`search_dna`](@ref), except `Z`, `w_length`, `w_beta` and the ones for
-databases made by `makehmmerdb`; and `max` raises `F1` to 0.3. E-values are for the number of models and the length of the
-sequence.
+The options are those of [`search_dna`](@ref), except `Z`, `w_length` and `w_beta`; and `max`
+raises `F1` to 0.3. E-values are for the number of models and the length of the sequence.
 """
 scan_dna(sequence::Sequence, hmms; kws...) = only(scan_dna([sequence], hmms; kws...))
 function scan_dna(sequences, hmms; kws...)
@@ -58,12 +57,10 @@ function scan_dna(sequences, hmms; kws...)
 end
 function scan_dna(f, sequences, hmms; threads::Integer=Threads.nthreads(), kws...)
     for (name, _) in kws
-        name in (:Z, :w_length, :w_beta) || startswith(String(name), "seed_") || continue
-        throw(ArgumentError("unknown option for a scan of models: $name"))
+        name in (:Z, :w_length, :w_beta) && throw(ArgumentError("unknown option for a scan of models: $name"))
     end
-    DNAOptions(; kws...) # throws if they are not valid
-    db = open_dna_models(hmms, threads)
-    return scan_dna(f, sequences, db, DNAOptions(db; kws...), threads)
+    options = DNAOptions(true; kws...)
+    return scan_dna(f, sequences, open_dna_models(hmms, threads), options, threads)
 end
 
 model_alphabet(db::PressedDatabase) = db.abc

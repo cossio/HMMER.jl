@@ -569,21 +569,4 @@ end
     @test model.prefix[100] ≈ 1 && model.suffix[3] ≤ 1.0001
     @test all(>=(0), model.prefix) && all(>=(0), model.suffix)
     @test model.emissions ≈ hmm.match[:, 2:101] rtol = 1.0e-5
-    # the best that 10 more residues can add to a seed
-    seeds = HMMER.SeedModel(model.p, HMMER.SeedOptions(), 42)
-    best = [maximum(max.(0, model.p.logodds.msc[[1:4; 6:16], k])) for k in 1:100]
-    for k in 1:99, n in 1:10
-        @test seeds.after[n, k] ≈ sum(best[(k + 1):min(k + n, 100)])
-        @test seeds.before[n, k] ≈ sum(best[max(k - n + 1, 1):k])
-    end
-end
-
-@testset "suffix arrays" begin # from libdivsufsort, `sufcheck`
-    rng = HMMER.MersenneRNG(42)
-    for K in (2, 3, 5), n in (1, 2, 3, 10, 200), _ in 1:10
-        text = [HMMER.rand_roll(rng, K - 1) + 1 for _ in 1:n]
-        text[end] = 0
-        sa = HMMER.suffix_array!(Vector{Int32}(undef, n), text, K)
-        @test sa == sort(0:(n - 1); by=i -> text[(i + 1):end])
-    end
 end

@@ -14,13 +14,7 @@ struct Window
     from::Int                       # first residue
     length::Int
     k::Int
-    # only for windows found with an FM-index:
-    fm_from::Int                    # first residue, in the text of the index
-    segment::Int                    # segment of the index
-    complement::Bool
-    target_length::Int
 end
-Window(from, length, k, target_length) = Window(from, length, k, 0, 0, false, target_length)
 last_residue(w::Window) = w.from + w.length - 1
 
 "What the SSV filter needs of a model; a [`LongTargetProfile`](@ref) has all of it too."
@@ -157,7 +151,7 @@ function ssv_windows!(windows::Vector{Window}, model::Union{SSVModel,LongTargetP
                     n += 1
                 end
                 k += to - i
-                push!(windows, Window(from, k - start + 1, k, L))
+                push!(windows, Window(from, k - start + 1, k))
                 i = to
             end
             i += 1
@@ -184,30 +178,22 @@ end
 Widen windows by as much as the rest of the model may need, within a target of length `L`,
 and join consecutive ones if the overlap is more than `fraction` of the shorter one.
 """
-function extend_and_merge!(windows::Vector{Window}, model::LongTargetProfile, fraction::Float32)
+function extend_and_merge!(windows::Vector{Window}, model::LongTargetProfile, L::Int, fraction::Float32)
     isempty(windows) && return windows
     for (c, w) in enumerate(windows)
         before = model.max_length * (0.1 + model.prefix[w.k - w.length + 2])
         after = model.max_length * (0.1 + model.suffix[w.k + 1])
-        L = w.target_length
-        if w.complement
-            n = L - w.from + 1
-            first = trunc(Int, max(1, n - w.length - after))
-            last = trunc(Int, min(L, n + before))
-            first, last = L - last, L - first
-        else
-            first = trunc(Int, max(1, w.from - before))
-            last = trunc(Int, min(L, w.from + w.length + after))
-        end
-        windows[c] = Window(first, last - first + 1, w.k, w.fm_from - (w.from - first), w.segment, w.complement, L)
+        first = trunc(Int, max(1, w.from - before))
+        last = trunc(Int, min(L, w.from + w.length + after))
+        windows[c] = Window(first, last - first + 1, w.k)
     end
     kept = 1
     for c in 2:length(windows)
         a, b = windows[kept], windows[c]
         overlap = min(last_residue(a), last_residue(b)) - max(a.from, b.from) + 1
-        if a.complement == b.complement && a.segment == b.segment && Float32(overlap) / Float32(min(a.length, b.length)) > fraction
+        if Float32(overlap) / Float32(min(a.length, b.length)) > fraction
             first, last = min(a.from, b.from), max(last_residue(a), last_residue(b))
-            windows[kept] = Window(first, last - first + 1, a.k, a.fm_from - (a.from - first), a.segment, a.complement, a.target_length)
+            windows[kept] = Window(first, last - first + 1, a.k)
         else
             windows[kept += 1] = b
         end
@@ -222,12 +208,12 @@ function split_long!(windows::Vector{Window}, max_length::Int)
     while c <= length(windows)
         w = windows[c]
         if w.length > MAX_WINDOW
-            windows[c] = Window(w.from, MAX_WINDOW, w.k, w.target_length)
+            windows[c] = Window(w.from, MAX_WINDOW, w.k)
             from, rest = w.from, w.length
             while true
                 from += shift
                 rest -= shift
-                push!(windows, Window(from, min(MAX_WINDOW, rest), 0, w.target_length))
+                push!(windows, Window(from, min(MAX_WINDOW, rest), 0))
                 rest > MAX_WINDOW || break
             end
         end
@@ -265,7 +251,7 @@ end
 
 "Search the windows that the SSV filter found."
 function search_windows!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, windows::Vector{Window}, dsq::AbstractVector{UInt8}, origin::Origin, options::SearchOptions, counts::SearchCounts)
-    extend_and_merge!(windows, st.model, 0f0)
+    extend_and_merge!(windows, st.model, length(dsq), 0f0)
     for w in windows
         search_window!(hits, ws, st, view(dsq, (w.from):last_residue(w)), w.from, origin, options, counts)
     end
@@ -302,7 +288,7 @@ function search_window!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, d
         windows = empty!(st.gapped_windows)
         viterbi_score(p, lm, ws.words, x, L, Int(threshold), windows)
     end
-    extend_and_merge!(windows, model, 0.5f0)
+    extend_and_merge!(windows, model, L, 0.5f0)
     split_long!(windows, model.max_length)
     overlap = 0 # with the previous window, if that one passed
     for (c, w) in enumerate(windows)

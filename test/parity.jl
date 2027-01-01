@@ -353,15 +353,14 @@ end
     sequences = HMMER.read_sequences(difficult_sequences(data("MADE1.sto"), collect("ACGT"), 300))
     filter!(sq -> length(sq) > 0, sequences) # the program does not take empty ones
     open(io -> foreach(sq -> HMMER.write_fasta(io, sq), sequences), difficult, "w")
-    # A few long sequences, with copies of the model in both strands. None is at the end,
-    # because HMMER misses it there when it searches a database of makehmmerdb.
+    # a few long sequences, with copies of the model in both strands
     rng = HMMER.MersenneRNG(5)
     residues(n) = String(HMMER.textize(HMMER.DNA, HMMER.random_sequence!(Vector{UInt8}(undef, n), rng, fill(0.25f0, 4))))
     copies = [filter(isletter, String(sq)) for sq in HMMER.read_sequences(data("MADE1.sto"))]
     long = tmp("long.fa")
     open(long, "w") do io
         for i in 1:3
-            println(io, ">long$i the description\n", join(residues(20_000) * copies[HMMER.rand_roll(rng, length(copies)) + 1] for _ in 1:(4i)) * residues(500))
+            println(io, ">long$i the description\n", join(residues(20_000) * copies[HMMER.rand_roll(rng, length(copies)) + 1] for _ in 1:(4i)))
         end
     end
     for options in (
@@ -396,19 +395,6 @@ end
             @test same_output(found.o, tmp("output"))
             @test same_output(found.tblout, tmp("tblout"))
             @test same_output(found.dfamtblout, tmp("dfamtblout"))
-        end
-    end
-
-    # the C programs only make and read these databases on processors with SSE instructions
-    Sys.ARCH === :x86_64 && @testset "databases of makehmmerdb" begin
-        for (fasta, options) in (difficult => (;), long => (; bin_length=64, sa_freq=2), long => (; block_size=1))
-            flags = [x for (k, v) in pairs(options) for x in ("--$k", string(v))]
-            silently(`$(HMMER_jll.makehmmerdb()) $flags $fasta $(tmp("database"))`)
-            result = HMMER.makehmmerdb(fasta; options...)
-            @test read(result.binaryfile) == read(tmp("database"))
-        end
-        for options in ((;), (; seed_max_depth=12, seed_sc_thresh=12, seed_ssv_length=50), (; watson=true, F1=0.1), (; crick=true, seed_req_pos=4, seed_sc_density=0.5, seed_drop_lim=1, seed_drop_max_len=6, seed_consens_match=9))
-            compare_dna_search(model, tmp("database"); made_models=false, options...)
         end
     end
 end

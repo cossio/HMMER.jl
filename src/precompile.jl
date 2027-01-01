@@ -25,13 +25,8 @@
             write(query, ">query\n", dna, "\n")
             write(genome, ">genome\n", "GATTACACCTGA"^20, dna, "GATTACACCTGA"^20, "\n")
             found = nhmmer(query, genome)
-            database = makehmmerdb(genome).binaryfile
             pressed = hmmpress(found.hmmout)
-            outputs = [
-                values(pressed)..., values(nhmmscan(found.hmmout, genome))...,
-                values(nhmmer(found.hmmout, database))..., values(found)..., database,
-            ]
-            foreach(rm, filter(!isnothing, outputs))
+            foreach(rm, [values(pressed)..., values(nhmmscan(found.hmmout, genome))..., values(found)...])
             hmm = build(read_msa(msafile))
             search(hmm, [Sequence("a", "MKVLSPADKTNVKAAWGKVGAHAGEYGAEALERM")])
         end

@@ -44,8 +44,7 @@ end
     nhmmer(queryfile, seqdb; options...)
 
 Search the nucleic sequence database `seqdb` with each of the queries in `queryfile`, which can
-be nucleic profile HMMs, multiple alignments or sequences. `seqdb` is a file of sequences, or a
-database made by [`makehmmerdb`](@ref).
+be nucleic profile HMMs, multiple alignments or sequences.
 
 Returns a named tuple with the paths of the output files:
 - `o`: the main report, with alignments
@@ -77,9 +76,6 @@ What to report:
 How to search:
 - `max`, `F1=0.02`, `F2=3e-3`, `F3=3e-5`, `nobias`, `nonull2`, `seed=42`, `watson`, `crick`: see
   [`search_dna`](@ref)
-- `seed_max_depth=15`, `seed_sc_thresh=14`, `seed_sc_density=0.75`, `seed_drop_max_len=4`,
-  `seed_drop_lim=0.3`, `seed_req_pos=5`, `seed_consens_match=11`, `seed_ssv_length=100`: only
-  for databases made by [`makehmmerdb`](@ref); see [`search_dna`](@ref)
 - `cpu`: number of threads to use; by default, all the threads of the Julia session
 
 To get the hits as Julia objects, see [`search_dna`](@ref).
@@ -97,7 +93,6 @@ function nhmmer(
     queries = read_dna_queries(queryfile; qformat, qsingle_seqs, singlemx, abc)
     made_models = !(queries isa HMMReader)
     targets = dna_targets(seqdb; format=tformat)
-    DNAOptions(targets; search_options...)
     scoring = nothing
     function model(query)
         query isa ProfileHMM && return query
@@ -191,10 +186,9 @@ function nhmmscan(
 )
     text = text_options(; acc, noali, notextw, textw)
     DNAOptions(; Z, w_beta, w_length, options...) # throws if they are not valid
-    any(name -> startswith(String(name), "seed_"), keys(options)) && throw(ArgumentError("nhmmscan does not use seeds"))
     isfile(hmmdb) || fail("HMM file ", hmmdb, " not found")
     db = open_dna_models(PressedDatabase(hmmdb), 1)
-    search_options = DNAOptions(db; options...)
+    search_options = DNAOptions(true; options...)
     sequences = SequenceReader(seqfile; format=qformat, db.abc)
     paths = with_output_files(4) do files, io, tblout, dfamtblout, aliscoresout
         write_banner(io, "nhmmscan", "search DNA sequence(s) against a DNA profile database")
@@ -240,18 +234,7 @@ end
 "Write the options of [`search_dna`](@ref), those that are not the defaults, to the header of a report."
 function write_dna_settings(io::IO, options, abc)
     write_threshold_settings(io, "sequence", options; first_filter="SSV", thresholds=(nothing, DNA_THRESHOLDS[2:3]...))
-    real(name, default) = (x = given(options, name, default); isnothing(x) ? nothing : general_format(x, 6))
-    write_settings(io, 35, (
-        "input query is asserted as" => abc === DNA ? "DNA" : abc === RNA ? "RNA" : nothing,
-        "FM Seed length" => given(options, :seed_max_depth, 15),
-        "FM score threshold (bits)" => real(:seed_sc_thresh, 14),
-        "FM score density (bits/pos)" => real(:seed_sc_density, 0.75),
-        "FM max neg-growth length" => given(options, :seed_drop_max_len, 4),
-        "FM max run drop" => real(:seed_drop_lim, 0.3),
-        "FM req positive run length" => given(options, :seed_req_pos, 5),
-        "FM consec consensus match req" => given(options, :seed_consens_match, 11),
-        "FM len used for Vit window" => given(options, :seed_ssv_length, 100),
-    ))
+    write_settings(io, 35, ("input query is asserted as" => abc === DNA ? "DNA" : abc === RNA ? "RNA" : nothing,))
     flag(name, text="on") = isnothing(given(options, name, false)) ? nothing : text
     Z = given(options, :Z)
     write_settings(io, 35, (
@@ -267,38 +250,3 @@ write_window_settings(io::IO, w_beta, w_length) = write_settings(io, 35, (
     "window length beta value" => isnothing(w_beta) ? nothing : general_format(w_beta, 6),
     "window length " => w_length,
 ))
-
-"""
-    makehmmerdb(seqfile; informat=nothing, bin_length=256, sa_freq=8, block_size=50)
-
-Make a binary database from a file of DNA or RNA sequences, which [`nhmmer`](@ref) searches
-with an index instead of reading every residue. This loses a little sensitivity, and it is only
-faster for some models, mostly short ones. Compare both with yours.
-
-Returns a named tuple with the paths of the output files:
-- `binaryfile`: the database
-- `o`: summary of the options
-
-Keyword arguments mirror the command-line options of the `makehmmerdb` program:
-- `informat`: format of `seqfile`; by default it is detected
-- `bin_length`: residues between the counts stored in the index; a power of 2, from 32 to 4096
-- `sa_freq`: rate at which the suffix array is sampled, a power of 2. With lower ones, more
-  positions are stored, and the search is faster but takes more memory.
-- `block_size`: length of the blocks in which the sequences are divided, in millions of residues
-"""
-function makehmmerdb(seqfile; informat=nothing, bin_length::Integer=256, sa_freq::Integer=8, block_size::Real=50)
-    sequences = SequenceReader(seqfile; format=informat, abc=:guess)
-    isnucleic(sequences.abc) || fail("makehmmerdb only takes DNA or RNA sequences")
-    binaryfile, o = with_output_files(2) do files, db, io
-        write_banner(io, "makehmmerdb", "build a HMMER binary-formatted database from an input sequence file")
-        write_settings(io, 43, (
-            "input sequence file" => input_name(seqfile),
-            "output binary-formatted HMMER database" => files[1],
-            "bin_length" => bin_length,
-            "suffix array sample rate" => sa_freq,
-        ))
-        print(io, RULE, "\n\n")
-        write_fm_database(db, sequences; bin_length, sa_freq, block_size)
-    end
-    return (; binaryfile, o)
-end
