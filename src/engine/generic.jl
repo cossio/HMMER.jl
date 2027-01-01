@@ -1,6 +1,7 @@
-# Dynamic programming in log space, without vectors. It is slow, but has more range: it is
-# used by `align` for sequences where posterior decoding overflows, which happens when a
-# sequence with several copies of a domain is aligned to the model as if it had only one.
+# Dynamic programming in log space, without vectors. It is slow, but has more range and can align
+# to the whole model. It is used by `align` for sequences where posterior decoding overflows, which
+# happens when a sequence with several copies of a domain is aligned to the model as if it had only
+# one, and to simulate the distributions of scores.
 
 "Matrices indexed `[node + 1, residue + 1]`, and special states `[state, residue + 1]`."
 struct GenericMatrix
@@ -13,10 +14,10 @@ GenericMatrix(M::Int, L::Int) = GenericMatrix((fill(-Inf32, M + 1, L + 1) for _ 
 
 "Aligned to the model as a single domain; see [`align`](@ref)."
 function generic_trace(p::SearchProfile, dsq::Vector{UInt8})
-    lm = LengthModel(length(dsq), false)
     logodds = p.logodds
-    loop, move = log32(lm.loop), log32(lm.move)
-    fwd = generic_forward(logodds, dsq, loop, move)
+    xsc = SpecialScores(length(dsq); multihit=false)
+    loop, move = xsc.loop, xsc.move
+    fwd = generic_forward(logodds, dsq, xsc)
     bck = generic_backward(logodds, dsq, loop, move)
     pp = generic_decode(fwd, bck, loop, move)
     return generic_optimal_accuracy(logodds, pp)
@@ -24,34 +25,81 @@ end
 
 insertable(abc::Alphabet, x) = isresidue(abc, x) ? 0f0 : -Inf32
 
-function generic_forward(lo::LogOdds, dsq, loop, move)
-    M, L, t = lo.M, length(dsq), lo.tsc
-    f = GenericMatrix(M, L)
+"Scores of the special states, for sequences of length `L`, and whether alignments to the model are local."
+struct SpecialScores
+    loop::Float32     # N->N, J->J, C->C
+    move::Float32     # N->B, J->B, C->T
+    e_loop::Float32   # E->J
+    e_move::Float32   # E->C
+    islocal::Bool
+end
+
+function SpecialScores(L::Integer; islocal::Bool=true, multihit::Bool=true)
+    nj = multihit ? 1f0 : 0f0
+    move = (2f0 + nj) / (Float32(L) + 2f0 + nj)
+    e_loop, e_move = multihit ? (Float32(-LOG2), Float32(-LOG2)) : (-Inf32, 0f0)
+    return SpecialScores(log(Float64(1f0 - move)), log(Float64(move)), e_loop, e_move, islocal)
+end
+
+"Scores of a model with those of consecutive nodes together, `[node, transition or residue + 1]`."
+struct NodeScores
+    M::Int
+    abc::Alphabet
+    tsc::Matrix{Float32}
+    msc::Matrix{Float32}
+end
+NodeScores(lo::LogOdds) = NodeScores(lo.M, lo.abc, permutedims(lo.tsc), permutedims(lo.msc))
+
+generic_forward(lo::LogOdds, dsq, xsc::SpecialScores) =
+    fill_matrix!(fast_logsum, GenericMatrix(lo.M, length(dsq)), NodeScores(lo), dsq, xsc)
+
+"Without the special cases of `max`, which make it slower."
+fast_max(a::Float32, b::Float32) = ifelse(a > b, a, b)
+
+"""
+Fill the matrix of the Forward algorithm, if `plus` is a sum of probabilities, or of the Viterbi
+algorithm, if it is `fast_max`.
+"""
+function fill_matrix!(plus::F, f::GenericMatrix, scores::NodeScores, dsq, xsc::SpecialScores) where {F}
+    M, L = scores.M, length(dsq)
+    column(s) = view(scores.tsc, :, s + 1)
+    bm, mm, im, dm, md, dd, mi, ii = map(column, (T_BM, T_MM, T_IM, T_DM, T_MD, T_DD, T_MI, T_II))
+    loop, move = xsc.loop, xsc.move
+    exit = xsc.islocal ? 0f0 : -Inf32
     f.x[X_N, 1] = 0f0
     f.x[X_B, 1] = move
-    for i in 1:L
+    f.x[X_E, 1] = f.x[X_J, 1] = f.x[X_C, 1] = -Inf32
+    @inbounds for i in 1:L
         x = dsq[i]
         r, c = i, i + 1 # previous and current column
-        isc = insertable(lo.abc, x)
-        xE = -Inf32
+        isc = insertable(scores.abc, x)
+        xB = f.x[X_B, r]
+        msc = view(scores.msc, :, x + 1)
+        m0, i0, d0 = view(f.M, :, r), view(f.I, :, r), view(f.D, :, r)
+        m, ins, d = view(f.M, :, c), view(f.I, :, c), view(f.D, :, c)
+        @simd ivdep for k in 1:M
+            m[k + 1] = plus(plus(m0[k] + mm[k], i0[k] + im[k]), plus(xB + bm[k], d0[k] + dm[k])) + msc[k]
+        end
+        @simd ivdep for k in 2:M
+            ins[k] = plus(m0[k] + mi[k], i0[k] + ii[k]) + isc
+        end
+        xE, mk, dk = -Inf32, m[1], d[1]
         for k in 1:M
-            f.M[k + 1, c] = fast_logsum(
-                fast_logsum(f.M[k, r] + t[T_MM + 1, k], f.I[k, r] + t[T_IM + 1, k]),
-                fast_logsum(f.x[X_B, r] + t[T_BM + 1, k], f.D[k, r] + t[T_DM + 1, k]),
-            ) + lo.msc[x + 1, k]
-            if k < M
-                f.I[k + 1, c] = fast_logsum(f.M[k + 1, r] + t[T_MI + 1, k + 1], f.I[k + 1, r] + t[T_II + 1, k + 1]) + isc
-            end
-            f.D[k + 1, c] = fast_logsum(f.M[k, c] + t[T_MD + 1, k], f.D[k, c] + t[T_DD + 1, k])
-            xE = fast_logsum(fast_logsum(f.M[k + 1, c], f.D[k + 1, c]), xE)
+            dk = d[k + 1] = plus(mk + md[k], dk + dd[k])
+            mk = m[k + 1]
+            xE = k < M ? plus(plus(mk + exit, dk + exit), xE) : plus(plus(mk, dk), xE)
         end
         f.x[X_E, c] = xE
-        f.x[X_C, c] = fast_logsum(f.x[X_C, r] + loop, xE)
+        f.x[X_J, c] = plus(f.x[X_J, r] + loop, xE + xsc.e_loop)
+        f.x[X_C, c] = plus(f.x[X_C, r] + loop, xE + xsc.e_move)
         f.x[X_N, c] = f.x[X_N, r] + loop
-        f.x[X_B, c] = f.x[X_N, c] + move
+        f.x[X_B, c] = plus(f.x[X_N, c] + move, f.x[X_J, c] + move)
     end
     return f
 end
+
+"Score of a sequence, in nats, from the matrix of the Forward or Viterbi algorithm."
+generic_score(f::GenericMatrix, xsc::SpecialScores) = f.x[X_C, end] + xsc.move
 
 function generic_backward(lo::LogOdds, dsq, loop, move)
     M, L, t = lo.M, length(dsq), lo.tsc
@@ -197,4 +245,74 @@ function generic_optimal_accuracy(lo::LogOdds, pp::GenericMatrix)
         s0 = s1
     end
     return reverse_trace!(tr)
+end
+
+"The best score, in nats, of ungapped local alignments, of which a sequence has `nu` on average."
+function generic_msv_score(lo::LogOdds, dsq, nu::Float32)
+    M, L = lo.M, length(dsq)
+    loop = log32(Float32(L) / Float32(L + 3))
+    move = log32(3f0 / Float32(L + 3))
+    tbm = log32(2f0 / (Float32(M) * Float32(M + 1)))
+    tej = nu == 1 ? -Inf32 : log32((nu - 1f0) / nu)
+    tec = log32(1f0 / nu)
+    xN, xB, xJ, xC = 0f0, move, -Inf32, -Inf32
+    row = fill(-Inf32, M)
+    for x in dsq
+        xE = diagonal = -Inf32
+        @inbounds for k in 1:M
+            sc = lo.msc[x + 1, k] + max(diagonal, xB + tbm)
+            diagonal, row[k] = row[k], sc
+            xE = max(xE, sc)
+        end
+        xJ = max(xJ + loop, xE + tej)
+        xC = max(xC + loop, xE + tec)
+        xN += loop
+        xB = max(xN + move, xJ + move)
+    end
+    return xC + move
+end
+
+"""
+Number of match, insert and delete states in the best alignment of a sequence, from the matrix of
+the Viterbi algorithm.
+"""
+function viterbi_path_length(f::GenericMatrix, lo::LogOdds, dsq, xsc::SpecialScores)
+    M, t = lo.M, lo.tsc
+    same(a, b) = a == b || isfinite(a) && isfinite(b) && 2 * abs(Float64(a - b)) / abs(Float64(a + b)) <= 1f-5
+    n = k = 0
+    c = length(dsq) + 1
+    st = State.C
+    while st != State.N
+        if st == State.C || st == State.J
+            x, back = st == State.C ? (X_C, xsc.e_move) : (X_J, xsc.e_loop)
+            if c > 1 && same(f.x[x, c], f.x[x, c - 1] + xsc.loop)
+                c -= 1
+            else
+                same(f.x[x, c], f.x[X_E, c] + back) || error("the alignment can't be traced")
+                st = State.E
+            end
+        elseif st == State.E
+            k = xsc.islocal ? something(findlast(k -> same(f.x[X_E, c], f.M[k + 1, c]), 1:M)) : M
+            st = same(f.x[X_E, c], f.M[k + 1, c]) ? State.M : State.D
+        elseif st == State.B
+            st = same(f.x[X_B, c], f.x[X_N, c] + xsc.move) ? State.N : State.J
+        else
+            n += 1
+            if st == State.M
+                sc, msc = f.M[k + 1, c], lo.msc[dsq[c - 1] + 1, k]
+                st = same(sc, f.x[X_B, c - 1] + t[T_BM + 1, k] + msc) ? State.B :
+                    same(sc, f.M[k, c - 1] + t[T_MM + 1, k] + msc) ? State.M :
+                    same(sc, f.I[k, c - 1] + t[T_IM + 1, k] + msc) ? State.I : State.D
+                k -= 1
+                c -= 1
+            elseif st == State.D
+                st = same(f.D[k + 1, c], f.M[k, c] + t[T_MD + 1, k]) ? State.M : State.D
+                k -= 1
+            else # I
+                st = same(f.I[k + 1, c], f.M[k + 1, c - 1] + t[T_MI + 1, k + 1]) ? State.M : State.I
+                c -= 1
+            end
+        end
+    end
+    return n
 end

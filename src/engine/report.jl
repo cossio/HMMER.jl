@@ -419,7 +419,7 @@ function MSA(r::SearchResult; with_query::Bool=false, program=r.query isa Sequen
         push!(descs, string("[subseq from] ", isempty(h.desc) ? h.name : h.desc))
     end
     isempty(seqs) && return nothing
-    msa = align_traces(seqs, names, traces, r.counts.nodes, abc; all_consensus=true, haspp=[!(with_query && i == 1) for i in eachindex(seqs)])
+    msa = align_traces(seqs, names, traces, r.counts.nodes, abc; all_consensus=true, pp_from=with_query ? 2 : 1)
     all(isnothing, accs) || (msa.sqacc = accs)
     msa.sqdesc = descs
     msa.name, msa.acc, msa.desc = r.query.name, nonempty(r.query.acc), nonempty(r.query.desc)

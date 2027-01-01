@@ -43,20 +43,45 @@ function calibrate!(hmm::ProfileHMM, bg::Background; seed::Integer=42, EmL::Inte
                     EvL::Integer=200, EvN::Integer=200, EfL::Integer=100, EfN::Integer=200, Eft::Real=0.04)
     bg = copy(bg)
     rng = KnuthRNG(seed)
-    lambda = LOG2 + 1.44 / (hmm.M * mean_match_relative_entropy(hmm, bg))
-    with_flush_to_zero() do
-        p = SearchProfile(hmm, bg)
-        dpb, dpw, ox = UInt8[], Int16[], DPMatrix()
-        finite(sc, maxsc) = isinf(sc) && sc > 0 ? maxsc : sc
-        maxb = Float32((255 - BASE_B) / SCALE_B)
-        maxw = Float32((32767.0 - BASE_W) / SCALE_W)
-        msv = random_scores((lm, dsq, L) -> finite(msv_score(p, lm, dpb, dsq, L), maxb), rng, bg, EmL, EmN)
-        vit = random_scores((lm, dsq, L) -> finite(viterbi_score(p, lm, dpw, dsq, L), maxw), rng, bg, EvL, EvN)
-        fwd = random_scores((lm, dsq, L) -> forward!(ox, p, lm, dsq, L, Val(false)), rng, bg, EfL, EfN)
-        mu, glambda = gumbel_fit(fwd)
-        tailp = Float64(Eft)
-        tau = gumbel_invcdf(1.0 - tailp, mu, glambda) + log(tailp) / lambda
-        hmm.evparam = (gumbel_fit_mu(msv, lambda), lambda, gumbel_fit_mu(vit, lambda), lambda, tau, lambda)
-    end
+    lambda = calibrated_lambda(hmm, bg)
+    p = SearchProfile(hmm, bg)
+    msv_mu = calibrate_msv(rng, p, bg, EmL, EmN, lambda)
+    vit_mu = calibrate_viterbi(rng, p, bg, EvL, EvN, lambda)
+    tau = calibrate_forward(rng, p, bg, EfL, EfN, lambda, Eft)
+    hmm.evparam = (msv_mu, lambda, vit_mu, lambda, tau, lambda)
     return hmm
+end
+
+"Slope of the score distributions, corrected for edge effects."
+calibrated_lambda(hmm::ProfileHMM, bg::Background) = LOG2 + 1.44 / (hmm.M * mean_match_relative_entropy(hmm, bg))
+
+"Location of the distribution of MSV scores."
+function calibrate_msv(rng::EaselRNG, p::SearchProfile, bg::Background, L::Integer, N::Integer, lambda)
+    dp = UInt8[]
+    highest = Float32((255 - BASE_B) / SCALE_B)
+    scores = with_flush_to_zero() do
+        random_scores((lm, dsq, L) -> min(msv_score(p, lm, dp, dsq, L), highest), rng, bg, L, N)
+    end
+    return gumbel_fit_mu(scores, lambda)
+end
+
+"Location of the distribution of Viterbi scores."
+function calibrate_viterbi(rng::EaselRNG, p::SearchProfile, bg::Background, L::Integer, N::Integer, lambda)
+    dp = Int16[]
+    highest = Float32((32767.0 - BASE_W) / SCALE_W)
+    scores = with_flush_to_zero() do
+        random_scores((lm, dsq, L) -> min(viterbi_score(p, lm, dp, dsq, L), highest), rng, bg, L, N)
+    end
+    return gumbel_fit_mu(scores, lambda)
+end
+
+"Location of the exponential tail of the distribution of Forward scores, of mass `tailp`."
+function calibrate_forward(rng::EaselRNG, p::SearchProfile, bg::Background, L::Integer, N::Integer, lambda, tailp::Real)
+    ox = DPMatrix()
+    scores = with_flush_to_zero() do
+        random_scores((lm, dsq, L) -> forward!(ox, p, lm, dsq, L, Val(false)), rng, bg, L, N)
+    end
+    mu, glambda = gumbel_fit(scores)
+    tailp = Float64(tailp)
+    return gumbel_invcdf(1.0 - tailp, mu, glambda) + log(tailp) / lambda
 end
