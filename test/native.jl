@@ -313,3 +313,13 @@ end
     @test hmm.match[:, 2] ≈ HMMER.Background(hmm.abc).f atol = 1.0e-3
     @test_throws HMMER.HMMERError HMMER.mask(msa, [5:11])
 end
+
+@testset "saturated arithmetic" begin
+    for V in (HMMER.VecB, HMMER.VecS, HMMER.VecW)
+        T = eltype(V)
+        values = T == Int16 ? [typemin(T):Int16(997):typemax(T); Int16[-1, 0, 1, typemax(T)]] : typemin(T):typemax(T)
+        limited(x) = V(clamp(x, T))
+        @test all(HMMER.add_saturate(V(a), V(b)) === limited(Int(a) + Int(b)) for a in values, b in values)
+        @test all(HMMER.sub_saturate(V(a), V(b)) === limited(Int(a) - Int(b)) for a in values, b in values)
+    end
+end
