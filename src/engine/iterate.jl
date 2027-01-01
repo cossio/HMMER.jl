@@ -23,7 +23,7 @@ struct SearchRound
 end
 function Base.show(io::IO, r::SearchRound)
     print(io, "SearchRound(", r.iteration, ", ", r.targets, " significant targets, ", r.new_targets, " of them new")
-    print(io, r.converged ? ", converged)" : ")")
+    return print(io, r.converged ? ", converged)" : ")")
 end
 
 const DEFAULT_ROUND_INCE = 0.001 # inclusion threshold
@@ -54,29 +54,29 @@ end
 Call `f(round)` after each round.
 """
 function search_iteratively(
-    f, query::Sequence, sequences;
-    N::Integer=5, threads::Integer=Threads.nthreads(), incE=nothing, incT=nothing, incdomE=nothing, incdomT=nothing, kws...,
-)
+        f, query::Sequence, sequences;
+        N::Integer = 5, threads::Integer = Threads.nthreads(), incE = nothing, incT = nothing, incdomE = nothing, incdomT = nothing, kws...,
+    )
     forscores, kws = take_options(kws, SCORE_SYSTEM_OPTIONS)
     calibration, kws = take_options(kws, CALIBRATION_OPTIONS)
     formodel, kws = take_options(kws, MODEL_OPTIONS)
-    options = SearchOptions(; round_inclusion(; incE, incT, incdomE, incdomT)..., seed=get(calibration, :seed, 42), kws...)
+    options = SearchOptions(; round_inclusion(; incE, incT, incdomE, incdomT)..., seed = get(calibration, :seed, 42), kws...)
     options.cutoffs === :none || throw(ArgumentError("iterative searches do not take thresholds from models"))
     system = ScoreSystem(something(query.abc, AMINO); forscores...)
-    search_iteratively(f, query, sequences, system, BuildOptions(; columns=:hand, formodel..., calibration...), options, N, threads)
+    return search_iteratively(f, query, sequences, system, BuildOptions(; columns = :hand, formodel..., calibration...), options, N, threads)
 end
 
 "The thresholds of inclusion of an iterative search. The default ones are more strict than those of other searches."
-function round_inclusion(; incE=nothing, incT=nothing, incdomE=nothing, incdomT=nothing)
+function round_inclusion(; incE = nothing, incT = nothing, incdomE = nothing, incdomT = nothing)
     return (;
-        incE=isnothing(incT) ? something(incE, DEFAULT_ROUND_INCE) : incE, incT,
-        incdomE=isnothing(incdomT) ? something(incdomE, DEFAULT_ROUND_INCE) : incdomE, incdomT,
+        incE = isnothing(incT) ? something(incE, DEFAULT_ROUND_INCE) : incE, incT,
+        incdomE = isnothing(incdomT) ? something(incdomE, DEFAULT_ROUND_INCE) : incdomE, incdomT,
     )
 end
 
 function search_iteratively(
-    f, query::Sequence, sequences, system::ScoreSystem, model_options::BuildOptions, options::SearchOptions, N::Integer, threads::Integer,
-)
+        f, query::Sequence, sequences, system::ScoreSystem, model_options::BuildOptions, options::SearchOptions, N::Integer, threads::Integer,
+    )
     check_option(N > 0, :N, "positive")
     query = digitized(query, system.abc)
     hmm = build(query, system; model_options.calibration...)
@@ -98,7 +98,7 @@ end
 
 "Alignment of the query and the significant hits. Its reference annotation marks the model columns."
 function align_round(result::SearchResult, iteration::Int)
-    msa = digitize!(MSA(result; with_query=true, program="jackhmmer")::MSA, result.query.abc::Alphabet)
+    msa = digitize!(MSA(result; with_query = true, program = "jackhmmer")::MSA, result.query.abc::Alphabet)
     msa.name = string(msa.name, "-i", iteration)
     return msa
 end

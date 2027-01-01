@@ -22,33 +22,33 @@ Base.@kwdef mutable struct ProfileHMM
     match::Matrix{Float32} = zeros(Float32, abc.K, M + 1)
     insert::Matrix{Float32} = zeros(Float32, abc.K, M + 1)
     name::String = ""
-    acc::Union{String,Nothing} = nothing
-    desc::Union{String,Nothing} = nothing
+    acc::Union{String, Nothing} = nothing
+    desc::Union{String, Nothing} = nothing
     # one byte per match state
     rf::OptAnnotation = nothing
     mm::OptAnnotation = nothing
     consensus::OptAnnotation = nothing
     cs::OptAnnotation = nothing
-    map::Union{Vector{Int},Nothing} = nothing # alignment column of each match state
-    comlog::Union{String,Nothing} = nothing
-    date::Union{String,Nothing} = nothing
+    map::Union{Vector{Int}, Nothing} = nothing # alignment column of each match state
+    comlog::Union{String, Nothing} = nothing
+    date::Union{String, Nothing} = nothing
     nseq::Int = -1                            # -1 when unknown
     eff_nseq::Float32 = -1                    # -1 when unknown
     max_length::Int = -1                      # -1 when unknown
-    checksum::Union{UInt32,Nothing} = nothing
-    composition::Union{Vector{Float32},Nothing} = nothing
+    checksum::Union{UInt32, Nothing} = nothing
+    composition::Union{Vector{Float32}, Nothing} = nothing
     # MSV mu, lambda; Viterbi mu, lambda; Forward tau, lambda
-    evparam::Union{NTuple{6,Float32},Nothing} = nothing
+    evparam::Union{NTuple{6, Float32}, Nothing} = nothing
     # Pfam score thresholds, (per-sequence, per-domain)
-    ga::Union{NTuple{2,Float32},Nothing} = nothing
-    tc::Union{NTuple{2,Float32},Nothing} = nothing
-    nc::Union{NTuple{2,Float32},Nothing} = nothing
+    ga::Union{NTuple{2, Float32}, Nothing} = nothing
+    tc::Union{NTuple{2, Float32}, Nothing} = nothing
+    nc::Union{NTuple{2, Float32}, Nothing} = nothing
 end
 ProfileHMM(M::Integer, abc::Alphabet; fields...) = ProfileHMM(; M, abc, fields...)
 
 Base.length(hmm::ProfileHMM) = hmm.M
 function Base.show(io::IO, hmm::ProfileHMM)
-    print(io, "ProfileHMM(", repr(hmm.name), ", ", hmm.M, " match states, ", alphabet_name(hmm.abc), ")")
+    return print(io, "ProfileHMM(", repr(hmm.name), ", ", hmm.M, " match states, ", alphabet_name(hmm.abc), ")")
 end
 alphabet_name(abc::Alphabet) = abc.type === :amino ? "amino" : String(abc.type)
 
@@ -108,7 +108,7 @@ end
 Upper bound on the length of a sequence emitted by a nucleic model: all but a fraction
 `threshold` of emissions are at most this long.
 """
-function maximum_length(hmm::ProfileHMM, threshold::Float64=1e-7)
+function maximum_length(hmm::ProfileHMM, threshold::Float64 = 1.0e-7)
     M = hmm.M
     M == 1 && return 1
     t = hmm.transitions

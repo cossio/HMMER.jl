@@ -10,7 +10,7 @@ const HAS_GA, HAS_TC, HAS_NC = 1 << 10, 1 << 11, 1 << 12
 const HAS_SURFACE = 1 << 13
 const HAS_COMPOSITION, HAS_CHECKSUM, HAS_CONSENSUS, HAS_MM = 1 << 14, 1 << 15, 1 << 16, 1 << 17
 
-const UNSET = -99999f0 # E-value parameters and score thresholds
+const UNSET = -99999.0f0 # E-value parameters and score thresholds
 
 const ALPHABET_CODES = (RNA, DNA, AMINO)
 alphabet_code(abc::Alphabet) = Int32(findfirst(==(abc), ALPHABET_CODES)::Int)
@@ -35,7 +35,7 @@ score_cutoffs(hmm::ProfileHMM) = [x for c in (hmm.ga, hmm.tc, hmm.nc) for x in s
 
 Write a [`ProfileHMM`](@ref) in HMMER's binary format, or an older version of it, from `'a'`.
 """
-function write_binary_hmm(io::IO, hmm::ProfileHMM; version::Char='f')
+function write_binary_hmm(io::IO, hmm::ProfileHMM; version::Char = 'f')
     flag(x, bit) = isnothing(x) ? 0 : bit
     flags = flag(hmm.desc, HAS_DESC) | flag(hmm.rf, HAS_RF) | flag(hmm.cs, HAS_CS) | flag(hmm.evparam, HAS_EVPARAM) |
         flag(hmm.map, HAS_MAP) | flag(hmm.acc, HAS_ACC) | flag(hmm.ga, HAS_GA) | flag(hmm.tc, HAS_TC) | flag(hmm.nc, HAS_NC) |
@@ -72,7 +72,7 @@ function read_binary_hmm!(c::ByteCursor)
     version = binary_hmm_version(c.bytes, c.pos)
     isnothing(version) && fail("bad format in binary HMM file ", c.path, ": bad magic number at start of HMM")
     advance!(c, 4)
-    flags, M, code = read_value!(c, NTuple{3,Int32})
+    flags, M, code = read_value!(c, NTuple{3, Int32})
     abc = alphabet_from_code(code, c.path)
     1 <= M <= length(c.bytes) ÷ (8 * abc.K) || fail("bad format in binary HMM file ", c.path, ": invalid model length ", M)
     has(bit) = flags & bit != 0
@@ -103,13 +103,13 @@ function read_binary_hmm!(c::ByteCursor)
     checksum = read_value!(c, UInt32)
     has(HAS_CHECKSUM) && (hmm.checksum = checksum)
     if version >= 'b'
-        ev = read_value!(c, NTuple{6,Float32})
+        ev = read_value!(c, NTuple{6, Float32})
     else
-        lambda, mu, tau = read_value!(c, NTuple{3,Float32})
+        lambda, mu, tau = read_value!(c, NTuple{3, Float32})
         ev = (mu, lambda, mu, lambda, tau, lambda)
     end
     has(HAS_EVPARAM) && (hmm.evparam = ev)
-    cutoffs = read_value!(c, NTuple{6,Float32})
+    cutoffs = read_value!(c, NTuple{6, Float32})
     has(HAS_GA) && (hmm.ga = cutoffs[1:2])
     has(HAS_TC) && (hmm.tc = cutoffs[3:4])
     has(HAS_NC) && (hmm.nc = cutoffs[5:6])

@@ -81,6 +81,7 @@ function rand_roll(r::EaselRNG, n::Integer)
         u = rand_uint32(r) ÷ factor
         u < n && return Int(u)
     end
+    return
 end
 
 # 64-bit Mersenne Twister (Easel's `esl_rand64`), used only to subsample deep alignments.

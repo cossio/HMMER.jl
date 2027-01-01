@@ -18,7 +18,7 @@ const DATA = joinpath(@__DIR__, "data")
 data(name) = joinpath(DATA, "testsuite", name)
 tutorial(name) = joinpath(DATA, name)
 
-function write_file(text, suffix="")
+function write_file(text, suffix = "")
     path = tempname() * suffix
     write(path, text)
     return path
@@ -26,7 +26,7 @@ end
 write_sequences(sequences) = write_file(sprint(io -> foreach(sq -> HMMER.write_fasta(io, sq), sequences)), ".fa")
 contents(path) = read(path, String)
 "Fields of the rows of a table; the last is the description."
-table(path, ncols) = [split(line, ' '; limit=ncols, keepempty=false) for line in eachline(path) if !startswith(line, '#')]
+table(path, ncols) = [split(line, ' '; limit = ncols, keepempty = false) for line in eachline(path) if !startswith(line, '#')]
 tblout(result) = table(result.tblout, 19)
 domtblout(result) = table(result.domtblout, 23)
 "The row of a sequence in a Stockholm file that is not split in blocks."
@@ -37,7 +37,7 @@ const SEQ20 = "ACDEFGHIKLMNPQRSTVWY"
 const ALI20 = "# STOCKHOLM 1.0\nseq1 $SEQ20\nseq2 $SEQ20\nseq3 $SEQ20\n//\n"
 
 # a random sample of `n` sequences from a profile, without flanking residues; `hmmemit -p --unilocal -L 0`
-emit_fragments(rng, hmm, n) = HMMER.emit(rng, hmm, n; profile=true, mode=:unilocal, L=0)
+emit_fragments(rng, hmm, n) = HMMER.emit(rng, hmm, n; profile = true, mode = :unilocal, L = 0)
 
 @testset "exercise hmmalign" begin
     rng = HMMER.MersenneRNG(42)
@@ -45,13 +45,13 @@ emit_fragments(rng, hmm, n) = HMMER.emit(rng, hmm, n; profile=true, mode=:uniloc
     seqs = write_sequences(emit_fragments(rng, HMMER.read_hmm(path), 10))
     stockholm = contents(hmmalign(path, seqs).o)
     @test startswith(stockholm, "# STOCKHOLM 1.0\n")
-    @test contents(hmmalign(path, seqs; informat="fasta").o) == stockholm
-    @test count(==('>'), contents(hmmalign(path, seqs; outformat="a2m").o)) == 10
-    @test contents(hmmalign(path, seqs; amino=true).o) == stockholm
-    @test_throws HMMERError hmmalign(path, seqs; dna=true)
-    @test count(r"^[^#\s/]"m, contents(hmmalign(path, seqs; mapali=data("Caudal_act.sto"), outformat="pfam").o)) ==
+    @test contents(hmmalign(path, seqs; informat = "fasta").o) == stockholm
+    @test count(==('>'), contents(hmmalign(path, seqs; outformat = "a2m").o)) == 10
+    @test contents(hmmalign(path, seqs; amino = true).o) == stockholm
+    @test_throws HMMERError hmmalign(path, seqs; dna = true)
+    @test count(r"^[^#\s/]"m, contents(hmmalign(path, seqs; mapali = data("Caudal_act.sto"), outformat = "pfam").o)) ==
         10 + HMMER.nseq(HMMER.read_msa(data("Caudal_act.sto")))
-    trimmed = HMMER.read_sequences(hmmalign(path, seqs; trim=true).o)
+    trimmed = HMMER.read_sequences(hmmalign(path, seqs; trim = true).o)
     @test all(length.(trimmed) .<= length.(HMMER.read_sequences(seqs)))
 end
 
@@ -61,28 +61,28 @@ end
     @test name(result) == "test"
     @test occursin(r"^1 +test +\d+ +20 +20 "m, contents(result.o))
     @test startswith(contents(result.O), "# STOCKHOLM 1.0\n")
-    @test name(hmmbuild(data("20aa.sto"); n="foo")) == "foo"
+    @test name(hmmbuild(data("20aa.sto"); n = "foo")) == "foo"
     for (option, abc) in ((:amino, HMMER.AMINO), (:dna, HMMER.DNA), (:rna, HMMER.RNA))
         hmm = HMMER.read_hmm(hmmbuild(data("M1.sto"); option => true).hmmout)
         @test (hmm.M, hmm.abc) == (1, abc)
     end
-    fast = (; EmL=10, EvL=10, EfL=10)
+    fast = (; EmL = 10, EvL = 10, EfL = 10)
     for options in (
-        (; fast=true), (; hand=true), (; symfrac=1.0), (; fragthresh=0.4), (; wpb=true), (; wgsc=true), (; wblosum=true),
-        (; wnone=true), (; wblosum=true, wid=0.5), (; eent=true), (; eclust=true), (; enone=true), (; eset=1.0),
-        (; eent=true, ere=0.55), (; eent=true, esigma=44.0), (; eclust=true, eid=0.6), (; pnone=true), (; plaplace=true),
-        (; EmL=100), (; EmN=250), (; EvL=100), (; EvN=250), (; EfL=100), (; EfN=250), (; Eft=0.045),
-        (; informat="stockholm"), (; seed=42),
-    )
+            (; fast = true), (; hand = true), (; symfrac = 1.0), (; fragthresh = 0.4), (; wpb = true), (; wgsc = true), (; wblosum = true),
+            (; wnone = true), (; wblosum = true, wid = 0.5), (; eent = true), (; eclust = true), (; enone = true), (; eset = 1.0),
+            (; eent = true, ere = 0.55), (; eent = true, esigma = 44.0), (; eclust = true, eid = 0.6), (; pnone = true), (; plaplace = true),
+            (; EmL = 100), (; EmN = 250), (; EvL = 100), (; EvN = 250), (; EfL = 100), (; EfN = 250), (; Eft = 0.045),
+            (; informat = "stockholm"), (; seed = 42),
+        )
         @test name(hmmbuild(data("20aa.sto"); fast..., options...)) == "test"
     end
     for options in (
-        (; fast=true, hand=true), (; wpb=true, wnone=true), (; eent=true, eset=1.0), (; pnone=true, plaplace=true),
-        (; wid=0.5), (; eid=0.5), (; hand=true, symfrac=0.1), (; symfrac=2), (; EmN=0), (; Eft=1), (; popen=0.5), (; seed=-1),
-    )
+            (; fast = true, hand = true), (; wpb = true, wnone = true), (; eent = true, eset = 1.0), (; pnone = true, plaplace = true),
+            (; wid = 0.5), (; eid = 0.5), (; hand = true, symfrac = 0.1), (; symfrac = 2), (; EmN = 0), (; Eft = 1), (; popen = 0.5), (; seed = -1),
+        )
         @test_throws ArgumentError hmmbuild(data("20aa.sto"); options...)
     end
-    @test_throws MethodError hmmbuild(data("20aa.sto"); nonsense=true)
+    @test_throws MethodError hmmbuild(data("20aa.sto"); nonsense = true)
 end
 
 @testset "exercise hmmsearch" begin
@@ -91,11 +91,11 @@ end
     db = write_sequences(sequences)
     hmmfile = data("globins4.hmm")
     exercises = (
-        (;), (; acc=true), (; noali=true), (; notextw=true), (; textw=256),
-        (; E=0.01), (; T=20), (; domE=0.01), (; domT=20),
-        (; incE=0.01), (; incT=20), (; incdomE=0.01), (; incdomT=20),
-        (; max=true), (; F1=0.03), (; F2=0.002), (; F3=0.0002), (; nobias=true), (; nonull2=true),
-        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; tformat="fasta"), (; cpu=0), (; cpu=2),
+        (;), (; acc = true), (; noali = true), (; notextw = true), (; textw = 256),
+        (; E = 0.01), (; T = 20), (; domE = 0.01), (; domT = 20),
+        (; incE = 0.01), (; incT = 20), (; incdomE = 0.01), (; incdomT = 20),
+        (; max = true), (; F1 = 0.03), (; F2 = 0.002), (; F3 = 0.0002), (; nobias = true), (; nonull2 = true),
+        (; Z = 45_000_000), (; domZ = 45_000_000), (; seed = 42), (; tformat = "fasta"), (; cpu = 0), (; cpu = 2),
     )
     for kws in exercises
         result = hmmsearch(hmmfile, db; kws...)
@@ -118,30 +118,30 @@ end
     query = tutorial("HBB_HUMAN")
     db = write_sequences([text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 100)) for i in 1:2])
     both = (
-        (;), (; acc=true), (; noali=true), (; notextw=true), (; textw=256),
-        (; popen=0.4), (; pextend=0.6), (; mxfile=data("formats.BLOSUM62")),
-        (; E=0.01), (; T=20), (; domE=0.01), (; domT=20), (; incE=0.01), (; incT=20), (; incdomE=0.01), (; incdomT=20),
-        (; max=true), (; F1=0.03), (; F2=0.002), (; F3=0.0002), (; nobias=true), (; nonull2=true),
-        (; EmL=100), (; EmN=250), (; EvL=100), (; EvN=250), (; EfL=100), (; EfN=250), (; Eft=0.045),
-        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; qformat="fasta"), (; tformat="fasta"),
+        (;), (; acc = true), (; noali = true), (; notextw = true), (; textw = 256),
+        (; popen = 0.4), (; pextend = 0.6), (; mxfile = data("formats.BLOSUM62")),
+        (; E = 0.01), (; T = 20), (; domE = 0.01), (; domT = 20), (; incE = 0.01), (; incT = 20), (; incdomE = 0.01), (; incdomT = 20),
+        (; max = true), (; F1 = 0.03), (; F2 = 0.002), (; F3 = 0.0002), (; nobias = true), (; nonull2 = true),
+        (; EmL = 100), (; EmN = 250), (; EvL = 100), (; EvN = 250), (; EfL = 100), (; EfN = 250), (; Eft = 0.045),
+        (; Z = 45_000_000), (; domZ = 45_000_000), (; seed = 42), (; qformat = "fasta"), (; tformat = "fasta"),
     )
-    for (program, exercises) in (phmmer => both, jackhmmer => (both..., (; N=2))), kws in exercises
-        result = program(query, db; EmL=10, EvL=10, EfL=10, kws...)
+    for (program, exercises) in (phmmer => both, jackhmmer => (both..., (; N = 2))), kws in exercises
+        result = program(query, db; EmL = 10, EvL = 10, EfL = 10, kws...)
         @test occursin(r"^Target sequences: +2 +\(200 residues searched\)$"m, contents(result.o))
         @test endswith(contents(result.o), "//\n[ok]\n") || endswith(contents(result.o), r"//\n# .*\n\[ok\]\n")
         @test all(isfile, result)
     end
     prefix = tempname()
-    jackhmmer(query, db; EmL=10, EvL=10, EfL=10, chkhmm=prefix, chkali=prefix)
+    jackhmmer(query, db; EmL = 10, EvL = 10, EfL = 10, chkhmm = prefix, chkali = prefix)
     @test HMMER.read_hmm("$prefix-1.hmm").M == length(only(HMMER.read_sequences(query))) == HMMER.read_msa("$prefix-1.sto").alen
     for program in (phmmer, jackhmmer), kws in (
-        (; E=1, T=1), (; incE=1, incT=1), (; max=true, F1=0.1), (; mx="BLOSUM62", mxfile=data("formats.BLOSUM62")),
-        (; popen=0.5), (; textw=10), (; cut_ga=true), (; hand=true),
-    )
-        @test_throws Union{ArgumentError,MethodError} program(query, db; kws...)
+                (; E = 1, T = 1), (; incE = 1, incT = 1), (; max = true, F1 = 0.1), (; mx = "BLOSUM62", mxfile = data("formats.BLOSUM62")),
+                (; popen = 0.5), (; textw = 10), (; cut_ga = true), (; hand = true),
+            )
+        @test_throws Union{ArgumentError, MethodError} program(query, db; kws...)
     end
-    @test_throws ArgumentError jackhmmer(query, db; N=0)
-    @test_throws HMMERError phmmer(query, db; mx="BLOSUM1")
+    @test_throws ArgumentError jackhmmer(query, db; N = 0)
+    @test_throws HMMERError phmmer(query, db; mx = "BLOSUM1")
     @test_throws HMMERError phmmer(query, tempname())
 end
 
@@ -155,18 +155,20 @@ end
 @testset "exercise hmmscan" begin
     minifam = pressed(hmmbuild(data("minifam")).hmmout)
     nmodels = length(HMMER.read_hmms(minifam))
-    query = write_file("""
+    query = write_file(
+        """
         >HBB_HUMAN Human beta hemoglobin.
         VHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKV
         KAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGK
         EFTPPVQAAYQKVVAGVANALAHKYH
-        """)
+        """
+    )
     exercises = (
-        (;), (; acc=true), (; noali=true), (; notextw=true), (; textw=120),
-        (; E=0.01), (; T=20), (; domE=0.01), (; domT=20),
-        (; incE=0.01), (; incT=20), (; incdomE=0.01), (; incdomT=20), (; cut_ga=true), (; cut_nc=true), (; cut_tc=true),
-        (; max=true), (; F1=0.03), (; F2=0.002), (; F3=0.0002), (; nobias=true), (; nonull2=true),
-        (; Z=45_000_000), (; domZ=45_000_000), (; seed=42), (; qformat="fasta"), (; cpu=2),
+        (;), (; acc = true), (; noali = true), (; notextw = true), (; textw = 120),
+        (; E = 0.01), (; T = 20), (; domE = 0.01), (; domT = 20),
+        (; incE = 0.01), (; incT = 20), (; incdomE = 0.01), (; incdomT = 20), (; cut_ga = true), (; cut_nc = true), (; cut_tc = true),
+        (; max = true), (; F1 = 0.03), (; F2 = 0.002), (; F3 = 0.0002), (; nobias = true), (; nonull2 = true),
+        (; Z = 45_000_000), (; domZ = 45_000_000), (; seed = 42), (; qformat = "fasta"), (; cpu = 2),
     )
     for kws in exercises
         result = hmmscan(minifam, query; kws...)
@@ -185,22 +187,22 @@ end
         isnothing(key) || @test HMMER.read_hmm(hmmfetch(minifam, key).o).name == hmm.name
     end
     keys = write_file("# some models\n$(hmms[3].name) and a comment\n\n$(hmms[2].name)\n")
-    @test [hmm.name for hmm in HMMER.read_hmms(hmmfetch(minifam, keys; f=true).o)] == [hmms[2].name, hmms[3].name]
+    @test [hmm.name for hmm in HMMER.read_hmms(hmmfetch(minifam, keys; f = true).o)] == [hmms[2].name, hmms[3].name]
     mktempdir() do dir
         cd(dir) do
-            @test hmmfetch(minifam, "Caudal_act"; O=true).o == "Caudal_act"
+            @test hmmfetch(minifam, "Caudal_act"; O = true).o == "Caudal_act"
             @test HMMER.read_hmm("Caudal_act").name == "Caudal_act"
         end
     end
-    @test_throws ArgumentError hmmfetch(minifam, "Caudal_act"; f=true, O=true)
+    @test_throws ArgumentError hmmfetch(minifam, "Caudal_act"; f = true, O = true)
 
     # with an index, models come in the order of the keys
-    @test hmmfetch(minifam; index=true).ssi == minifam * ".ssi"
-    @test_throws HMMERError hmmfetch(minifam; index=true)
+    @test hmmfetch(minifam; index = true).ssi == minifam * ".ssi"
+    @test_throws HMMERError hmmfetch(minifam; index = true)
     for hmm in hmms, key in (hmm.name, hmm.acc)
         isnothing(key) || @test HMMER.read_hmm(hmmfetch(minifam, key).o).name == hmm.name
     end
-    @test [hmm.name for hmm in HMMER.read_hmms(hmmfetch(minifam, keys; f=true).o)] == [hmms[3].name, hmms[2].name]
+    @test [hmm.name for hmm in HMMER.read_hmms(hmmfetch(minifam, keys; f = true).o)] == [hmms[3].name, hmms[2].name]
     @test_throws HMMERError hmmfetch(minifam, "nonexistent")
 end
 
@@ -208,15 +210,15 @@ end
     path = data("Caudal_act.hmm")
     emitted(; kws...) = HMMER.read_sequences(hmmemit(path; kws...).o)
     @test only(emitted()).name == "Caudal_act-sample1"
-    @test length(only(emitted(; c=true))) == HMMER.read_hmm(path).M
-    @test length(emitted(; N=10)) == 10
-    for options in ((;), (; L=50), (; var"local"=true), (; unilocal=true), (; glocal=true), (; uniglocal=true))
-        @test length(emitted(; p=true, options...)) == 1
+    @test length(only(emitted(; c = true))) == HMMER.read_hmm(path).M
+    @test length(emitted(; N = 10)) == 10
+    for options in ((;), (; L = 50), (; var"local" = true), (; unilocal = true), (; glocal = true), (; uniglocal = true))
+        @test length(emitted(; p = true, options...)) == 1
     end
-    @test HMMER.nseq(HMMER.read_msa(hmmemit(path; a=true, N=5).o)) == 5
-    residues(seed) = String.(emitted(; seed, N=4))
+    @test HMMER.nseq(HMMER.read_msa(hmmemit(path; a = true, N = 5).o)) == 5
+    residues(seed) = String.(emitted(; seed, N = 4))
     @test residues(3) == residues(3) != residues(4)
-    for options in ((; a=true, p=true), (; c=true, N=2), (; L=50), (; minl=0.5), (; C=true, minu=2), (; N=0))
+    for options in ((; a = true, p = true), (; c = true, N = 2), (; L = 50), (; minl = 0.5), (; C = true, minu = 2), (; N = 0))
         @test_throws ArgumentError hmmemit(path; options...)
     end
 end
@@ -226,27 +228,27 @@ end
     hmm = HMMER.read_hmm(path)
     @test only(table(hmmstat(path).o, 10))[[1, 2, 6]] == ["1", "Caudal_act", string(hmm.M)]
     @test count(r"^\d+:"m, contents(hmmlogo(path).o)) == 2 * hmm.M
-    @test count(r"^\d+:"m, contents(hmmlogo(path; no_indel=true, height_score=true).o)) == hmm.M
-    @test_throws ArgumentError hmmlogo(path; height_score=true, height_relent_all=true)
+    @test count(r"^\d+:"m, contents(hmmlogo(path; no_indel = true, height_score = true).o)) == hmm.M
+    @test_throws ArgumentError hmmlogo(path; height_score = true, height_relent_all = true)
     for format in ("3/a", "3/b", "3/c", "3/d", "3/e", "3/f")
-        converted = hmmconvert(path; outfmt=format).o
+        converted = hmmconvert(path; outfmt = format).o
         @test startswith(contents(converted), "HMMER$format [")
         @test HMMER.read_hmm(converted).match ≈ hmm.match atol = 1.0e-5
     end
-    h2 = hmmconvert(path; var"2"=true).o
+    h2 = hmmconvert(path; var"2" = true).o
     @test startswith(contents(h2), "HMMER2.0  [")
     @test HMMER.read_hmm(h2).match ≈ hmm.match rtol = 1.0e-2
-    @test_throws HMMERError hmmconvert(path; outfmt="3/z")
-    @test_throws ArgumentError hmmconvert(path; a=true, var"2"=true)
+    @test_throws HMMERError hmmconvert(path; outfmt = "3/z")
+    @test_throws ArgumentError hmmconvert(path; a = true, var"2" = true)
 end
 
 @testset "exercise hmmsim" begin
     path = data("Caudal_act.hmm")
     for options in (
-        (;), (; a=true), (; v=true), (; fwd=true, tmin=0.02, tmax=0.5, tpoints=3), (; hyb=true), (; msv=true, nu=3.0),
-        (; fast=true), (; fwd=true, fast=true, sw=true), (; ls=true), (; s=true, bgflat=true), (; bgcomp=true), (; x_no_lengthmodel=true),
-    )
-        result = hmmsim(path; N=100, L=50, EmN=50, EvN=50, EfN=50, seed=1, options...)
+            (;), (; a = true), (; v = true), (; fwd = true, tmin = 0.02, tmax = 0.5, tpoints = 3), (; hyb = true), (; msv = true, nu = 3.0),
+            (; fast = true), (; fwd = true, fast = true, sw = true), (; ls = true), (; s = true, bgflat = true), (; bgcomp = true), (; x_no_lengthmodel = true),
+        )
+        result = hmmsim(path; N = 100, L = 50, EmN = 50, EvN = 50, EfN = 50, seed = 1, options...)
         rows = filter(row -> row[1] == "Caudal_act", table(result.o, 20))
         @test length(rows) == (haskey(options, :tpoints) ? 3 : 1)
         @test count(r"^-?\d+\.\d+$"m, contents(result.o)) == (haskey(options, :v) ? 100 : 0)
@@ -257,9 +259,9 @@ end
         @test haskey(result, :afile) == haskey(options, :a)
     end
     for options in (
-        (; fs=true, ls=true), (; vit=true, fwd=true), (; nu=3.0), (; fast=true, ls=true), (; fast=true, hyb=true), (; a=true, fwd=true),
-        (; N=5), (; L=0), (; tmin=0.5), (; msv=true, nu=0.5), (; bgflat=true, bgcomp=true),
-    )
+            (; fs = true, ls = true), (; vit = true, fwd = true), (; nu = 3.0), (; fast = true, ls = true), (; fast = true, hyb = true), (; a = true, fwd = true),
+            (; N = 5), (; L = 0), (; tmin = 0.5), (; msv = true, nu = 0.5), (; bgflat = true, bgcomp = true),
+        )
         @test_throws ArgumentError hmmsim(path; options...)
     end
 end
@@ -267,16 +269,16 @@ end
 @testset "exercise alimask" begin # not in the original
     path = data("Caudal_act.sto")
     mask(result) = HMMER.read_msa(result.postmsafile).mm
-    @test findall(==(UInt8('m')), mask(alimask(path; alirange="3-5,8-9"))) == [3, 4, 5, 8, 9]
-    again = alimask(alimask(path; alirange="3-5").postmsafile; alirange="8-9", appendmask=true)
+    @test findall(==(UInt8('m')), mask(alimask(path; alirange = "3-5,8-9"))) == [3, 4, 5, 8, 9]
+    again = alimask(alimask(path; alirange = "3-5").postmsafile; alirange = "8-9", appendmask = true)
     @test findall(==(UInt8('m')), mask(again)) == [3, 4, 5, 8, 9]
-    masked = alimask(path; modelrange="10-20").postmsafile
+    masked = alimask(path; modelrange = "10-20").postmsafile
     hmm = HMMER.read_hmm(hmmbuild(masked).hmmout)
     @test findall(==(UInt8('m')), hmm.mm) == 10:20
-    @test keys(alimask(path; model2ali="10-20")) == keys(alimask(path; ali2model="10-20")) == (:o,)
+    @test keys(alimask(path; model2ali = "10-20")) == keys(alimask(path; ali2model = "10-20")) == (:o,)
     @test_throws ArgumentError alimask(path)
-    @test_throws ArgumentError alimask(path; alirange="3-5", modelrange="3-5")
-    @test_throws HMMERError alimask(path; alirange="3-500000")
+    @test_throws ArgumentError alimask(path; alirange = "3-5", modelrange = "3-5")
+    @test_throws HMMERError alimask(path; alirange = "3-500000")
 end
 
 @testset "exercise h39: a model with one node" begin
@@ -311,10 +313,12 @@ end
     rng = HMMER.MersenneRNG(42)
     hmmfile = data("Caudal_act.hmm")
     hmm = HMMER.read_hmm(hmmfile)
-    db = write_sequences([
-        emit_fragments(rng, hmm, 10);
-        [text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 200)) for i in 1:100]
-    ])
+    db = write_sequences(
+        [
+            emit_fragments(rng, hmm, 10);
+            [text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 200)) for i in 1:100]
+        ]
+    )
     results = [hmmsearch(hmmfile, db; cpu) for cpu in (0, 0, 2)]
     for field in (:o, :A, :tblout, :domtblout)
         @test allequal(without_comments(r[field]) for r in results)
@@ -330,25 +334,29 @@ end
     logodds = HMMER.LogOdds(hmm, HMMER.Background(hmm.abc))
     lm = HMMER.LengthModel(400, true)
     db = write_sequences([text_sequence("s$i", hmm.abc, first(emit_profile(rng, hmm, logodds, lm))) for i in 1:50])
-    @test without_comments(hmmsearch(hmmfile, db; seed=2).o) != without_comments(hmmsearch(hmmfile, db; seed=3).o)
+    @test without_comments(hmmsearch(hmmfile, db; seed = 2).o) != without_comments(hmmsearch(hmmfile, db; seed = 3).o)
 end
 
 @testset "i3: reproducible searches with sequences" begin
-    query = write_file(""">LAR_DROME/418-503 P16621.2
+    query = write_file(
+        """>LAR_DROME/418-503 P16621.2
         SAPRNVQVRTLSSSTMVITWEPPETPNGQVTGYKVYYTTNSNQPEASWNSQMVDNSELTT
         VSELTPHAIYTVRVQAYTSMGAGPMS
-        """)
+        """
+    )
     # a fragment whose domains are hard to resolve
-    target = write_file(""">sp|Q3UH53|SDK1_MOUSE/1564-1772 Protein sidekick-1 OS=Mus musculus OX=10090 GN=Sdk1 PE=1 SV=1
+    target = write_file(
+        """>sp|Q3UH53|SDK1_MOUSE/1564-1772 Protein sidekick-1 OS=Mus musculus OX=10090 GN=Sdk1 PE=1 SV=1
         PGSVSATPHTTSSVLIQWQPPRDESLNGLLQGYRIYYRELESETGMSPEPKTLKSPSALR
         AELTAQSSFKTVNSSSSLTTYELTHLKKYRRYEVIMTAYNIIGESPASVPVEVFVGEAAP
         AMAPQNVQVTPLTASQLEVTWDPPPPESQNGNIQGYKVYYWEADSRNETEKMKVLFLPEP
         VVKIKDLTSHTKYLISISAFNAAGDGPKS
-        """)
+        """
+    )
     for program in (phmmer, jackhmmer)
         output(; options...) = without_comments(program(query, target; options...).o)
         @test output() == output()
-        @test output(; seed=1) != output(; seed=2)
+        @test output(; seed = 1) != output(; seed = 2)
     end
 end
 
@@ -370,10 +378,10 @@ end
     aa20, globins4, fn3 = data("20aa.sto"), tutorial("globins4.sto"), tutorial("fn3.sto")
     @test names(aa20) == ["test"]                 # from the alignment
     @test names(globins4) == ["globins4"]         # from the file
-    @test names(fn3; n="myname") == ["myname"]    # as asked
+    @test names(fn3; n = "myname") == ["myname"]    # as asked
     together(files...) = write_file(join(contents.(files)))
     @test names(together(aa20, fn3)) == ["test", "fn3"]
-    @test_throws HMMERError hmmbuild(together(aa20, fn3); n="myname")
+    @test_throws HMMERError hmmbuild(together(aa20, fn3); n = "myname")
     @test_throws HMMERError hmmbuild(together(aa20, globins4))
     @test_throws HMMERError hmmbuild(together(globins4, aa20))
 end
@@ -383,23 +391,25 @@ end
     uppercased(sequences) = [(sq.name, uppercase(String(sq))) for sq in sequences]
     original = sequences(data("Caudal_act.sto"))
     others = [Sequence("foo.$i", String(sq)) for (i, sq) in enumerate(original)]
-    path = hmmalign(data("Caudal_act.hmm"), write_sequences(others); mapali=data("Caudal_act.sto")).o
+    path = hmmalign(data("Caudal_act.hmm"), write_sequences(others); mapali = data("Caudal_act.sto")).o
     @test uppercased(sequences(path)) == uppercased([original; others])
 end
 
 @testset "i7: fragments" begin
     a, b, gap = SEQ20[1:10], SEQ20[11:20], "-"^10
     rows = [a * gap^3, gap * b * gap^2, gap^2 * a * gap, gap^3 * b]
-    msafile = write_file("""
+    msafile = write_file(
+        """
         # STOCKHOLM 1.0
         #=GF ID test
         $(join(["seq$i $row" for (i, row) in enumerate(rows)], "\n"))
         //
-        """)
+        """
+    )
     result = hmmbuild(msafile)
     @test occursin(r"^1 +test +4 +40 +40 "m, contents(result.o))
     @test [aligned(result.O, "seq$i") for i in 1:4] == replace.(rows, '-' => '~')
-    @test_throws HMMERError hmmbuild(msafile; fragthresh=0.0) # no consensus columns
+    @test_throws HMMERError hmmbuild(msafile; fragthresh = 0.0) # no consensus columns
 end
 
 @testset "i8: nonresidues" begin
@@ -412,23 +422,28 @@ end
 end
 
 @testset "i9: optional annotation" begin
-    hmmfile = hmmbuild(write_file("""
-        # STOCKHOLM 1.0
-        #=GF ID ali1
-        #=GF AC XX01234.5
-        #=GF DE A test description
-        seq1 $SEQ20
-        seq2 $SEQ20
-        seq3 $SEQ20
-        //
-        # STOCKHOLM 1.0
-        #=GF ID ali2
-        seq1 $SEQ20
-        seq2 $SEQ20
-        seq3 $SEQ20
-        //
-        """)).hmmout
-    db = write_file("""
+    hmmfile = hmmbuild(
+        write_file(
+            """
+            # STOCKHOLM 1.0
+            #=GF ID ali1
+            #=GF AC XX01234.5
+            #=GF DE A test description
+            seq1 $SEQ20
+            seq2 $SEQ20
+            seq3 $SEQ20
+            //
+            # STOCKHOLM 1.0
+            #=GF ID ali2
+            seq1 $SEQ20
+            seq2 $SEQ20
+            seq3 $SEQ20
+            //
+            """
+        )
+    ).hmmout
+    db = write_file(
+        """
         ID   test1   STANDARD;  PRT;  20 AA.
         AC   AC00001;
         DE   Sequence description
@@ -439,7 +454,8 @@ end
         SQ   SEQUENCE   20 AA; 99999 MW;  FFFFFFFFFFFFFFFF CRC64;
              $SEQ20
         //
-        """)
+        """
+    )
     result = hmmsearch(hmmfile, db)
     for (rows, query) in ((domtblout(result), [4, 5]), (tblout(result), [3, 4]))
         @test length(rows) == 4
@@ -477,11 +493,12 @@ end
     report = Regex("^Pressed and indexed $nmodels HMMs", "m")
     @test occursin(report, contents(hmmpress(minifam).o))
     @test_throws r"SSI index.+already exists" hmmpress(minifam)
-    @test occursin(report, contents(hmmpress(minifam; f=true).o))
+    @test occursin(report, contents(hmmpress(minifam; f = true).o))
 end
 
 @testset "i11: changes to the alignment" begin
-    msafile = write_file("""
+    msafile = write_file(
+        """
         # STOCKHOLM 1.0
         s1 ACDEFG.HIK.LMNPQRSTVWY
         s2 ACDEFG.HIK.LMNPQRSTVWY
@@ -492,13 +509,14 @@ end
         s7 ACDEF-aHIK.LMNPQRSTVWY
         s8 ACDEFG.HIKa.MNPQRSTVWY
         //
-        """)
+        """
+    )
     result = hmmbuild(msafile)
     @test match(r"processed alignment resaved to:\s+(\S+)", contents(result.o))[1] == result.O
     @test aligned(result.O, "s6") == "~~~~~GHIKLM~~~~~~~~~" # marked as a fragment
     @test aligned(result.O, "s7") == "ACDEFAHIKLMNPQRSTVWY" # no D->I transition
     @test aligned(result.O, "s8") == "ACDEFGHIKAMNPQRSTVWY" # no I->D transition
-    path = hmmalign(result.hmmout, write_file(">test\nCDEFGHIKLMNPQRSTVW\n"); mapali=msafile).o
+    path = hmmalign(result.hmmout, write_file(">test\nCDEFGHIKLMNPQRSTVW\n"); mapali = msafile).o
     @test aligned(path, "test") == "-CDEFG.HIK.LMNPQRSTVW-"
 end
 
@@ -522,7 +540,7 @@ end
         alignment = esl_reformat("fasta", hmmalign(hmmfile, fasta).o).o
         @test residues(alignment) == residues(fasta)
         # ... or, for that of the hits of a search, the parts in the table of domains
-        result = HMMER.search(hmm, fasta; E=0.01, domE=0.01)
+        result = HMMER.search(hmm, fasta; E = 0.01, domE = 0.01)
         rows = table(write_file(sprint(HMMER.write_domain_table, result)), 23)
         bounds = [(row[1], parse(Int, row[18]):parse(Int, row[19])) for row in rows]
         sequence = Dict(sq.name => String(sq) for sq in sequences)
@@ -535,7 +553,8 @@ end
 end
 
 @testset "i14: consensus sequences" begin
-    msafile = write_file("""
+    msafile = write_file(
+        """
         # STOCKHOLM 1.0
         seq0    ACDEFHIKLMNPQRST
         seq1    ACDEFHIKLMNPQRSK
@@ -548,13 +567,14 @@ end
         seq8    ACAAAAI-----AACC
         seq9    AAAAAA------AAAA
         //
-        """)
-    for (symfrac, minl, minu, expected) in (
-        (0.0, 0.0, 0.0, "ACDEFAIKLMNPQRSA"), (0.0, 0.0, 1.0, "AcdefaIKLMNPqrsa"), (0.0, 1.0, 1.0, "AxxxxxIKLMNPxxxx"),
-        (0.0, 0.5, 0.8, "ACDefxIKLMNPxxxx"), (0.6, 0.5, 0.8, "ACDefxIKLMxxxx"),
+        """
     )
-        hmmfile = hmmbuild(msafile; wnone=true, pnone=true, symfrac).hmmout
-        @test readlines(hmmemit(hmmfile; C=true, minl, minu).o)[2] == expected
+    for (symfrac, minl, minu, expected) in (
+            (0.0, 0.0, 0.0, "ACDEFAIKLMNPQRSA"), (0.0, 0.0, 1.0, "AcdefaIKLMNPqrsa"), (0.0, 1.0, 1.0, "AxxxxxIKLMNPxxxx"),
+            (0.0, 0.5, 0.8, "ACDefxIKLMNPxxxx"), (0.6, 0.5, 0.8, "ACDefxIKLMxxxx"),
+        )
+        hmmfile = hmmbuild(msafile; wnone = true, pnone = true, symfrac).hmmout
+        @test readlines(hmmemit(hmmfile; C = true, minl, minu).o)[2] == expected
     end
 end
 
@@ -567,16 +587,20 @@ end
 end
 
 @testset "i16: fragments with only insertions" begin
-    result = hmmbuild(write_file("""
-        # STOCKHOLM 1.0
-        #=GF ID test
-        #=GC RF  xxx...x
-        seq1     ACD...E
-        seq2     FGH...I
-        seq3     KLM...N
-        seqx     ---pqr-
-        //
-        """); hand=true)
+    result = hmmbuild(
+        write_file(
+            """
+            # STOCKHOLM 1.0
+            #=GF ID test
+            #=GC RF  xxx...x
+            seq1     ACD...E
+            seq2     FGH...I
+            seq3     KLM...N
+            seqx     ---pqr-
+            //
+            """
+        ); hand = true
+    )
     @test aligned(result.O, "seqx") == "~~~pqr~"
 end
 
@@ -587,7 +611,7 @@ with_stdin(f, path) = open(io -> redirect_stdin(f, io), path)
     msafile = write_file(contents(data("minifam")))
     without_date(path) = filter(!startswith("DATE"), readlines(path))
     expected = hmmbuild(msafile)
-    for result in (with_stdin(() -> hmmbuild("-"; informat="stockholm"), msafile), open(hmmbuild, msafile))
+    for result in (with_stdin(() -> hmmbuild("-"; informat = "stockholm"), msafile), open(hmmbuild, msafile))
         @test without_date(result.hmmout) == without_date(expected.hmmout)
         @test without_comments(result.o) == without_comments(expected.o)
         @test occursin(r"^# input alignment file: +-$"m, contents(result.o))
@@ -604,13 +628,15 @@ with_stdin(f, path) = open(io -> redirect_stdin(f, io), path)
     @test contents(with_stdin(() -> hmmfetch("-", "Caudal_act"), hmms).o) == fetched
     @test contents(open(io -> hmmfetch(io, "Caudal_act"), hmms).o) == fetched
     # searches
-    same(a, b; fields=(:o, :tblout, :domtblout)) = all(f -> without_comments(a[f]) == without_comments(b[f]), fields)
+    same(a, b; fields = (:o, :tblout, :domtblout)) = all(f -> without_comments(a[f]) == without_comments(b[f]), fields)
     hmm = HMMER.read_hmm(hmmfile)
     rng = HMMER.MersenneRNG(42)
-    db = write_sequences([
-        emit_fragments(rng, hmm, 10);
-        [text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 400)) for i in 1:100]
-    ])
+    db = write_sequences(
+        [
+            emit_fragments(rng, hmm, 10);
+            [text_sequence("random$i", HMMER.AMINO, random_residues(rng, HMMER.AMINO, 400)) for i in 1:100]
+        ]
+    )
     found = hmmsearch(hmmfile, db)
     @test !isempty(tblout(found))
     @test same(with_stdin(() -> hmmsearch("-", db), hmmfile), found)
@@ -626,25 +652,25 @@ with_stdin(f, path) = open(io -> redirect_stdin(f, io), path)
     @test same(open(io -> hmmscan(hmmdb, io), seqs), found)
     @test_throws r"hmmscan cannot read" with_stdin(() -> hmmscan("-", seqs), hmmdb)
     # queries that are sequences
-    records = split(contents(seqs), r"^(?=>)"m; keepempty=false)
+    records = split(contents(seqs), r"^(?=>)"m; keepempty = false)
     query, queries = write_file(records[1]), write_file(join(records[2:3]))
     expected = without_comments(phmmer(query, seqs).o)
     @test without_comments(with_stdin(() -> phmmer("-", seqs), query).o) == expected
     @test without_comments(with_stdin(() -> phmmer(query, "-"), seqs).o) == expected
     @test without_comments(with_stdin(() -> phmmer(queries, "-"), seqs).o) == without_comments(phmmer(queries, seqs).o) # not in HMMER
     @test_throws HMMERError phmmer("-", "-")
-    expected = without_comments(jackhmmer(query, seqs; enone=true, N=2).o)
-    @test without_comments(with_stdin(() -> jackhmmer("-", seqs; enone=true, N=2), query).o) == expected
-    @test_throws HMMERError jackhmmer(query, "-"; enone=true, N=2)
+    expected = without_comments(jackhmmer(query, seqs; enone = true, N = 2).o)
+    @test without_comments(with_stdin(() -> jackhmmer("-", seqs; enone = true, N = 2), query).o) == expected
+    @test_throws HMMERError jackhmmer(query, "-"; enone = true, N = 2)
     # without a name in the alignment, the model needs one
     @test_throws HMMERError hmmbuild(IOBuffer(ALI20))
-    @test HMMER.read_hmm(hmmbuild(IOBuffer(ALI20); n="foo").hmmout).name == "foo"
+    @test HMMER.read_hmm(hmmbuild(IOBuffer(ALI20); n = "foo").hmmout).name == "foo"
 end
 
 @testset "missing data next to deletions" begin # not in the original; HMMER 3.4 gives this
     rows = ["~-DEFGHIK.LMNPQRSTVW-~", "~~-EFGHIK.LMNPQRSTVW~~", "ACDEFGHIK.LMNPQRSTVWYA", "ACDEFGHIKaLMNPQRSTVWYA"]
     lines = join(["seq$i $row" for (i, row) in enumerate(rows)], "\n")
-    result = hmmbuild(write_file("# STOCKHOLM 1.0\n#=GF ID test\n$lines\n//\n"); amino=true)
+    result = hmmbuild(write_file("# STOCKHOLM 1.0\n#=GF ID test\n$lines\n//\n"); amino = true)
     @test [aligned(result.O, "seq$i") for i in 1:4] == rows
 end
 
@@ -656,7 +682,7 @@ end
     end
     queries = write_file(">query\n$SEQ20\n"^2)
     for (suffix, format) in (("fa", "fasta"), ("afa", "afa"), ("sto", "stockholm"))
-        output = contents(phmmer(queries, data("20aa-alitest.$suffix"); tformat=format).o)
+        output = contents(phmmer(queries, data("20aa-alitest.$suffix"); tformat = format).o)
         @test [m[1] for m in eachmatch(r"Domain search space  \(domZ\): +(\d+)", output)] == ["4", "4"]
     end
     for (suffix, format) in (("fa", "fasta"), ("afa", "afa"), ("sto", "stockholm"))
@@ -666,7 +692,8 @@ end
 end
 
 @testset "i23: gaps in FASTA files" begin
-    db = write_file("""
+    db = write_file(
+        """
         >badness
         -MIKQVRPTSPGRRAQTYLKTGN----ESTK---SSRSVRKKLASAVGR-SAGRISVQCR
         WRGAKKRYRIIDFKR-SKYGIEGTIEQIEYDPNRSCDIALVLYVDGERRYILSPIGLKVG
@@ -675,6 +702,7 @@ end
         PLAGSYSR-RVGR-QPVDKWGNLAKGGKTRR-RKHTDKFIVKSRRS-AK-----------
         -------MKQIKLNSVNYKKISLIKIGMSQQFADDSRVVPYT------------------
         -----------GL-----RLVN-AE----DKA---------LFDV---------------
-        """)
+        """
+    )
     @test_throws HMMERError hmmsearch(data("Caudal_act.hmm"), db)
 end

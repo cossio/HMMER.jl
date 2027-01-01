@@ -25,7 +25,7 @@ function next_state(rng::EaselRNG, hmm::ProfileHMM, st::UInt8, k::Int)
 end
 
 "Sample a path through the whole model. Returns the residues, and adds the path to `tr`, if given."
-function emit_core(rng::EaselRNG, hmm::ProfileHMM, tr::Union{Trace,Nothing}=nothing)
+function emit_core(rng::EaselRNG, hmm::ProfileHMM, tr::Union{Trace, Nothing} = nothing)
     dsq = sizehint!(UInt8[], hmm.M)
     isnothing(tr) || append_state!(tr, State.B, 0, 0)
     st, k = State.B, 0
@@ -44,7 +44,7 @@ end
 "How a search profile is aligned to sequences."
 function profile_mode(mode::Symbol)
     check_choice(mode, :mode, (:local, :unilocal, :glocal, :uniglocal))
-    return (islocal=mode in (:local, :unilocal), multihit=mode in (:local, :glocal))
+    return (islocal = mode in (:local, :unilocal), multihit = mode in (:local, :glocal))
 end
 
 """
@@ -57,9 +57,9 @@ function profile_emitter(hmm::ProfileHMM, mode::Symbol, L::Integer)
     bg = Background(hmm.abc)
     # as in C HMMER, probabilities go through logarithms in single precision
     unlog(p::Float32) = Float32(exp(Float64(Float32(log(Float64(p))))))
-    nj = multihit ? 1f0 : 0f0
-    move = (2f0 + nj) / (Float32(L) + 2f0 + nj)
-    flank = [unlog(1f0 - move), unlog(move)]
+    nj = multihit ? 1.0f0 : 0.0f0
+    move = (2.0f0 + nj) / (Float32(L) + 2.0f0 + nj)
+    flank = [unlog(1.0f0 - move), unlog(move)]
     tsc = LogOdds(hmm, bg).tsc
     entry = Float32[exp(Float64(tsc[T_BM + 1, k])) * (M - k + 1) for k in 1:M]
     return function (rng::EaselRNG)
@@ -105,11 +105,11 @@ or `:uniglocal`, and `L` is the length of sequence for which the profile is conf
 
 `seed` makes the result reproducible; 0 picks an arbitrary one.
 """
-emit(hmm::ProfileHMM, n::Integer=1; seed::Integer=0, kws...) = emit(KnuthRNG(seed), hmm, n; kws...)
+emit(hmm::ProfileHMM, n::Integer = 1; seed::Integer = 0, kws...) = emit(KnuthRNG(seed), hmm, n; kws...)
 emit(rng::EaselRNG, hmm::ProfileHMM, n::Integer; kws...) = collect(Sequence, emitted(rng, hmm, n; kws...))
 
 "The sequences of [`emit`](@ref), sampled one by one."
-function emitted(rng::EaselRNG, hmm::ProfileHMM, n::Integer; profile::Bool=false, mode::Symbol=:local, L::Integer=400)
+function emitted(rng::EaselRNG, hmm::ProfileHMM, n::Integer; profile::Bool = false, mode::Symbol = :local, L::Integer = 400)
     sample = profile ? profile_emitter(hmm, mode, L) : rng -> emit_core(rng, hmm)
     return (Sequence(sample_name(hmm, i), sample(rng), hmm.abc) for i in 1:n)
 end
@@ -119,12 +119,12 @@ end
 
 Sample `n` sequences from a profile HMM, aligned to it. See also [`emit`](@ref).
 """
-emit_alignment(hmm::ProfileHMM, n::Integer; seed::Integer=0) = emit_alignment(KnuthRNG(seed), hmm, n)
+emit_alignment(hmm::ProfileHMM, n::Integer; seed::Integer = 0) = emit_alignment(KnuthRNG(seed), hmm, n)
 function emit_alignment(rng::EaselRNG, hmm::ProfileHMM, n::Integer)
     traces = [sizehint!(Trace(), hmm.M + 2) for _ in 1:n]
     sequences = [emit_core(rng, hmm, tr) for tr in traces]
     names = [sample_name(hmm, i) for i in 1:n]
-    msa = align_traces(sequences, names, traces, hmm.M, hmm.abc; all_consensus=true)
+    msa = align_traces(sequences, names, traces, hmm.M, hmm.abc; all_consensus = true)
     return annotate_mask!(msa, hmm)
 end
 
@@ -135,7 +135,7 @@ The most probable residue of each match state of a profile HMM. They are in uppe
 probability is at least `minu`, and in lower case otherwise; those with a probability below `minl`
 and masked positions are `x` for proteins, `n` for nucleic acids.
 """
-function consensus(hmm::ProfileHMM; minl::Real=0.0, minu::Real=0.0)
+function consensus(hmm::ProfileHMM; minl::Real = 0.0, minu::Real = 0.0)
     unknown = lowerbyte(symbol(hmm.abc, unknowncode(hmm.abc)))
     residues = map(1:hmm.M) do k
         p, x = findmax(view(hmm.match, :, k + 1))

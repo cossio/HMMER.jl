@@ -4,7 +4,7 @@
     rows = ["MKVLSPADKTNVKAAWGKVGAHAGEYGAEALERM", "MKHLTPEEKSAVTALWGKV--NVDEVGGEALGRL", "MKVLSEGEWQLVLHVWAKVEADVAGHGQDILIRL"]
     @compile_workload begin
         mktempdir() do dir
-            msa = MSA(rows, ["a", "b", "c"]; name="precompile")
+            msa = MSA(rows, ["a", "b", "c"]; name = "precompile")
             msafile, fasta = joinpath(dir, "msa.sto"), joinpath(dir, "sequences.fa")
             write_msa(msafile, msa, "stockholm")
             open(fasta, "w") do io
@@ -17,7 +17,7 @@
                 values(pressed)..., values(hmmscan(built.hmmout, fasta))...,
                 values(built)..., values(hmmsearch(built.hmmout, fasta))..., hmmfetch(built.hmmout, "precompile").o,
                 hmmalign(built.hmmout, fasta).o,
-                values(phmmer(fasta, fasta))..., values(jackhmmer(fasta, fasta; N=2))..., esl_reformat("afa", msafile).o, esl_reformat("fasta", msafile).o,
+                values(phmmer(fasta, fasta))..., values(jackhmmer(fasta, fasta; N = 2))..., esl_reformat("afa", msafile).o, esl_reformat("fasta", msafile).o,
             ]
             foreach(rm, outputs)
 

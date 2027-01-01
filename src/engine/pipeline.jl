@@ -7,14 +7,14 @@ function fast_logsum(a::Float32, b::Float32)
     hi, lo = a > b ? (a, b) : (b, a)
     # not true either if both are -Inf, as the difference is NaN
     hi - lo < 15.7f0 || return hi
-    return hi + @inbounds LOGSUM_TABLE[unsafe_trunc(Int, (hi - lo) * 1000f0) + 1]
+    return hi + @inbounds LOGSUM_TABLE[unsafe_trunc(Int, (hi - lo) * 1000.0f0) + 1]
 end
 
 const DEFAULT_E = 10.0      # thresholds to report, for targets and domains
 const DEFAULT_INCE = 0.01   # thresholds to include
 const MSV_THRESHOLD = 0.02
-const VITERBI_THRESHOLD = 1e-3
-const FORWARD_THRESHOLD = 1e-5
+const VITERBI_THRESHOLD = 1.0e-3
+const FORWARD_THRESHOLD = 1.0e-5
 const MAX_TARGET_LENGTH = 100_000
 
 """
@@ -27,16 +27,16 @@ set of thresholds of the models to use instead: `:ga`, `:nc`, `:tc` or `:none`. 
 """
 struct SearchOptions
     E::Float64
-    T::Union{Float64,Nothing}
+    T::Union{Float64, Nothing}
     domE::Float64
-    domT::Union{Float64,Nothing}
+    domT::Union{Float64, Nothing}
     incE::Float64
-    incT::Union{Float64,Nothing}
+    incT::Union{Float64, Nothing}
     incdomE::Float64
-    incdomT::Union{Float64,Nothing}
+    incdomT::Union{Float64, Nothing}
     cutoffs::Symbol
-    Z::Union{Float64,Nothing}
-    domZ::Union{Float64,Nothing}
+    Z::Union{Float64, Nothing}
+    domZ::Union{Float64, Nothing}
     # P-values to pass the filters
     F1::Float64
     F2::Float64
@@ -47,10 +47,10 @@ struct SearchOptions
 end
 
 function SearchOptions(;
-    E=nothing, T=nothing, domE=nothing, domT=nothing, incE=nothing, incT=nothing, incdomE=nothing, incdomT=nothing,
-    cut_ga::Bool=false, cut_nc::Bool=false, cut_tc::Bool=false, Z=nothing, domZ=nothing,
-    max::Bool=false, F1=nothing, F2=nothing, F3=nothing, nobias::Bool=false, nonull2::Bool=false, seed::Integer=42,
-)
+        E = nothing, T = nothing, domE = nothing, domT = nothing, incE = nothing, incT = nothing, incdomE = nothing, incdomT = nothing,
+        cut_ga::Bool = false, cut_nc::Bool = false, cut_tc::Bool = false, Z = nothing, domZ = nothing,
+        max::Bool = false, F1 = nothing, F2 = nothing, F3 = nothing, nobias::Bool = false, nonull2::Bool = false, seed::Integer = 42,
+    )
     for thresholds in ((; E, T), (; domE, domT), (; incE, incT), (; incdomE, incdomT))
         exclusive(; thresholds..., cut_ga, cut_nc, cut_tc)
     end
@@ -71,7 +71,7 @@ end
 
 "The thresholds of a model that `options` ask for: scores of the target and of each domain."
 function model_cutoffs(hmm::ProfileHMM, options::SearchOptions)
-    cutoffs = getfield(hmm, options.cutoffs)::Union{NTuple{2,Float32},Nothing}
+    cutoffs = getfield(hmm, options.cutoffs)::Union{NTuple{2, Float32}, Nothing}
     isnothing(cutoffs) && fail(uppercase(String(options.cutoffs)), " bit thresholds unavailable on model ", hmm.name)
     return cutoffs
 end
@@ -184,7 +184,7 @@ function compare_rest!(ws::Workspace, p::SearchProfile, bg::Background, lm::Leng
     isempty(domains) && return nothing
 
     log_omega = log(Float64(bg.omega))
-    correction(total::Float32) = options.null2 ? fast_logsum(0f0, Float32(log_omega + total)) : 0f0
+    correction(total::Float32) = options.null2 ? fast_logsum(0.0f0, Float32(log_omega + total)) : 0.0f0
     log_pvalue(score::Float32) = Float64(exp_logsurv(score, Float64(fwd_tau), Float64(fwd_lambda)))
     flank = log(Float64(Float32(L) / Float32(L + 3))) # cost of each residue outside domains
 
@@ -193,10 +193,10 @@ function compare_rest!(ws::Workspace, p::SearchProfile, bg::Background, lm::Leng
     raw = bits(fwd_sc - null_sc)
     score = bits(fwd_sc - (null_sc + seq_bias))
     # or of its good domains together, if better
-    total = correct = 0f0
+    total = correct = 0.0f0
     covered = 0
     for d in domains
-        if d.envelope_score - (options.null2 ? d.correction : 0f0) > 0
+        if d.envelope_score - (options.null2 ? d.correction : 0.0f0) > 0
             total += d.envelope_score
             covered += d.env_to - d.env_from + 1
             correct += d.correction
@@ -224,8 +224,8 @@ function compare_rest!(ws::Workspace, p::SearchProfile, bg::Background, lm::Leng
     end
     passed = !isnothing(target_cutoff) # the thresholds of the model, if they are used
     return Hit(;
-        index, sq.name, sq.acc, sq.desc, score, bias=raw - score, log_pvalue=lnp, best_domain=best, expected_domains=found.expected,
-        found.nregions, found.nclustered, found.noverlaps, found.nenvelopes, domains, reported=passed, included=passed,
+        index, sq.name, sq.acc, sq.desc, score, bias = raw - score, log_pvalue = lnp, best_domain = best, expected_domains = found.expected,
+        found.nregions, found.nclustered, found.noverlaps, found.nenvelopes, domains, reported = passed, included = passed,
     )
 end
 
@@ -241,7 +241,7 @@ If the targets are sequences, `MSA(result)` aligns the significant hits to the m
 [`write_results`](@ref), [`write_target_table`](@ref), [`write_domain_table`](@ref) and
 [`write_pfam_table`](@ref) to print the result as the HMMER programs do.
 """
-struct SearchResult{Q<:Union{ProfileHMM,Sequence}} <: AbstractVector{Hit}
+struct SearchResult{Q <: Union{ProfileHMM, Sequence}} <: AbstractVector{Hit}
     query::Q
     scan::Bool                  # whether the targets are models
     hits::Vector{Hit}           # reported ones
@@ -256,7 +256,7 @@ struct SearchResult{Q<:Union{ProfileHMM,Sequence}} <: AbstractVector{Hit}
     cpu_seconds::Float64
     elapsed_seconds::Float64
     # in an iterative search, the names of the targets that were included in the previous round
-    previous::Union{Set{String},Nothing}
+    previous::Union{Set{String}, Nothing}
 end
 Base.size(r::SearchResult) = size(r.hits)
 Base.getindex(r::SearchResult, i::Int) = r.hits[i]
@@ -278,14 +278,14 @@ function evalue(log_pvalue::Float64, n::Float64)
 end
 
 # HMMER sorts by score if that is how hits are included, and by P-value otherwise
-sort_key(x::Union{Hit,Domain}, o::SearchOptions) = isnothing(o.incT) && o.cutoffs === :none ? -x.log_pvalue : Float64(x.score)
+sort_key(x::Union{Hit, Domain}, o::SearchOptions) = isnothing(o.incT) && o.cutoffs === :none ? -x.log_pvalue : Float64(x.score)
 
-function SearchResult(query, hits::Vector{Hit}, counts::SearchCounts, options::SearchOptions, cpu_seconds, elapsed_seconds; scan::Bool=false, previous=nothing)
+function SearchResult(query, hits::Vector{Hit}, counts::SearchCounts, options::SearchOptions, cpu_seconds, elapsed_seconds; scan::Bool = false, previous = nothing)
     Z = something(options.Z, Float64(scan ? counts.models : counts.sequences))
     hits = filter(h -> may_report(h.score, h.log_pvalue, h.index, options), hits)
-    name_width = maximum(h -> ncodeunits(h.name), hits; init=0)
-    acc_width = maximum(h -> ncodeunits(h.acc), hits; init=0)
-    shown_width = maximum(h -> ncodeunits(shown_name(h, true)), hits; init=0)
+    name_width = maximum(h -> ncodeunits(h.name), hits; init = 0)
+    acc_width = maximum(h -> ncodeunits(h.acc), hits; init = 0)
+    shown_width = maximum(h -> ncodeunits(shown_name(h, true)), hits; init = 0)
     function before(a, b)
         x, y = sort_key(a, options), sort_key(b, options)
         x == y || return x > y
@@ -293,7 +293,7 @@ function SearchResult(query, hits::Vector{Hit}, counts::SearchCounts, options::S
         x, y = first(a.domains).alignment.seq_from, first(b.domains).alignment.seq_from
         return x == y ? a.index < b.index : x < y
     end
-    sort!(hits; lt=before)
+    sort!(hits; lt = before)
     for h in hits
         h.evalue = evalue(h.log_pvalue, Z)
         options.cutoffs === :none || continue

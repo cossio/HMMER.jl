@@ -24,8 +24,8 @@ function choose(rng, p)
 end
 
 "A model with random parameters; if `enumerable`, one without insertions."
-function sample_hmm(rng, M, abc::Alphabet; enumerable=false)
-    hmm = ProfileHMM(M, abc; name="sampled-hmm")
+function sample_hmm(rng, M, abc::Alphabet; enumerable = false)
+    hmm = ProfileHMM(M, abc; name = "sampled-hmm")
     t = hmm.transitions
     hmm.match[1, 1] = 1
     for k in 0:M
@@ -64,18 +64,19 @@ function emit_core(rng, hmm::ProfileHMM)
         st == State.M && push!(dsq, choose(rng, view(hmm.match, :, k + 1)) - 1)
         st == State.I && push!(dsq, choose(rng, view(hmm.insert, :, k + 1)) - 1)
     end
+    return
 end
 
 """
 Residues emitted by the local profile, configured by `lm`, and the state path. Insertions
 have the background composition if `iid_insertions`, as the scores of a profile assume.
 """
-function emit_profile(rng, hmm::ProfileHMM, lo::LogOdds, lm; iid_insertions=false)
+function emit_profile(rng, hmm::ProfileHMM, lo::LogOdds, lm; iid_insertions = false)
     f = Background(hmm.abc).f
     M, t = hmm.M, hmm.transitions
     dsq = UInt8[]
     tr = Trace()
-    add(st, k=0) = append_state!(tr, st, k, length(dsq))
+    add(st, k = 0) = append_state!(tr, st, k, length(dsq))
     emit(p) = push!(dsq, choose(rng, p) - 1)
     foreach(add, (State.S, State.N))
     flank = State.N

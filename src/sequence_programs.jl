@@ -2,46 +2,54 @@
 
 "Settings of the model of a single sequence, as the programs print them."
 function write_score_system_settings(io::IO, options)
-    write_settings(io, 35, (
-        "gap open probability" => maybe(six_decimals, given(options, :popen, 0.02)),
-        "gap extend probability" => maybe(six_decimals, given(options, :pextend, 0.4)),
-        "subst score matrix (built-in)" => given(options, :mx, "BLOSUM62"),
-        "subst score matrix (file)" => given(options, :mxfile),
-    ))
+    return write_settings(
+        io, 35, (
+            "gap open probability" => maybe(six_decimals, given(options, :popen, 0.02)),
+            "gap extend probability" => maybe(six_decimals, given(options, :pextend, 0.4)),
+            "subst score matrix (built-in)" => given(options, :mx, "BLOSUM62"),
+            "subst score matrix (file)" => given(options, :mxfile),
+        )
+    )
 end
 
 "Settings of the calibration of models."
 function write_calibration_settings(io::IO, options)
     defaults = BuildOptions().calibration
     used(name) = given(options, name, defaults[name])
-    write_settings(io, 35, (
-        "seq length, MSV Gumbel mu fit" => used(:EmL),
-        "seq number, MSV Gumbel mu fit" => used(:EmN),
-        "seq length, Vit Gumbel mu fit" => used(:EvL),
-        "seq number, Vit Gumbel mu fit" => used(:EvN),
-        "seq length, Fwd exp tau fit" => used(:EfL),
-        "seq number, Fwd exp tau fit" => used(:EfN),
-        "tail mass for Fwd exp tau fit" => maybe(six_decimals, used(:Eft)),
-    ))
+    return write_settings(
+        io, 35, (
+            "seq length, MSV Gumbel mu fit" => used(:EmL),
+            "seq number, MSV Gumbel mu fit" => used(:EmN),
+            "seq length, Vit Gumbel mu fit" => used(:EvL),
+            "seq number, Vit Gumbel mu fit" => used(:EvN),
+            "seq length, Fwd exp tau fit" => used(:EfL),
+            "seq number, Fwd exp tau fit" => used(:EfN),
+            "tail mass for Fwd exp tau fit" => maybe(six_decimals, used(:Eft)),
+        )
+    )
 end
 
 "Settings of the models that `jackhmmer` builds from alignments."
 function write_model_settings(io::IO, o::BuildOptions)
-    shown = ("relative weighting scheme", "frac id cutoff for BLOSUM wgts", "effective seq number scheme", "effective seq number",
-        "minimum rel entropy target", "entropy target sigma parameter", "frac id cutoff for --eclust", "prior scheme")
+    shown = (
+        "relative weighting scheme", "frac id cutoff for BLOSUM wgts", "effective seq number scheme", "effective seq number",
+        "minimum rel entropy target", "entropy target sigma parameter", "frac id cutoff for --eclust", "prior scheme",
+    )
     fragthresh = o.fragthresh == BuildOptions().fragthresh ? nothing : @sprintf("%.3f", o.fragthresh)
     write_settings(io, 35, ("define fragments if <= x*alen" => fragthresh,))
-    write_settings(io, 35, filter(in(shown) ∘ first, build_settings(o, nothing)))
+    return write_settings(io, 35, filter(in(shown) ∘ first, build_settings(o, nothing)))
 end
 
-write_input_settings(io::IO, qformat, tformat, cpu) = write_settings(io, 35, (
-    "query <seqfile> format asserted" => qformat,
-    "target <seqdb> format asserted" => tformat,
-    "number of worker threads" => cpu,
-))
+write_input_settings(io::IO, qformat, tformat, cpu) = write_settings(
+    io, 35, (
+        "query <seqfile> format asserted" => qformat,
+        "target <seqdb> format asserted" => tformat,
+        "number of worker threads" => cpu,
+    )
+)
 
 "The sequences of a file of queries, which are proteins. Like in HMMER, empty ones are skipped."
-read_queries(seqfile, format) = Iterators.filter(sq -> length(sq) > 0, SequenceReader(seqfile; format, abc=AMINO))
+read_queries(seqfile, format) = Iterators.filter(sq -> length(sq) > 0, SequenceReader(seqfile; format, abc = AMINO))
 
 "These programs do not use thresholds of models, which their queries lack."
 refuse_cutoffs(options) = foreach((:cut_ga, :cut_nc, :cut_tc)) do name
@@ -73,9 +81,9 @@ Keyword arguments mirror the command-line options of the `phmmer` program:
 To get the hits as Julia objects, see [`search`](@ref).
 """
 function phmmer(
-    seqfile, seqdb; qformat=nothing, tformat=nothing, cpu=nothing,
-    acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...,
-)
+        seqfile, seqdb; qformat = nothing, tformat = nothing, cpu = nothing,
+        acc::Bool = false, noali::Bool = false, notextw::Bool = false, textw = nothing, options...,
+    )
     text = text_options(; acc, noali, notextw, textw)
     refuse_cutoffs(options)
     forscores, others = take_options(options, SCORE_SYSTEM_OPTIONS)
@@ -91,15 +99,17 @@ function phmmer(
     return with_output_files(:o, :A, :tblout, :domtblout, :pfamtblout) do files, paths
         io = files.o
         write_banner(io, "phmmer", "search a protein sequence against a protein database")
-        write_settings(io, 35, (
-            "query sequence file" => query,
-            "target sequence database" => target,
-            "output directed to file" => paths.o,
-            "MSA of hits saved to file" => paths.A,
-            "per-seq hits tabular output" => paths.tblout,
-            "per-dom hits tabular output" => paths.domtblout,
-            "pfam-style tabular hit output" => paths.pfamtblout,
-        ))
+        write_settings(
+            io, 35, (
+                "query sequence file" => query,
+                "target sequence database" => target,
+                "output directed to file" => paths.o,
+                "MSA of hits saved to file" => paths.A,
+                "per-seq hits tabular output" => paths.tblout,
+                "per-dom hits tabular output" => paths.domtblout,
+                "pfam-style tabular hit output" => paths.pfamtblout,
+            )
+        )
         write_text_settings(io, text)
         write_score_system_settings(io, forscores)
         write_threshold_settings(io, "sequence", for_search)
@@ -141,9 +151,9 @@ Keyword arguments mirror the command-line options of the `jackhmmer` program:
 To get the results as Julia objects, see [`search_iteratively`](@ref).
 """
 function jackhmmer(
-    seqfile, seqdb; N::Integer=5, chkhmm=nothing, chkali=nothing, qformat=nothing, tformat=nothing, cpu=nothing,
-    acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, options...,
-)
+        seqfile, seqdb; N::Integer = 5, chkhmm = nothing, chkali = nothing, qformat = nothing, tformat = nothing, cpu = nothing,
+        acc::Bool = false, noali::Bool = false, notextw::Bool = false, textw = nothing, options...,
+    )
     text = text_options(; acc, noali, notextw, textw)
     refuse_cutoffs(options)
     forscores, others = take_options(options, SCORE_SYSTEM_OPTIONS)
@@ -151,7 +161,7 @@ function jackhmmer(
     formodel, for_search = take_options(others, MODEL_FLAGS)
     inclusion, others = take_options(for_search, (:incE, :incT, :incdomE, :incdomT))
     search_options = SearchOptions(; round_inclusion(; inclusion...)..., others...)
-    model_options = build_options(; hand=true, formodel..., calibration..., search_options.seed)
+    model_options = build_options(; hand = true, formodel..., calibration..., search_options.seed)
     check_option(N > 0, :N, "positive")
     input_name(seqdb) == "-" && fail("jackhmmer cannot read <seqdb> from stdin stream") # as it is read many times
     system = ScoreSystem(AMINO; forscores...)
@@ -164,26 +174,28 @@ function jackhmmer(
         isnothing(prefix) && return
         path = string(prefix, '-', iteration, suffix)
         open(write, path, path in checkpoints ? "a" : "w")
-        push!(checkpoints, path)
+        return push!(checkpoints, path)
     end
     query, target = input_name(seqfile), input_name(seqdb)
     return with_output_files(:o, :A, :tblout, :domtblout) do files, paths
         io = files.o
         write_banner(io, "jackhmmer", "iteratively search a protein sequence against a protein database")
-        write_settings(io, 35, (
-            "query sequence file" => query,
-            "target sequence database" => target,
-            "maximum iterations set to" => N == 5 ? nothing : N,
-            "output directed to file" => paths.o,
-            "MSA of hits saved to file" => paths.A,
-            "per-seq hits tabular output" => paths.tblout,
-            "per-dom hits tabular output" => paths.domtblout,
-            "HMM checkpoint files output" => maybe(x -> "$x-<i>.hmm", chkhmm),
-            "MSA checkpoint files output" => maybe(x -> "$x-<i>.sto", chkali),
-        ))
+        write_settings(
+            io, 35, (
+                "query sequence file" => query,
+                "target sequence database" => target,
+                "maximum iterations set to" => N == 5 ? nothing : N,
+                "output directed to file" => paths.o,
+                "MSA of hits saved to file" => paths.A,
+                "per-seq hits tabular output" => paths.tblout,
+                "per-dom hits tabular output" => paths.domtblout,
+                "HMM checkpoint files output" => maybe(x -> "$x-<i>.hmm", chkhmm),
+                "MSA checkpoint files output" => maybe(x -> "$x-<i>.sto", chkali),
+            )
+        )
         write_text_settings(io, text)
         write_score_system_settings(io, forscores)
-        write_threshold_settings(io, "sequence", for_search; default_incE=DEFAULT_ROUND_INCE, from="<=") # sic
+        write_threshold_settings(io, "sequence", for_search; default_incE = DEFAULT_ROUND_INCE, from = "<=") # sic
         write_model_settings(io, model_options)
         write_calibration_settings(io, calibration)
         write_scoring_settings(io, for_search)
@@ -207,8 +219,10 @@ function jackhmmer(
             write_hits_alignment(io, files.A, last.msa, text, paths.A)
             println(io, "//")
         end
-        finish_reports(files, "jackhmmer", query, target, (; N=N == 5 ? nothing : N), paths,
-            (; chkhmm, chkali, acc, noali, notextw, textw), options, (; qformat, tformat, cpu))
+        finish_reports(
+            files, "jackhmmer", query, target, (; N = N == 5 ? nothing : N), paths,
+            (; chkhmm, chkali, acc, noali, notextw, textw), options, (; qformat, tformat, cpu)
+        )
     end
 end
 
@@ -218,16 +232,20 @@ const MODEL_FLAGS = (:fragthresh, :wpb, :wgsc, :wblosum, :wnone, :wid, :eent, :e
 "Introduce the results of a round that used the model of the previous one."
 function write_round_header(io::IO, round::SearchRound, previous::SearchRound)
     n = nseq(previous.msa)
-    print(io, "@@\n@@ Round:                  ", round.iteration,
+    return print(
+        io, "@@\n@@ Round:                  ", round.iteration,
         "\n@@ Included in MSA:        ", n, " subsequences (query + ", n - 1, " subseqs from ", previous.targets, " targets)",
-        "\n@@ Model size:             ", round.hmm.M, " positions\n@@\n\n")
+        "\n@@ Model size:             ", round.hmm.M, " positions\n@@\n\n"
+    )
 end
 
 "`nprevious` is the number of sequences in the alignment of the previous round."
 function write_round_summary(io::IO, round::SearchRound, nprevious::Int, N::Integer)
-    print(io, "\n@@ New targets included:   ", round.new_targets,
-        "\n@@ New alignment includes: ", nseq(round.msa), " subseqs (was ", nprevious, "), including original query\n")
-    if round.converged
+    print(
+        io, "\n@@ New targets included:   ", round.new_targets,
+        "\n@@ New alignment includes: ", nseq(round.msa), " subseqs (was ", nprevious, "), including original query\n"
+    )
+    return if round.converged
         print(io, "@@\n@@ CONVERGED (in ", round.iteration, " rounds). \n@@\n\n")
     elseif round.iteration < N
         print(io, "@@ Continuing to next round.\n\n")

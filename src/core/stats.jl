@@ -11,7 +11,7 @@ function match_composition(hmm::ProfileHMM)
 end
 
 function entropy(p::AbstractVector{Float32})
-    H = 0f0
+    H = 0.0f0
     for x in p
         x > 0 && (H -= x * log2(x))
     end
@@ -33,7 +33,7 @@ function model_statistics(hmm::ProfileHMM)
     bg = Background(hmm.abc)
     M, t = hmm.M, hmm.transitions
     mocc, _ = occupancy(hmm)
-    emissions = sum(mocc[k] * relative_entropy(view(hmm.match, :, k), bg.f) for k in 2:(M + 1); init=0.0)
+    emissions = sum(mocc[k] * relative_entropy(view(hmm.match, :, k), bg.f) for k in 2:(M + 1); init = 0.0)
     emissions /= kahan_sum(view(mocc, 2:(M + 1)))
     gaps = 0.0
     score(row, k) = log(Float64(t[row, k] / bg.p1))
@@ -45,10 +45,10 @@ function model_statistics(hmm::ProfileHMM)
     end
     gaps /= kahan_sum(view(mocc, 3:(M + 1)))
     return (
-        relent=mean_match_relative_entropy(hmm, bg),
-        info=entropy(bg.f) - sum(entropy(view(hmm.match, :, k)) for k in 2:(M + 1)) / M,
-        position_relent=emissions + gaps,
-        composition_kld=relative_entropy(match_composition(hmm), bg.f),
+        relent = mean_match_relative_entropy(hmm, bg),
+        info = entropy(bg.f) - sum(entropy(view(hmm.match, :, k)) for k in 2:(M + 1)) / M,
+        position_relent = emissions + gaps,
+        composition_kld = relative_entropy(match_composition(hmm), bg.f),
     )
 end
 
@@ -71,7 +71,7 @@ The data to draw a logo of a profile HMM, as `hmmlogo` computes it:
   of the background
 - `:score`: the log-odds score of the residue, which can be negative
 """
-function logo(hmm::ProfileHMM; height::Symbol=:relent_all)
+function logo(hmm::ProfileHMM; height::Symbol = :relent_all)
     check_choice(height, :height, (:relent_all, :relent_abovebg, :score))
     M, K, t = hmm.M, hmm.abc.K, hmm.transitions
     f = Background(hmm.abc).f
@@ -80,7 +80,7 @@ function logo(hmm::ProfileHMM; height::Symbol=:relent_all)
     for k in 1:M
         p = view(hmm.match, :, k + 1)
         scores = Float32[LOG2R * log(Float64(p[x] / f[x])) for x in 1:K]
-        above = 0f0
+        above = 0.0f0
         for x in 1:K
             p[x] > 0 || continue
             relent[k] += p[x] * scores[x]
@@ -89,13 +89,13 @@ function logo(hmm::ProfileHMM; height::Symbol=:relent_all)
         for x in 1:K
             heights[x, k] = height === :score ? scores[x] :
                 height === :relent_all ? relent[k] * p[x] :
-                scores[x] > 0 ? relent[k] * p[x] / above : 0f0
+                scores[x] > 0 ? relent[k] * p[x] / above : 0.0f0
         end
     end
     return (;
-        heights, relent, max_height=Float32(LOG2R * log(1.0 / minimum(f))),
-        insert_probability=Float32[k < M ? t[MI, k + 1] : 0 for k in 1:M],
-        insert_length=Float32[k < M ? 1 / (1 - t[II, k + 1]) : 0 for k in 1:M],
-        occupancy=first(occupancy(hmm))[2:end],
+        heights, relent, max_height = Float32(LOG2R * log(1.0 / minimum(f))),
+        insert_probability = Float32[k < M ? t[MI, k + 1] : 0 for k in 1:M],
+        insert_length = Float32[k < M ? 1 / (1 - t[II, k + 1]) : 0 for k in 1:M],
+        occupancy = first(occupancy(hmm))[2:end],
     )
 end

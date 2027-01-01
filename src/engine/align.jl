@@ -14,10 +14,10 @@ With `mapali`, the alignment that the model was built from, as an [`MSA`](@ref) 
 it from, the result has its sequences first. With `trim`, residues that are not aligned at either
 end of the sequences are left out.
 """
-align(hmm::ProfileHMM, path::Input; format=nothing, kws...) =
-    align(hmm, read_sequences(path; format, abc=hmm.abc); kws...)
+align(hmm::ProfileHMM, path::Input; format = nothing, kws...) =
+    align(hmm, read_sequences(path; format, abc = hmm.abc); kws...)
 
-function align(hmm::ProfileHMM, sequences; mapali=nothing, trim::Bool=false, threads::Integer=Threads.nthreads())
+function align(hmm::ProfileHMM, sequences; mapali = nothing, trim::Bool = false, threads::Integer = Threads.nthreads())
     abc = hmm.abc
     seqs = Sequence[digitized(sq, abc) for sq in sequences]
     isempty(seqs) && fail("no sequences to align")
@@ -29,8 +29,10 @@ function align(hmm::ProfileHMM, sequences; mapali=nothing, trim::Bool=false, thr
         nmapped = length(mapped)
         seqs, traces = [mapped; seqs], [mapped_traces; traces]
     end
-    msa = align_traces([sq.residues for sq in seqs], [sq.name for sq in seqs], traces, hmm.M, abc;
-        all_consensus=true, trim, pp_from=nmapped + 1)
+    msa = align_traces(
+        [sq.residues for sq in seqs], [sq.name for sq in seqs], traces, hmm.M, abc;
+        all_consensus = true, trim, pp_from = nmapped + 1
+    )
     annotate_sequences!(msa, seqs)
     return annotate_mask!(msa, hmm)
 end
@@ -57,7 +59,7 @@ end
 The sequences of the alignment that `hmm` was built from, still with gaps, and their traces. The
 coordinates of the traces are columns of the alignment.
 """
-map_alignment(hmm::ProfileHMM, mapali::Input) = map_alignment(hmm, read_msa(mapali; abc=hmm.abc))
+map_alignment(hmm::ProfileHMM, mapali::Input) = map_alignment(hmm, read_msa(mapali; abc = hmm.abc))
 function map_alignment(hmm::ProfileHMM, msa::MSA)
     msa.abc === hmm.abc || (msa = digitize!(copy_for_editing(msa), hmm.abc))
     isnothing(hmm.checksum) && fail("the HMM has no checksum, which is needed to map an alignment to it")
@@ -68,10 +70,10 @@ function map_alignment(hmm::ProfileHMM, msa::MSA)
     ismatch[hmm.map] .= true
     annotation(a, i) = isnothing(a) ? "" : something(a[i], "")
     seqs = [
-        Sequence(msa.names[i], row, msa.abc; acc=annotation(msa.sqacc, i), desc=annotation(msa.sqdesc, i))
-        for (i, row) in enumerate(msa.rows)
+        Sequence(msa.names[i], row, msa.abc; acc = annotation(msa.sqacc, i), desc = annotation(msa.sqdesc, i))
+            for (i, row) in enumerate(msa.rows)
     ]
-    return seqs, [trace_from_alignment(row, ismatch, msa.abc; repair=false) for row in msa.rows]
+    return seqs, [trace_from_alignment(row, ismatch, msa.abc; repair = false) for row in msa.rows]
 end
 
 "Optimal accuracy alignment of a sequence to one pass through the model."

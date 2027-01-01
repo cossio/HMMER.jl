@@ -4,11 +4,11 @@ startswith_hmm(data::Vector{UInt8}) =
     length(data) > 5 && (view(data, 1:5) == codeunits("HMMER") || all(>=(0x80), view(data, 1:4))) # the latter in binary formats
 
 "The model, alignment or sequence of each query in a file, as [`nhmmer`](@ref) tells them apart."
-function read_dna_queries(input::Input; qformat=nothing, qsingle_seqs::Bool=false, singlemx::Bool=false, abc::Union{Alphabet,Nothing}=nothing)
+function read_dna_queries(input::Input; qformat = nothing, qsingle_seqs::Bool = false, singlemx::Bool = false, abc::Union{Alphabet, Nothing} = nothing)
     path = input_name(input)
     data = input isa IO ? maybe_gunzip(read(input)) : read_file(input)
-    read_alignments(format) = collect(MSA, MSAReader(copy(data), path; format, abc=something(abc, :guess)))
-    read_sequences(format) = collect(Sequence, SequenceReader(copy(data), path; format, abc=something(abc, :guess)))
+    read_alignments(format) = collect(MSA, MSAReader(copy(data), path; format, abc = something(abc, :guess)))
+    read_sequences(format) = collect(Sequence, SequenceReader(copy(data), path; format, abc = something(abc, :guess)))
     queries = if !isnothing(qformat)
         format = known_format(ALL_FORMATS, qformat, "input sequence file")
         haskey(MSA_FORMATS, format) && !qsingle_seqs ? read_alignments(format) : read_sequences(format)
@@ -17,11 +17,11 @@ function read_dna_queries(input::Input; qformat=nothing, qsingle_seqs::Bool=fals
         HMMReader(data, path)
     else
         msas = qsingle_seqs ? nothing : try
-            reader = MSAReader(copy(data), path; abc=something(abc, :guess))
-            reader.format => collect(MSA, reader)
+                reader = MSAReader(copy(data), path; abc = something(abc, :guess))
+                reader.format => collect(MSA, reader)
         catch e
-            e isa HMMERError || rethrow()
-            nothing
+                e isa HMMERError || rethrow()
+                nothing
         end
         if isnothing(msas)
             read_sequences(nothing)
@@ -80,10 +80,10 @@ How to search:
 To get the hits as Julia objects, see [`search_dna`](@ref).
 """
 function nhmmer(
-    queryfile, seqdb; dna::Bool=false, rna::Bool=false, qformat=nothing, tformat=nothing, qsingle_seqs::Bool=false,
-    singlemx::Bool=false, popen=nothing, pextend=nothing, mxfile=nothing, w_beta=nothing, w_length=nothing,
-    acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, cpu=nothing, options...,
-)
+        queryfile, seqdb; dna::Bool = false, rna::Bool = false, qformat = nothing, tformat = nothing, qsingle_seqs::Bool = false,
+        singlemx::Bool = false, popen = nothing, pextend = nothing, mxfile = nothing, w_beta = nothing, w_length = nothing,
+        acc::Bool = false, noali::Bool = false, notextw::Bool = false, textw = nothing, cpu = nothing, options...,
+    )
     text = text_options(; acc, noali, notextw, textw)
     search_options = (; w_beta, w_length, options...)
     DNAOptions(; search_options...) # throws if they are not valid
@@ -91,7 +91,7 @@ function nhmmer(
     abc = asserted_alphabet(false, dna, rna)
     queries = read_dna_queries(queryfile; qformat, qsingle_seqs, singlemx, abc)
     made_models = !(queries isa HMMReader)
-    targets = dna_targets(seqdb; format=tformat)
+    targets = dna_targets(seqdb; format = tformat)
     scoring = nothing
     function model(query)
         query isa ProfileHMM && return query
@@ -100,56 +100,62 @@ function nhmmer(
             name = something(query.name, first(splitext(basename(input_name(queryfile)))))
             return build(query; name, filter(!isnothing ∘ last, pairs((; w_beta, w_length)))...)
         end
-        isnothing(scoring) && (scoring = ScoreSystem(query.abc; popen=something(popen, 0.03125), pextend=something(pextend, 0.75), mxfile))
+        isnothing(scoring) && (scoring = ScoreSystem(query.abc; popen = something(popen, 0.03125), pextend = something(pextend, 0.75), mxfile))
         return build(query, scoring)
     end
     query_name, target_name = input_name(queryfile), input_name(seqdb)
     paths = with_output_files(:o, :A, :tblout, :dfamtblout, :aliscoresout, :hmmout) do files, paths
         io = files.o
         write_banner(io, "nhmmer", "search a DNA model, alignment, or sequence against a DNA database")
-        write_settings(io, 35, (
-            "query file" => query_name,
-            "target sequence database" => target_name,
-            "output directed to file" => paths.o,
-            "MSA of all hits saved to file" => paths.A,
-            "hits tabular output" => paths.tblout,
-            "hits output in Dfam format" => paths.dfamtblout,
-            "alignment scores output" => paths.aliscoresout,
-            "hmm output" => made_models ? paths.hmmout : nothing,
-        ))
+        write_settings(
+            io, 35, (
+                "query file" => query_name,
+                "target sequence database" => target_name,
+                "output directed to file" => paths.o,
+                "MSA of all hits saved to file" => paths.A,
+                "hits tabular output" => paths.tblout,
+                "hits output in Dfam format" => paths.dfamtblout,
+                "alignment scores output" => paths.aliscoresout,
+                "hmm output" => made_models ? paths.hmmout : nothing,
+            )
+        )
         write_text_settings(io, text)
         singlemx && println(io, "# Use score matrix for 1-seq MSAs:  on")
-        write_settings(io, 35, (
-            "gap open probability" => maybe(six_decimals, popen),
-            "gap extend probability" => maybe(six_decimals, pextend),
-            "subst score matrix (file)" => mxfile,
-        ))
-        write_threshold_settings(io, "sequence", options; first_filter="SSV", thresholds=(nothing, DNA_THRESHOLDS[2:3]...))
+        write_settings(
+            io, 35, (
+                "gap open probability" => maybe(six_decimals, popen),
+                "gap extend probability" => maybe(six_decimals, pextend),
+                "subst score matrix (file)" => mxfile,
+            )
+        )
+        write_threshold_settings(io, "sequence", options; first_filter = "SSV", thresholds = (nothing, DNA_THRESHOLDS[2:3]...))
         write_settings(io, 35, ("input query is asserted as" => asserted_name(abc),))
         write_dna_settings(io, options, "database size is set to" => maybe(x -> @sprintf("%.1f Mb", x), given(options, :Z)))
-        write_settings(io, 35, (
-            "query format asserted" => qformat,
-            "query contains individual seqs" => qsingle_seqs ? "on" : nothing,
-            "target format asserted" => tformat,
-        ))
+        write_settings(
+            io, 35, (
+                "query format asserted" => qformat,
+                "query contains individual seqs" => qsingle_seqs ? "on" : nothing,
+                "target format asserted" => tformat,
+            )
+        )
         write_window_settings(io, w_beta, w_length)
         write_settings(io, 35, ("number of worker threads" => cpu,))
         print(io, RULE, "\n\n")
         results = function (f)
-            search_dna(Iterators.map(model, queries), targets; threads=thread_count(cpu), search_options...) do result
+            return search_dna(Iterators.map(model, queries), targets; threads = thread_count(cpu), search_options...) do result
                 made_models && write_hmm(files.hmmout, result.query)
                 write_alignment_scores(files.aliscoresout, result)
                 f(result)
             end
         end
         write_reports(results, files, paths, text)
-        outputs = merge(paths, (; hmmout=made_models ? paths.hmmout : nothing))
+        outputs = merge(paths, (; hmmout = made_models ? paths.hmmout : nothing))
         others = (; acc, noali, notextw, textw, singlemx, popen, pextend, mxfile, dna, rna, qformat, qsingle_seqs, tformat)
         finish_reports(files, "nhmmer", query_name, target_name, outputs, others, search_options, (; cpu))
     end
     made_models && return paths
     rm(paths.hmmout)
-    return merge(paths, (; hmmout=nothing))
+    return merge(paths, (; hmmout = nothing))
 end
 
 """
@@ -176,36 +182,38 @@ Keyword arguments mirror the command-line options of the `nhmmscan` program:
 To get the hits as Julia objects, see [`scan_dna`](@ref).
 """
 function nhmmscan(
-    hmmdb, seqfile; qformat=nothing, w_beta=nothing, w_length=nothing, Z=nothing,
-    acc::Bool=false, noali::Bool=false, notextw::Bool=false, textw=nothing, cpu=nothing, options...,
-)
+        hmmdb, seqfile; qformat = nothing, w_beta = nothing, w_length = nothing, Z = nothing,
+        acc::Bool = false, noali::Bool = false, notextw::Bool = false, textw = nothing, cpu = nothing, options...,
+    )
     text = text_options(; acc, noali, notextw, textw)
     DNAOptions(; Z, w_beta, w_length, options...) # throws if they are not valid
     isfile(hmmdb) || fail("HMM file ", hmmdb, " not found")
     db = open_dna_models(PressedDatabase(hmmdb), 1)
     search_options = DNAOptions(true; options...)
-    sequences = SequenceReader(seqfile; format=qformat, db.abc)
+    sequences = SequenceReader(seqfile; format = qformat, db.abc)
     query = input_name(seqfile)
     return with_output_files(:o, :tblout, :dfamtblout, :aliscoresout) do files, paths
         io = files.o
         write_banner(io, "nhmmscan", "search DNA sequence(s) against a DNA profile database")
-        write_settings(io, 35, (
-            "query sequence file" => query,
-            "target HMM database" => hmmdb,
-            "output directed to file" => paths.o,
-            "per-seq hits tabular output" => paths.tblout,
-            "hits output in Dfam format" => paths.dfamtblout,
-            "alignment scores output" => paths.aliscoresout,
-        ))
+        write_settings(
+            io, 35, (
+                "query sequence file" => query,
+                "target HMM database" => hmmdb,
+                "output directed to file" => paths.o,
+                "per-seq hits tabular output" => paths.tblout,
+                "hits output in Dfam format" => paths.dfamtblout,
+                "alignment scores output" => paths.aliscoresout,
+            )
+        )
         write_text_settings(io, text)
-        write_threshold_settings(io, "profile", options; thresholds=DNA_THRESHOLDS)
+        write_threshold_settings(io, "profile", options; thresholds = DNA_THRESHOLDS)
         write_dna_settings(io, options, "sequence search space set to" => maybe(x -> @sprintf("%.0f", x), Z))
         write_settings(io, 35, ("input seqfile format asserted" => qformat,))
         write_window_settings(io, w_beta, w_length)
         write_settings(io, 35, ("multithread parallelization" => worker_setting(cpu),))
         print(io, RULE, "\n\n")
         results = function (f)
-            scan_dna(sequences, db, search_options, thread_count(cpu)) do result
+            return scan_dna(sequences, db, search_options, thread_count(cpu)) do result
                 write_alignment_scores(files.aliscoresout, result, db)
                 f(result)
             end
@@ -217,16 +225,20 @@ end
 
 "Settings of a search of DNA, after its thresholds. `size` describes the option `Z`."
 function write_dna_settings(io::IO, options, size::Pair)
-    write_settings(io, 35, (
-        "null2 bias corrections" => flag(options, :nonull2, "off"),
-        "search only top strand" => flag(options, :watson),
-        "search only bottom strand" => flag(options, :crick),
-        size,
-    ))
-    write_seed_setting(io, options)
+    write_settings(
+        io, 35, (
+            "null2 bias corrections" => flag(options, :nonull2, "off"),
+            "search only top strand" => flag(options, :watson),
+            "search only bottom strand" => flag(options, :crick),
+            size,
+        )
+    )
+    return write_seed_setting(io, options)
 end
 
-write_window_settings(io::IO, w_beta, w_length) = write_settings(io, 35, (
-    "window length beta value" => maybe(x -> general_format(x, 6), w_beta),
-    "window length " => w_length,
-))
+write_window_settings(io::IO, w_beta, w_length) = write_settings(
+    io, 35, (
+        "window length beta value" => maybe(x -> general_format(x, 6), w_beta),
+        "window length " => w_length,
+    )
+)

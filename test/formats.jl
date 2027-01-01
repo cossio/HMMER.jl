@@ -79,18 +79,18 @@ ORIGIN
 //
 """
 
-function write_input(content, extension="")
+function write_input(content, extension = "")
     path = tempname() * extension
     write(path, content)
     return path
 end
 
 "Output of the C program, or `nothing` if it fails."
-function reference(format, file; informat=nothing)
+function reference(format, file; informat = nothing)
     options = isnothing(informat) ? `` : `--informat $informat`
     out = IOBuffer()
     cmd = `$(HMMER_jll.esl_reformat()) $options $format $file`
-    process = run(pipeline(ignorestatus(cmd); stdout=out, stderr=devnull))
+    process = run(pipeline(ignorestatus(cmd); stdout = out, stderr = devnull))
     return success(process) ? String(take!(out)) : nothing
 end
 function reformat(format, file; kws...)
@@ -103,7 +103,7 @@ function reformat(format, file; kws...)
 end
 agrees(format, file; kws...) = reformat(format, file; kws...) == reference(format, file; kws...)
 sequence_fields(sq) = (sq.name, sq.acc, sq.desc)
-uppercase_residues(fasta) = join((startswith(l, '>') ? l : uppercase(l) for l in eachline(IOBuffer(fasta); keep=true)))
+uppercase_residues(fasta) = join((startswith(l, '>') ? l : uppercase(l) for l in eachline(IOBuffer(fasta); keep = true)))
 
 @testset "alignment formats" begin
     @testset "$name" for (name, content) in ("annotated" => ANNOTATED, "nucleic" => NUCLEIC)
@@ -143,9 +143,9 @@ end
             @test dealigned(again) == dealigned(msa)
         end
     end
-    @test HMMER.read_msa(IOBuffer(ANNOTATED); abc=:guess).abc === HMMER.AMINO
-    @test HMMER.read_msa(IOBuffer(">a\n$("ACGU"^20)\n>b\n$("AC-U"^20)\n"); abc=:guess).abc === HMMER.RNA
-    @test_throws "couldn't guess alphabet" HMMER.read_msa(IOBuffer(NUCLEIC); abc=:guess)
+    @test HMMER.read_msa(IOBuffer(ANNOTATED); abc = :guess).abc === HMMER.AMINO
+    @test HMMER.read_msa(IOBuffer(">a\n$("ACGU"^20)\n>b\n$("AC-U"^20)\n"); abc = :guess).abc === HMMER.RNA
+    @test_throws "couldn't guess alphabet" HMMER.read_msa(IOBuffer(NUCLEIC); abc = :guess)
 end
 
 @testset "sequence formats" begin
@@ -157,14 +157,14 @@ end
         @test agrees("stockholm", file; informat)
     end
     daemon = write_input(">query some desc\nACDEFGHIKL\nMNPQ*\n//\n")
-    @test agrees("fasta", daemon; informat="daemon")
+    @test agrees("fasta", daemon; informat = "daemon")
 
-    s1, s2, s3 = HMMER.read_sequences(IOBuffer(FASTA); format="fasta")
+    s1, s2, s3 = HMMER.read_sequences(IOBuffer(FASTA); format = "fasta")
     @test sequence_fields(s1) == ("s1", "", "desc one")
     @test String(copy(s1.residues)) == "ACDEFGHI*xyz"
     @test isempty(s2.residues)
     @test length(s3) == 132
-    embl = only(HMMER.read_sequences(IOBuffer(EMBL); abc=:guess))
+    embl = only(HMMER.read_sequences(IOBuffer(EMBL); abc = :guess))
     @test sequence_fields(embl) ==
         ("X56734", "X56734", "Trifolium repens mRNA for non-cyanogenic beta-glucosidase")
     @test embl.abc === HMMER.DNA
@@ -181,7 +181,7 @@ end
     converted = reformat("hmmpgmd", file)
     @test without_date(converted) == without_date(expected)
     @test read(file * ".map", String) == expected_map
-    @test agrees("fasta", write_input(converted); informat="hmmpgmd")
+    @test agrees("fasta", write_input(converted); informat = "hmmpgmd")
 end
 
 @testset "objects" begin
@@ -189,22 +189,26 @@ end
     msa = HMMER.read_msa(file)
     @test read(HMMER.esl_reformat("clustal", msa).o, String) == reference("clustal", file)
     @test read(HMMER.esl_reformat("fasta", msa).o, String) == reference("fasta", file)
-    sequences = HMMER.read_sequences(file; abc=HMMER.AMINO)
+    sequences = HMMER.read_sequences(file; abc = HMMER.AMINO)
     @test read(HMMER.esl_reformat("fasta", sequences).o, String) == uppercase_residues(reference("fasta", file))
     @test_throws HMMER.HMMERError HMMER.esl_reformat("afa", sequences)
 end
 
 "The fields of records, to compare them."
 fields(x) = [getfield(x, name) for name in fieldnames(typeof(x))]
-errormessage(f) = try f(); nothing catch e; e.msg end
+errormessage(f) = try
+    f(); nothing
+catch e
+    e.msg
+end
 
 # As the manual of Julia asks of iterators with state, `isempty` and `zip` must not take records.
 @testset "iteration over readers" begin
-    stockholm(input) = HMMER.MSAReader(input; format="stockholm")
+    stockholm(input) = HMMER.MSAReader(input; format = "stockholm")
     sequences(format) = input -> HMMER.SequenceReader(input; format)
     alignment = "# STOCKHOLM 1.0\ns1 ACDEF\ns2 ACDEF\n//\n"
     nosequences = "# STOCKHOLM 1.0\n#=GC RF xxx\n//\n"
-    hmm = HMMER.build(HMMER.MSA(["ACDEF", "ACDEF"], ["a", "b"]; name="tiny"); abc=HMMER.AMINO)
+    hmm = HMMER.build(HMMER.MSA(["ACDEF", "ACDEF"], ["a", "b"]; name = "tiny"); abc = HMMER.AMINO)
     hmms(; kws...) = sprint(io -> HMMER.write_hmm(io, [hmm, hmm, hmm]; kws...))
     blank = "\n  \n\t\n"
     # reader, text with several records, number of them, what can follow them, what can't
@@ -216,14 +220,14 @@ errormessage(f) = try f(); nothing catch e; e.msg end
         (sequences("embl"), EMBL^3, 3, blank, "junk\n"),
         (sequences("genbank"), GENBANK^3, 3, blank * "junk\n", "LOCUS       x\n"),
         (HMMER.HMMReader, hmms(), 3, blank * "# a comment\n", "junk\n"),
-        (HMMER.HMMReader, hmms(binary=true), 3, blank, "junk\n"),
+        (HMMER.HMMReader, hmms(binary = true), 3, blank, "junk\n"),
     ]
     for format in ("a2m", "afa", "clustal", "phylip", "psiblast", "selex") # one alignment per file
         text = reformat(format, write_input(alignment))
         push!(cases, (input -> HMMER.MSAReader(input; format), text, 1, blank, ""))
     end
     @testset "$i" for (i, (reader, text, n, tail, junk)) in enumerate(cases)
-        open_reader(tail="") = reader(IOBuffer(text * tail))
+        open_reader(tail = "") = reader(IOBuffer(text * tail))
         records = fields.(collect(open_reader()))
         @test length(records) == n
         for tail in ("", tail)
@@ -299,8 +303,8 @@ end
     @test_throws "at or near line 4" HMMER.read_msa(IOBuffer(replace(NUCLEIC, "GU..RYac" => "GU..RY")))
     file = write_input(FASTA)
     @test_throws "not a recognized output" HMMER.esl_reformat("foo", file)
-    @test_throws "not a recognized input" HMMER.esl_reformat("fasta", file; informat="foo")
-    @test_throws "not supported" HMMER.esl_reformat("fasta", file; informat="ncbi")
+    @test_throws "not a recognized input" HMMER.esl_reformat("fasta", file; informat = "foo")
+    @test_throws "not supported" HMMER.esl_reformat("fasta", file; informat = "ncbi")
     @test_throws HMMER.HMMERError HMMER.esl_reformat("embl", file)
     @test_throws HMMER.HMMERError HMMER.esl_reformat("fasta", tempname())
 end
@@ -308,7 +312,7 @@ end
 "Make a random change to a text, as careless editing could do."
 function damaged(rng, text)
     pick(xs) = xs[HMMER.rand_roll(rng, length(xs)) + 1]
-    lines = collect.(eachline(IOBuffer(text); keep=true))
+    lines = collect.(eachline(IOBuffer(text); keep = true))
     i, j = pick(eachindex(lines)), pick(eachindex(lines))
     line = lines[i]
     character = pick(" \t\n.-~*#=>/|19xXaACGTUNBZJO_:;@")

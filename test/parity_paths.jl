@@ -5,14 +5,14 @@
 function both_fail(program::Symbol, arguments...; options...)
     c_arguments = program === :hmmbuild ? [tmp("none"); arguments...] : program === :alimask && !haskey(options, :model2ali) ? [arguments...; tmp("none")] : collect(arguments)
     cmd = `$(getproperty(HMMER_jll, program)()) $(flags(options)) $c_arguments`
-    fails = !success(pipeline(cmd; stdout=devnull, stderr=devnull))
+    fails = !success(pipeline(cmd; stdout = devnull, stderr = devnull))
     fails || println(" C does not fail: ", program, ' ', join(c_arguments, ' '), ' ', values(options))
     return fails && try
         getproperty(HMMER, program)(arguments...; options...)
         println(" Julia does not fail: ", program, ' ', join(arguments, ' '), ' ', values(options))
         false
     catch e
-        e isa Union{HMMER.HMMERError,ArgumentError} || rethrow()
+        e isa Union{HMMER.HMMERError, ArgumentError} || rethrow()
         true
     end
 end
@@ -22,24 +22,25 @@ function compare_mask(msafile; options...)
     silently(`$(HMMER_jll.alimask()) -o $(tmp("output")) $(flags(options)) $msafile $(tmp("masked"))`)
     result = HMMER.alimask(msafile; options...)
     @test same_output(result.postmsafile, tmp("masked"))
-    @test same_output(result.o, tmp("output"))
+    return @test same_output(result.o, tmp("output"))
 end
 
 "Compare all the outputs of `hmmsim`."
 function compare_simulation(hmmfile; options...)
     names = (:o, :efile, :ffile, :pfile, :xfile, (haskey(options, :a) ? (:afile,) : ())...)
     outputs = collect(Iterators.flatten(("--$name", tmp("sim.$name")) for name in names[2:end]))
-    run(pipeline(`$(HMMER_jll.hmmsim()) $(flags(options)) $outputs $hmmfile`; stdout=tmp("sim.o")))
+    run(pipeline(`$(HMMER_jll.hmmsim()) $(flags(options)) $outputs $hmmfile`; stdout = tmp("sim.o")))
     found = HMMER.hmmsim(hmmfile; options...)
     @test keys(found) == names
     for name in names
         if name === :xfile
             a, b = (reinterpret(Float64, read(path)) for path in (found.xfile, tmp("sim.xfile")))
-            @test length(a) == length(b) && (EXACT ? a == b : all(isapprox.(a, b; atol=0.05)))
+            @test length(a) == length(b) && (EXACT ? a == b : all(isapprox.(a, b; atol = 0.05)))
         else
             @test same_output(found[name], tmp("sim.$name"))
         end
     end
+    return
 end
 
 const SUITE = joinpath(@__DIR__, "data", "testsuite")
@@ -105,31 +106,31 @@ const SEVERAL = input("several.hmm", read(HMMER.hmmbuild(TWO_MSAS).hmmout), read
 
 @testset "alignments to build models from" begin
     for options in (
-        (;), (; cpu=1), (; wpb=true, eent=true, fast=true), (; pextend=0.2), (; popen=0.01), (; symfrac=0.0), (; symfrac=1.0),
-        (; eset=0.5), (; eclust=true), (; fragthresh=0.0), (; fragthresh=1.0, wnone=true), (; ere=0.3, esigma=10.0), (; wblosum=true), (; singlemx=true), (; maxinsertlen=5),
-    )
+            (;), (; cpu = 1), (; wpb = true, eent = true, fast = true), (; pextend = 0.2), (; popen = 0.01), (; symfrac = 0.0), (; symfrac = 1.0),
+            (; eset = 0.5), (; eclust = true), (; fragthresh = 0.0), (; fragthresh = 1.0, wnone = true), (; ere = 0.3, esigma = 10.0), (; wblosum = true), (; singlemx = true), (; maxinsertlen = 5),
+        )
         compare_build(TWO_MSAS; options...)
     end
-    compare_build(ANNOTATED_MSA; hand=true)
+    compare_build(ANNOTATED_MSA; hand = true)
     for options in (
-        (;), (; hand=true), (; wgsc=true, eclust=true), (; plaplace=true, w_beta=0.1), (; pnone=true), (; popen=0.05, pextend=0.6), (; w_beta=0),
-        (; wblosum=true, enone=true), (; EmL=50, EvL=60, EfL=70, Eft=0.2, seed=3), (; maxinsertlen=6),
-    )
-        compare_build(NUCLEIC_MSA; rna=true, options...)
+            (;), (; hand = true), (; wgsc = true, eclust = true), (; plaplace = true, w_beta = 0.1), (; pnone = true), (; popen = 0.05, pextend = 0.6), (; w_beta = 0),
+            (; wblosum = true, enone = true), (; EmL = 50, EvL = 60, EfL = 70, Eft = 0.2, seed = 3), (; maxinsertlen = 6),
+        )
+        compare_build(NUCLEIC_MSA; rna = true, options...)
     end
     for name in ("20aa", "3box", "Caudal_act", "PSE", "ecori", "iss159")
         compare_build(suite("$name.sto"))
     end
-    compare_build(suite("M1.sto"); amino=true)
+    compare_build(suite("M1.sto"); amino = true)
     compare_build(suite("formats.stockholm.1"))
-    compare_build(suite("20aa-alitest.afa"); informat="afa")
+    compare_build(suite("20aa-alitest.afa"); informat = "afa")
     # alignments without a name take that of the file
     for format in ("stockholm", "a2m", "afa", "clustal", "clustallike", "pfam", "phylip", "phylips", "psiblast", "selex")
         file = converted("unnamed.$format", format, data("globins4.sto"))
         format == "phylips" || compare_build(file)
-        compare_build(file; informat=format, amino=true)
+        compare_build(file; informat = format, amino = true)
     end
-    compare_build(converted("unnamed.afa", "afa", data("MADE1.sto")); dna=true)
+    compare_build(converted("unnamed.afa", "afa", data("MADE1.sto")); dna = true)
     @test both_fail(:hmmbuild, input("bad.sto", replace(ANNOTATED, "s3              AC-E" => "s3              AC~E")))
 end
 
@@ -148,15 +149,15 @@ end
             end
             println(io, "//")
         end
-        compare_build(tmp("$name.sto"); EvN=10, EmN=10, EfN=100)
+        compare_build(tmp("$name.sto"); EvN = 10, EmN = 10, EfN = 100)
     end
 end
 
 @testset "formats of models" begin
-    nucleic = HMMER.hmmbuild(NUCLEIC_MSA; rna=true).hmmout
+    nucleic = HMMER.hmmbuild(NUCLEIC_MSA; rna = true).hmmout
     for path in (SEVERAL, nucleic, last(MODELS[3]))
         compare(:hmmstat, path)
-        compare(:hmmlogo, path; no_indel=true)
+        compare(:hmmlogo, path; no_indel = true)
         for outfmt in ("3/a", "3/b", "3/c", "3/d", "3/e", "3/f")
             compare(:hmmconvert, path; outfmt)
             old = input("old.hmm", read(`$(HMMER_jll.hmmconvert()) --outfmt $outfmt $path`))
@@ -164,8 +165,8 @@ end
                 compare(program, old)
             end
         end
-        compare(:hmmconvert, path; a=true)
-        compare(:hmmconvert, path; var"2"=true)
+        compare(:hmmconvert, path; a = true)
+        compare(:hmmconvert, path; var"2" = true)
         old = input("old.hmm", read(`$(HMMER_jll.hmmconvert()) -2 $path`))
         compare(:hmmconvert, old)
     end
@@ -175,7 +176,7 @@ end
     # lines that the programs of this version do not write
     model = replace(read(suite("20aa.hmm"), String), r"^DATE"m => "COM   [1] a command\nCOM   [2] another one\nDATE", " 2.68618" => " 0.268618e1")
     compare(:hmmconvert, input("commands.hmm", model))
-    model = replace(read(suite("ecori.h2.hmm"), String), r"^NAME .*$"m => "NAME  ecori\nACC   PF1\nDESC  some words", r"^COM"m => "GA    10.1 9.0\nTC    12.0 11.5\nNC    8.0 7.0\nCOM"; count=2)
+    model = replace(read(suite("ecori.h2.hmm"), String), r"^NAME .*$"m => "NAME  ecori\nACC   PF1\nDESC  some words", r"^COM"m => "GA    10.1 9.0\nTC    12.0 11.5\nNC    8.0 7.0\nCOM"; count = 2)
     compare(:hmmconvert, input("ecori2.hmm", model))
     compare(:hmmstat, tmp("ecori2.hmm"))
     model = read(suite("20aa.hmm"), String)
@@ -189,26 +190,26 @@ end
     names = [hmm.name for hmm in HMMER.read_hmms(several)]
     accessions = filter(!isnothing, [hmm.acc for hmm in HMMER.read_hmms(several)])
     write(tmp("keys"), join([reverse(names); accessions], '\n'))
-    rm(several * ".ssi"; force=true)
+    rm(several * ".ssi"; force = true)
     function compare_fetch()
         foreach(key -> compare(:hmmfetch, several, key), [names[1:2]; accessions])
-        compare(:hmmfetch, several, tmp("keys"); f=true)
+        compare(:hmmfetch, several, tmp("keys"); f = true)
         @test both_fail(:hmmfetch, several, "nothing")
     end
     compare_fetch()
-    run(pipeline(`$(HMMER_jll.hmmfetch()) --index $several`; stdout=tmp("summary")))
+    run(pipeline(`$(HMMER_jll.hmmfetch()) --index $several`; stdout = tmp("summary")))
     index = read(several * ".ssi")
-    @test both_fail(:hmmfetch, several; index=true)
+    @test both_fail(:hmmfetch, several; index = true)
     compare_fetch()
     rm(several * ".ssi")
-    @test same_output(HMMER.hmmfetch(several; index=true).o, tmp("summary"))
+    @test same_output(HMMER.hmmfetch(several; index = true).o, tmp("summary"))
     @test read(several * ".ssi") == index
     # the option to name the output file as the model
     cd(mktempdir()) do
         silently(`$(HMMER_jll.hmmfetch()) -O $several first`)
         expected = read("first")
         rm("first")
-        @test read(HMMER.hmmfetch(several, "first"; O=true).o) == read("first") == expected
+        @test read(HMMER.hmmfetch(several, "first"; O = true).o) == read("first") == expected
     end
 end
 
@@ -216,32 +217,32 @@ end
     proteins, nucleic = converted("globins.fa", "fasta", data("globins4.sto")), converted("made.fa", "fasta", data("MADE1.sto"))
     for outformat in ("stockholm", "a2m", "afa", "clustal", "clustallike", "pfam", "phylip", "phylips", "psiblast", "selex")
         compare(:hmmalign, last(MODELS[1]), proteins; outformat)
-        compare(:hmmalign, last(MODELS[3]), nucleic; outformat, trim=true)
+        compare(:hmmalign, last(MODELS[3]), nucleic; outformat, trim = true)
     end
-    compare(:hmmalign, last(MODELS[1]), data("globins45.fa"); amino=true, trim=true, informat="fasta")
-    compare(:hmmalign, last(MODELS[3]), input("rna.fa", replace(read(nucleic, String), r"T(?=[A-Z]+$)"m => "U")); dna=true)
-    compare(:hmmalign, last(MODELS[2]), data("fn3.sto"); mapali=data("fn3.sto"), informat="stockholm")
+    compare(:hmmalign, last(MODELS[1]), data("globins45.fa"); amino = true, trim = true, informat = "fasta")
+    compare(:hmmalign, last(MODELS[3]), input("rna.fa", replace(read(nucleic, String), r"T(?=[A-Z]+$)"m => "U")); dna = true)
+    compare(:hmmalign, last(MODELS[2]), data("fn3.sto"); mapali = data("fn3.sto"), informat = "stockholm")
     compare(:hmmalign, last(MODELS[1]), suite("formats.uniprot"))
     compare(:hmmalign, last(MODELS[1]), suite("formats.fasta"))
     # models with all the annotations, and a mask
-    for (name, text, options) in (("masked", read(ANNOTATED_MSA, String), (;)), ("masked2", read(ANNOTATED_MSA, String), (; hand=true)), ("masked3", NUCLEIC, (; rna=true)))
+    for (name, text, options) in (("masked", read(ANNOTATED_MSA, String), (;)), ("masked2", read(ANNOTATED_MSA, String), (; hand = true)), ("masked3", NUCLEIC, (; rna = true)))
         msafile = input("$name.sto", text)
         silently(`$(HMMER_jll.hmmbuild()) $(flags(options)) $(tmp("$name.hmm")) $msafile`)
         compare(:hmmalign, tmp("$name.hmm"), msafile)
-        compare(:hmmalign, tmp("$name.hmm"), msafile; mapali=msafile)
-        compare(:hmmalign, tmp("$name.hmm"), msafile; mapali=msafile, trim=true, outformat="pfam")
+        compare(:hmmalign, tmp("$name.hmm"), msafile; mapali = msafile)
+        compare(:hmmalign, tmp("$name.hmm"), msafile; mapali = msafile, trim = true, outformat = "pfam")
     end
-    @test both_fail(:hmmalign, last(MODELS[1]), proteins; dna=true)
-    @test both_fail(:hmmalign, last(MODELS[1]), proteins; mapali=data("fn3.sto"))
-    @test both_fail(:hmmalign, last(MODELS[1]), proteins; informat="embl")
+    @test both_fail(:hmmalign, last(MODELS[1]), proteins; dna = true)
+    @test both_fail(:hmmalign, last(MODELS[1]), proteins; mapali = data("fn3.sto"))
+    @test both_fail(:hmmalign, last(MODELS[1]), proteins; informat = "embl")
 end
 
 @testset "hmmemit: other options" begin
     for path in (SEVERAL, last(MODELS[3]))
         for options in (
-            (; c=true), (; C=true), (; C=true, minl=0.5), (; C=true, minu=0.5), (; C=true, minl=1.0, minu=1.0), (; seed=1), (; seed=2, N=3, p=true),
-            (; seed=3, N=5, p=true, L=1), (; seed=5, a=true), (; seed=6, N=5, p=true, uniglocal=true, L=0), (; seed=123456789, N=100),
-        )
+                (; c = true), (; C = true), (; C = true, minl = 0.5), (; C = true, minu = 0.5), (; C = true, minl = 1.0, minu = 1.0), (; seed = 1), (; seed = 2, N = 3, p = true),
+                (; seed = 3, N = 5, p = true, L = 1), (; seed = 5, a = true), (; seed = 6, N = 5, p = true, uniglocal = true, L = 0), (; seed = 123456789, N = 100),
+            )
             compare(:hmmemit, path; options...)
         end
     end
@@ -249,35 +250,35 @@ end
 
 @testset "alimask: other options" begin
     for (msafile, options) in (
-        ANNOTATED_MSA => (; alirange="1-2", appendmask=true), ANNOTATED_MSA => (; modelrange="3-3,20-21", appendmask=true, hand=true), ANNOTATED_MSA => (; alirange="20..24"),
-        NUCLEIC_MSA => (; modelrange="5-9", rna=true, fragthresh=0.9), NUCLEIC_MSA => (; modelrange="5-9", rna=true, wblosum=true, wid=0.9), NUCLEIC_MSA => (; alirange="1-41", rna=true, outformat="pfam"),
-        data("fn3.sto") => (; modelrange="1-2", wnone=true, informat="stockholm", amino=true), data("fn3.sto") => (; modelrange="1-2,4-5", wpb=true, fast=true, seed=3),
-        converted("unnamed.afa", "afa", data("globins4.sto")) => (; modelrange="10-12", informat="afa"),
-    )
+            ANNOTATED_MSA => (; alirange = "1-2", appendmask = true), ANNOTATED_MSA => (; modelrange = "3-3,20-21", appendmask = true, hand = true), ANNOTATED_MSA => (; alirange = "20..24"),
+            NUCLEIC_MSA => (; modelrange = "5-9", rna = true, fragthresh = 0.9), NUCLEIC_MSA => (; modelrange = "5-9", rna = true, wblosum = true, wid = 0.9), NUCLEIC_MSA => (; alirange = "1-41", rna = true, outformat = "pfam"),
+            data("fn3.sto") => (; modelrange = "1-2", wnone = true, informat = "stockholm", amino = true), data("fn3.sto") => (; modelrange = "1-2,4-5", wpb = true, fast = true, seed = 3),
+            converted("unnamed.afa", "afa", data("globins4.sto")) => (; modelrange = "10-12", informat = "afa"),
+        )
         compare_mask(msafile; options...)
     end
     for (msafile, options) in (
-        ANNOTATED_MSA => (; model2ali="1-5,11-12"), ANNOTATED_MSA => (; ali2model="11-13,1-24,12-12"), ANNOTATED_MSA => (; ali2model="11-12"), NUCLEIC_MSA => (; ali2model="1-41,13-16", rna=true),
-        ANNOTATED_MSA => (; model2ali="1-21", hand=true),
-    )
+            ANNOTATED_MSA => (; model2ali = "1-5,11-12"), ANNOTATED_MSA => (; ali2model = "11-13,1-24,12-12"), ANNOTATED_MSA => (; ali2model = "11-12"), NUCLEIC_MSA => (; ali2model = "1-41,13-16", rna = true),
+            ANNOTATED_MSA => (; model2ali = "1-21", hand = true),
+        )
         compare(:alimask, msafile; options...)
     end
-    for options in ((; model2ali="1-50"), (; alirange="5-3"), (; alirange="0-3"), (; alirange="1-500"), (; modelrange="5"), (; modelrange="x-y"), (; model2ali="0-2"))
+    for options in ((; model2ali = "1-50"), (; alirange = "5-3"), (; alirange = "0-3"), (; alirange = "1-500"), (; modelrange = "5"), (; modelrange = "x-y"), (; model2ali = "0-2"))
         @test both_fail(:alimask, ANNOTATED_MSA; options...)
     end
 end
 
 @testset "hmmsim: other options" begin
     for options in (
-        (;), (; v=true, a=true, sw=true), (; a=true, s=true), (; a=true, ls=true), (; fs=true, L=30, N=10), (; fwd=true, tmin=0.03, tmax=0.1, tpoints=4, tlinear=true),
-        (; fwd=true, sw=true, EfL=50, EfN=100, Eft=0.1), (; fwd=true, ls=true), (; msv=true, EmL=50, EmN=100), (; EvL=50, EvN=100, x_no_lengthmodel=true), (; hyb=true, sw=true),
-        (; msv=true, bgflat=true), (; fast=true, fwd=true), (; fast=true, vit=true, sw=true), (; fast=true, msv=true), (; msv=true, nu=3.0), (; pthresh=0.5, bgcomp=true, fwd=true), (; hyb=true, x_no_lengthmodel=true),
-        (; fast=true, fwd=true, sw=true, bgflat=true),
-    )
-        compare_simulation(SEVERAL; seed=11, N=50, options...)
-        compare_simulation(last(MODELS[3]); seed=12, N=50, options...)
+            (;), (; v = true, a = true, sw = true), (; a = true, s = true), (; a = true, ls = true), (; fs = true, L = 30, N = 10), (; fwd = true, tmin = 0.03, tmax = 0.1, tpoints = 4, tlinear = true),
+            (; fwd = true, sw = true, EfL = 50, EfN = 100, Eft = 0.1), (; fwd = true, ls = true), (; msv = true, EmL = 50, EmN = 100), (; EvL = 50, EvN = 100, x_no_lengthmodel = true), (; hyb = true, sw = true),
+            (; msv = true, bgflat = true), (; fast = true, fwd = true), (; fast = true, vit = true, sw = true), (; fast = true, msv = true), (; msv = true, nu = 3.0), (; pthresh = 0.5, bgcomp = true, fwd = true), (; hyb = true, x_no_lengthmodel = true),
+            (; fast = true, fwd = true, sw = true, bgflat = true),
+        )
+        compare_simulation(SEVERAL; seed = 11, N = 50, options...)
+        compare_simulation(last(MODELS[3]); seed = 12, N = 50, options...)
     end
-    @test both_fail(:hmmsim, suite("20aa.hmm"); N=9) # too few
+    @test both_fail(:hmmsim, suite("20aa.hmm"); N = 9) # too few
 end
 
 "Run `f` with a file as the standard input."
@@ -285,51 +286,51 @@ with_input(f, path) = open(io -> redirect_stdin(f, io), path)
 
 "Compare the main report of a program that reads `path` from the standard input, which an argument `-` stands for."
 function compare_piped(program::Symbol, path, arguments...; options...)
-    run(pipeline(`$(getproperty(HMMER_jll, program)()) $(flags(options)) $(collect(arguments))`; stdin=path, stdout=tmp("expected")))
-    @test same_output(with_input(() -> getproperty(HMMER, program)(arguments...; options...), path).o, tmp("expected"))
+    run(pipeline(`$(getproperty(HMMER_jll, program)()) $(flags(options)) $(collect(arguments))`; stdin = path, stdout = tmp("expected")))
+    return @test same_output(with_input(() -> getproperty(HMMER, program)(arguments...; options...), path).o, tmp("expected"))
 end
 
 "Sequences that models of a file emit, with others around them."
-function emitted_sequences(name, hmmfile, n; seed=1)
+function emitted_sequences(name, hmmfile, n; seed = 1)
     return input(name, read(`$(HMMER_jll.hmmemit()) -p -L 60 -N $n --seed $seed $hmmfile`))
 end
 
 @testset "input from streams and in other formats" begin
     hmmfile, fasta, queries = last(MODELS[1]), converted("globins.fa", "fasta", data("globins4.sto")), data("HBB_HUMAN")
-    compare_piped(:hmmsearch, fasta, hmmfile, "-"; cpu=1)
-    compare_piped(:hmmsearch, hmmfile, "-", fasta; cpu=1)
+    compare_piped(:hmmsearch, fasta, hmmfile, "-"; cpu = 1)
+    compare_piped(:hmmsearch, hmmfile, "-", fasta; cpu = 1)
     compare_piped(:hmmalign, fasta, hmmfile, "-")
     compare_piped(:hmmalign, hmmfile, "-", fasta)
     compare_piped(:hmmstat, hmmfile, "-")
     compare_piped(:hmmconvert, hmmfile, "-")
-    compare_piped(:hmmemit, hmmfile, "-"; seed=3)
+    compare_piped(:hmmemit, hmmfile, "-"; seed = 3)
     compare_piped(:hmmfetch, hmmfile, "-", "globins4")
-    compare_piped(:phmmer, queries, "-", fasta; cpu=1)
-    compare_piped(:phmmer, fasta, queries, "-"; cpu=1)
-    compare_piped(:jackhmmer, queries, "-", fasta; cpu=1, N=2)
-    compare_piped(:alimask, data("fn3.sto"), "-"; model2ali="2-10", informat="stockholm")
+    compare_piped(:phmmer, queries, "-", fasta; cpu = 1)
+    compare_piped(:phmmer, fasta, queries, "-"; cpu = 1)
+    compare_piped(:jackhmmer, queries, "-", fasta; cpu = 1, N = 2)
+    compare_piped(:alimask, data("fn3.sto"), "-"; model2ali = "2-10", informat = "stockholm")
     @test both_fail(:hmmsearch, SEVERAL, "-")
     @test both_fail(:hmmsearch, "-", "-")
     hmmdb = compare_press(tmp("small.hmm"), HMMER.read_hmms(SEVERAL))
-    compare_piped(:hmmscan, fasta, hmmdb, "-"; cpu=0)
-    compare_scan(hmmdb, data("globins4.sto"); qformat="stockholm", cpu=0)
-    compare_scan(hmmdb, fasta; cpu=4)
+    compare_piped(:hmmscan, fasta, hmmdb, "-"; cpu = 0)
+    compare_scan(hmmdb, data("globins4.sto"); qformat = "stockholm", cpu = 0)
+    compare_scan(hmmdb, fasta; cpu = 4)
     for format in ("a2m", "afa", "clustal", "pfam", "phylip", "psiblast", "selex", "stockholm")
         database = converted("database.$format", format, data("globins4.sto"))
-        compare_search(hmmfile, database; cpu=1, tformat=format)
-        compare_phmmer(queries, database; cpu=1, tformat=format)
+        compare_search(hmmfile, database; cpu = 1, tformat = format)
+        compare_phmmer(queries, database; cpu = 1, tformat = format)
     end
     for (name, format) in (("embl", "embl"), ("uniprot", "uniprot"), ("genbank", "genbank"), ("fasta", "fasta"))
-        compare_phmmer(suite("formats.$name"), suite("formats.$name"); cpu=1, qformat=format, tformat=format, max=true)
+        compare_phmmer(suite("formats.$name"), suite("formats.$name"); cpu = 1, qformat = format, tformat = format, max = true)
     end
-    compare_search(SEVERAL, suite("formats.uniprot"); cpu=1, max=true, E=1000)
-    @test both_fail(:hmmsearch, hmmfile, fasta; tformat="embl")
+    compare_search(SEVERAL, suite("formats.uniprot"); cpu = 1, max = true, E = 1000)
+    @test both_fail(:hmmsearch, hmmfile, fasta; tformat = "embl")
     @test both_fail(:hmmsearch, hmmfile, tmp("missing"))
     @test both_fail(:phmmer, tmp("missing"), fasta)
     @test both_fail(:hmmscan, hmmfile, fasta) # without `hmmpress`
     repeated = input("repeated.fa", read(fasta), read(fasta), replace(read(fasta, String), ">" => ">a"))
-    compare_search(hmmfile, repeated; cpu=1) # many ties
-    compare_phmmer(queries, repeated; cpu=1)
+    compare_search(hmmfile, repeated; cpu = 1) # many ties
+    compare_phmmer(queries, repeated; cpu = 1)
     for cutoff in (:cut_ga, :cut_nc, :cut_tc)
         @test both_fail(:hmmsearch, suite("20aa.hmm"), fasta; (; cutoff => true)...) # the model doesn't have them
     end
@@ -337,18 +338,18 @@ end
 
 @testset "small, annotated and nucleic models" begin
     suite_models = [suite("$name.hmm") for name in ("20aa", "3box", "Caudal_act", "M1", "PSE", "RRM_1", "ecori")]
-    annotated = HMMER.hmmbuild(ANNOTATED_MSA; hand=true).hmmout
-    nucleic = HMMER.hmmbuild(NUCLEIC_MSA; rna=true).hmmout
+    annotated = HMMER.hmmbuild(ANNOTATED_MSA; hand = true).hmmout
+    nucleic = HMMER.hmmbuild(NUCLEIC_MSA; rna = true).hmmout
     for (i, hmmfile) in enumerate([suite_models; SEVERAL; annotated; nucleic])
-        database = emitted_sequences("emitted.fa", hmmfile, 10; seed=i)
-        compare_search(hmmfile, database; cpu=1)
-        compare_search(hmmfile, database; cpu=4, acc=true, T=-5, domT=-5, incT=3, incdomT=3)
-        compare_search(hmmfile, database; cpu=1, max=true, nonull2=true)
+        database = emitted_sequences("emitted.fa", hmmfile, 10; seed = i)
+        compare_search(hmmfile, database; cpu = 1)
+        compare_search(hmmfile, database; cpu = 4, acc = true, T = -5, domT = -5, incT = 3, incdomT = 3)
+        compare_search(hmmfile, database; cpu = 1, max = true, nonull2 = true)
         hmmfile == SEVERAL && continue
         compare(:hmmalign, hmmfile, database)
-        compare(:hmmalign, hmmfile, database; trim=true, outformat="pfam")
+        compare(:hmmalign, hmmfile, database; trim = true, outformat = "pfam")
     end
-    compare_search(annotated, tmp("emitted.fa"); cpu=1, cut_ga=true)
+    compare_search(annotated, tmp("emitted.fa"); cpu = 1, cut_ga = true)
     # all the codes for residues
     for (hmmfile, residues) in ((last(MODELS[1]), "ACDEFGHIKLMNPQRSTVWYBJZOUX"), (last(MODELS[3]), "ACGTRYMKSWHBVDN"))
         database = emitted_sequences("emitted.fa", hmmfile, 6)
@@ -357,11 +358,11 @@ end
         # ending with a normal residue: to choose the case of other codes, C reads past the
         # end of an array at the last position of a query
         codes = input("codes.fa", read(database), ">odd\n", odd, "A\n>allx\n", residues[end]^100, "A\n")
-        compare_search(hmmfile, codes; cpu=1, E=100)
+        compare_search(hmmfile, codes; cpu = 1, E = 100)
         compare(:hmmalign, hmmfile, codes)
         hmmfile == last(MODELS[1]) || continue
-        compare_phmmer(codes, codes; cpu=1)
-        compare_jackhmmer(codes, codes; cpu=1, N=3)
+        compare_phmmer(codes, codes; cpu = 1)
+        compare_jackhmmer(codes, codes; cpu = 1, N = 3)
     end
 end
 
@@ -370,7 +371,7 @@ function mixed_options(rng, program)
     chance(p) = HMMER.rand_uniform(rng) < p
     pick(xs...) = xs[HMMER.rand_roll(rng, length(xs)) + 1]
     isdna = program in (:nhmmer, :nhmmscan)
-    options = Pair{Symbol,Any}[]
+    options = Pair{Symbol, Any}[]
     add(p, name, xs...) = chance(p) && push!(options, name => pick(xs...))
     if program in (:hmmsearch, :hmmscan, :nhmmer, :nhmmscan) && chance(0.15)
         push!(options, pick(:cut_ga, :cut_nc, :cut_tc) => true)
@@ -417,10 +418,10 @@ const MIXES = parse(Int, get(ENV, "HMMER_TEST_MIXES", "6")) # of options, for ea
     open(io -> foreach(sq -> HMMER.write_fasta(io, sq), HMMER.read_sequences(data("fn3.sto"))[3:5]), tmp("mixed.fa"), "w")
     for _ in 1:MIXES
         options = mixed_options(rng, program)
-        program === :hmmsearch ? compare_search(hmmdb, sequences; options..., cpu=1) :
-            program === :hmmscan ? compare_scan(hmmdb, sequences; options..., cpu=0) :
-            program === :phmmer ? compare_phmmer(tmp("mixed.fa"), sequences; options..., cpu=1) :
-            compare_jackhmmer(tmp("mixed.fa"), sequences; options..., cpu=1)
+        program === :hmmsearch ? compare_search(hmmdb, sequences; options..., cpu = 1) :
+            program === :hmmscan ? compare_scan(hmmdb, sequences; options..., cpu = 0) :
+            program === :phmmer ? compare_phmmer(tmp("mixed.fa"), sequences; options..., cpu = 1) :
+            compare_jackhmmer(tmp("mixed.fa"), sequences; options..., cpu = 1)
     end
 end
 
@@ -431,11 +432,11 @@ function compare_dna_scan(hmmdb, seqfile; options...)
     for name in (:tblout, :dfamtblout)
         @test same_output(getproperty(found, name), tmp(string(name)))
     end
-    @test same_output(found.o, tmp("output"))
+    return @test same_output(found.o, tmp("output"))
 end
 
 "Sequences of DNA with copies of others, many with mutations, in both strands."
-function dna_sequences(name, copies, lengths; seed=1, between=300, mutated=0.1)
+function dna_sequences(name, copies, lengths; seed = 1, between = 300, mutated = 0.1)
     rng = HMMER.MersenneRNG(seed)
     residue() = "ACGT"[HMMER.rand_roll(rng, 4) + 1]
     complement = Dict(zip("ACGTUN", "TGCAAN"))
@@ -462,53 +463,53 @@ aligned_residues(msafile) = [uppercase(filter(isletter, String(sq))) for sq in H
     aligned = converted("made1.afa", "afa", data("MADE1.sto"))
     # formats of the queries
     compare_dna_search(query, genome)
-    compare_dna_search(aligned, genome; qformat="afa")
+    compare_dna_search(aligned, genome; qformat = "afa")
     three = input("three.afa", (">" * record for record in split(read(aligned, String), '>')[2:4])...)
-    compare_dna_search(three, genome; qformat="afa", qsingle_seqs=true, E=1.0e-5)
-    compare_dna_search(converted("three.sto", "stockholm", three), genome; qformat="stockholm", qsingle_seqs=true, E=1.0e-5)
+    compare_dna_search(three, genome; qformat = "afa", qsingle_seqs = true, E = 1.0e-5)
+    compare_dna_search(converted("three.sto", "stockholm", three), genome; qformat = "stockholm", qsingle_seqs = true, E = 1.0e-5)
     @test both_fail(:nhmmer, aligned, genome) # aligned sequences or not?
-    @test both_fail(:nhmmer, model, genome; qsingle_seqs=true)
-    @test both_fail(:nhmmer, query, genome; qformat="embl")
+    @test both_fail(:nhmmer, model, genome; qsingle_seqs = true)
+    @test both_fail(:nhmmer, query, genome; qformat = "embl")
     @test both_fail(:nhmmer, last(MODELS[1]), genome)
-    compare_dna_search(query, genome; rna=true)
-    compare_dna_search(converted("made1.rna", "stockholm", data("MADE1.sto")), genome; rna=true)
-    compare_dna_search(query, converted("genome.sto", "stockholm", input("equal.fa", (">$i\n$(copies[1])\n" for i in 1:5)...)); tformat="stockholm")
+    compare_dna_search(query, genome; rna = true)
+    compare_dna_search(converted("made1.rna", "stockholm", data("MADE1.sto")), genome; rna = true)
+    compare_dna_search(query, converted("genome.sto", "stockholm", input("equal.fa", (">$i\n$(copies[1])\n" for i in 1:5)...)); tformat = "stockholm")
     # nothing to find
-    compare_dna_search(model, input("nothing.fa", ">a\nACGTGTCA\n>b\n", "ACGT"^50, "\n"); made_models=false, tformat="fasta", dna=true)
-    compare_dna_search(model, genome; made_models=false, incE=1.0e-50)
+    compare_dna_search(model, input("nothing.fa", ">a\nACGTGTCA\n>b\n", "ACGT"^50, "\n"); made_models = false, tformat = "fasta", dna = true)
+    compare_dna_search(model, genome; made_models = false, incE = 1.0e-50)
     # scores of substitutions
     matrix = input("dna.mat", "    A  C  G  T\n A  5 -4 -3 -4\n C -4  5 -4 -3\n G -3 -4  5 -4\n T -4 -3 -4  5\n")
-    compare_dna_search(query, genome; mxfile=matrix)
-    compare_dna_search(query, genome; mxfile=matrix, popen=0.02, pextend=0.3)
+    compare_dna_search(query, genome; mxfile = matrix)
+    compare_dna_search(query, genome; mxfile = matrix, popen = 0.02, pextend = 0.3)
     # annotated models
-    annotated = HMMER.hmmbuild(NUCLEIC_MSA; rna=true).hmmout
+    annotated = HMMER.hmmbuild(NUCLEIC_MSA; rna = true).hmmout
     HMMER.hmmpress(annotated)
     cutoffs = input("cutoffs.hmm", replace(read(model, String), r"^CKSUM.*$"m => s"\0\nGA    25.00 25.00;\nTC    30.00 30.00;\nNC    12.00 12.00;"))
     rna = dna_sequences("rna.fa", aligned_residues(NUCLEIC_MSA), (10, 10))
-    compare_dna_search(annotated, rna; made_models=false)
+    compare_dna_search(annotated, rna; made_models = false)
     compare_dna_scan(annotated, rna)
     hmmdb = input("dna-models.hmm", read(cutoffs), read(suite("3box.hmm")))
     HMMER.hmmpress(hmmdb)
     compare_dna_scan(hmmdb, genome)
     for cutoff in (:cut_ga, :cut_nc, :cut_tc)
-        compare_dna_search(cutoffs, genome; made_models=false, (; cutoff => true)...)
+        compare_dna_search(cutoffs, genome; made_models = false, (; cutoff => true)...)
         @test both_fail(:nhmmer, suite("3box.hmm"), genome; (; cutoff => true)...)
     end
 end
 
 @testset "a long array of repeats" begin # longer than the longest window
-    repeats = dna_sequences("repeats.fa", aligned_residues(data("MADE1.sto"))[1:1], (1300,); between=3, mutated=0.0)
-    compare_dna_search(last(MODELS[3]), repeats; made_models=false)
+    repeats = dna_sequences("repeats.fa", aligned_residues(data("MADE1.sto"))[1:1], (1300,); between = 3, mutated = 0.0)
+    compare_dna_search(last(MODELS[3]), repeats; made_models = false)
 end
 
 @testset "mixed options of $program" for (i, program) in enumerate((:nhmmer, :nhmmscan))
     rng = HMMER.MersenneRNG(200 + i)
-    genome = dna_sequences("genome.fa", aligned_residues(data("MADE1.sto")), (5, 20, 1); seed=i)
+    genome = dna_sequences("genome.fa", aligned_residues(data("MADE1.sto")), (5, 20, 1); seed = i)
     cutoffs = "GA    25.00 25.00;\nTC    30.00 30.00;\nNC    12.00 12.00;"
     model = input("dna-$program.hmm", replace(read(last(MODELS[3]), String), r"^CKSUM.*$"m => SubstitutionString("\\0\n$cutoffs")))
     HMMER.hmmpress(model)
     for _ in 1:MIXES
         options = mixed_options(rng, program)
-        program === :nhmmer ? compare_dna_search(model, genome; made_models=false, options...) : compare_dna_scan(model, genome; options...)
+        program === :nhmmer ? compare_dna_search(model, genome; made_models = false, options...) : compare_dna_scan(model, genome; options...)
     end
 end

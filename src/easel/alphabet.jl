@@ -23,7 +23,7 @@ struct Alphabet
     complement::Vector{UInt8}    # empty unless nucleic
 end
 
-function Alphabet(type::Symbol, symbols::String, K::Int, equiv, degeneracies, complement=UInt8[])
+function Alphabet(type::Symbol, symbols::String, K::Int, equiv, degeneracies, complement = UInt8[])
     sym = Vector{UInt8}(symbols)
     Kp = length(sym)
     inmap = fill(DSQ_ILLEGAL, 256)
@@ -44,7 +44,7 @@ function Alphabet(type::Symbol, symbols::String, K::Int, equiv, degeneracies, co
     for (c, residues) in degeneracies, r in residues
         degen[inmap[UInt8(r) + 1] + 1, inmap[UInt8(c) + 1] + 1] = true
     end
-    return Alphabet(type, K, Kp, sym, inmap, degen, vec(sum(degen; dims=1)), complement)
+    return Alphabet(type, K, Kp, sym, inmap, degen, vec(sum(degen; dims = 1)), complement)
 end
 
 const NUCLEIC_COMPLEMENT = UInt8[3, 2, 1, 0, 4, 6, 5, 8, 7, 9, 10, 14, 13, 12, 11, 15, 16, 17]
@@ -101,7 +101,7 @@ missingcode(abc::Alphabet) = UInt8(abc.Kp - 1)
 symbol(abc::Alphabet, x::Integer) = @inbounds abc.sym[x + 1]
 
 "Digitize the text of a sequence called `name`."
-function digitize(abc::Alphabet, seq, name="sequence")
+function digitize(abc::Alphabet, seq, name = "sequence")
     bytes = seq isa AbstractString ? codeunits(seq) : seq
     dsq = Vector{UInt8}(undef, length(bytes))
     for (i, c) in enumerate(bytes)
@@ -149,8 +149,8 @@ end
 "Set scores of degenerate residues to the `p`-weighted expectation of the canonical scores."
 function expect_scores!(sc::AbstractVector{Float32}, abc::Alphabet, p::AbstractVector{Float32})
     for x in (abc.K + 1):(abc.Kp - 3)
-        result = 0f0
-        denom = 0f0
+        result = 0.0f0
+        denom = 0.0f0
         for i in 1:abc.K
             if abc.degen[i, x + 1]
                 result += sc[i] * p[i]
@@ -165,7 +165,7 @@ end
 "Set odds ratios of degenerate residues to the unweighted average over the canonical ones."
 function average_scores!(sc::AbstractVector{Float32}, abc::Alphabet)
     for x in (abc.K + 1):(abc.Kp - 3)
-        result = 0f0
+        result = 0.0f0
         for i in 1:abc.K
             abc.degen[i, x + 1] && (result += sc[i])
         end

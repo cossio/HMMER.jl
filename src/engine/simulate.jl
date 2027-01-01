@@ -13,9 +13,9 @@ struct SimulationOptions
 end
 
 function SimulationOptions(;
-    n::Integer=1000, L::Integer=100, algorithm::Symbol=:viterbi, mode::Symbol=:local, fast::Bool=false,
-    nu::Real=2.0, length_model::Bool=true, background::Symbol=:standard,
-)
+        n::Integer = 1000, L::Integer = 100, algorithm::Symbol = :viterbi, mode::Symbol = :local, fast::Bool = false,
+        nu::Real = 2.0, length_model::Bool = true, background::Symbol = :standard,
+    )
     check_option(n > 0, :n, "positive")
     check_option(L > 0, :L, "positive")
     check_choice(algorithm, :algorithm, (:viterbi, :forward, :hybrid, :msv))
@@ -57,14 +57,14 @@ the E-values of a model can be trusted.
 - `seed=0`: seed of the random sequences; 0 picks an arbitrary one
 - `threads`: number of threads to use; by default, all the threads of the Julia session
 """
-function simulate_scores(hmm::ProfileHMM; seed::Integer=0, threads::Integer=Threads.nthreads(), options...)
+function simulate_scores(hmm::ProfileHMM; seed::Integer = 0, threads::Integer = Threads.nthreads(), options...)
     options = SimulationOptions(; options...)
     bg = simulation_background(hmm, options)
     return first(simulate_scores(MersenneRNG(seed), hmm, bg, options, threads))
 end
 
 "Also returns the lengths of the Viterbi alignments, if `lengths` is true."
-function simulate_scores(rng::EaselRNG, hmm::ProfileHMM, bg::Background, options::SimulationOptions, threads::Integer; lengths::Bool=false)
+function simulate_scores(rng::EaselRNG, hmm::ProfileHMM, bg::Background, options::SimulationOptions, threads::Integer; lengths::Bool = false)
     (; n, L) = options
     lengths && (options.fast || options.algorithm !== :viterbi) &&
         throw(ArgumentError("lengths of alignments are only available for Viterbi scores that are not `fast`"))
@@ -118,7 +118,7 @@ function fast_scorer(p::SearchProfile, lo::LogOdds, options::SimulationOptions, 
     exact! = exact_scorer(lo, options, xsc)
     lm = LengthModel(
         L, xsc.e_loop > -Inf32, exp32(xsc.loop), exp32(xsc.move), exp32(xsc.e_loop), exp32(xsc.e_move),
-        unbiased_byte(log32(3f0 / Float32(L + 3))), word(xsc.move),
+        unbiased_byte(log32(3.0f0 / Float32(L + 3))), word(xsc.move),
     )
     return function (ws::Workspace, matrix::GenericMatrix, dsq::Vector{UInt8})
         sc = GC.@preserve dsq with_flush_to_zero() do

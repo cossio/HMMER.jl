@@ -9,8 +9,10 @@ match columns that no sequence uses are kept; with `trim`, residues before the f
 and after the last one are left out. Posterior probabilities are annotated for the sequences
 from `pp_from` on.
 """
-function align_traces(sequences::AbstractVector{Vector{UInt8}}, names, traces::Vector{Trace}, M::Int, abc::Alphabet;
-                      all_consensus::Bool=false, trim::Bool=false, pp_from::Int=typemax(Int))
+function align_traces(
+        sequences::AbstractVector{Vector{UInt8}}, names, traces::Vector{Trace}, M::Int, abc::Alphabet;
+        all_consensus::Bool = false, trim::Bool = false, pp_from::Int = typemax(Int)
+    )
     haspp = pp_from <= length(traces)
     # width of the insertion after each match column, and which match columns to show
     inserted = zeros(Int, M + 1)

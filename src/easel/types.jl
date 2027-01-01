@@ -27,11 +27,11 @@ mutable struct Sequence
     acc::String
     desc::String
     residues::Vector{UInt8}
-    abc::Union{Alphabet,Nothing}
-    ss::Union{Vector{UInt8},Nothing}   # secondary structure annotation, one byte per residue
+    abc::Union{Alphabet, Nothing}
+    ss::Union{Vector{UInt8}, Nothing}   # secondary structure annotation, one byte per residue
     taxid::Int
 end
-Sequence(name, residues::Vector{UInt8}, abc=nothing; acc="", desc="", ss=nothing, taxid=-1) =
+Sequence(name, residues::Vector{UInt8}, abc = nothing; acc = "", desc = "", ss = nothing, taxid = -1) =
     Sequence(name, acc, desc, residues, abc, ss, taxid)
 Sequence(name, seq::AbstractString, abc::Alphabet; kws...) = Sequence(name, digitize(abc, seq), abc; kws...)
 Sequence(name, seq::AbstractString; kws...) = Sequence(name, Vector{UInt8}(seq); kws...)
@@ -39,11 +39,11 @@ Sequence(name, seq::AbstractString; kws...) = Sequence(name, Vector{UInt8}(seq);
 Base.length(sq::Sequence) = length(sq.residues)
 Base.String(sq::Sequence) = String(isnothing(sq.abc) ? copy(sq.residues) : textize(sq.abc, sq.residues))
 function Base.show(io::IO, sq::Sequence)
-    print(io, "Sequence(", repr(sq.name), ", ", length(sq), " residues)")
+    return print(io, "Sequence(", repr(sq.name), ", ", length(sq), " residues)")
 end
 
 const Annotation = Vector{UInt8}
-const OptAnnotation = Union{Annotation,Nothing}
+const OptAnnotation = Union{Annotation, Nothing}
 
 """
     MSA
@@ -61,12 +61,12 @@ Base.@kwdef mutable struct MSA
     names::Vector{String}
     weights::Vector{Float64} = ones(length(rows))
     alen::Int = isempty(rows) ? 0 : length(first(rows))
-    abc::Union{Alphabet,Nothing} = nothing
+    abc::Union{Alphabet, Nothing} = nothing
     has_weights::Bool = false              # weights were given in the file (or computed)
-    name::Union{String,Nothing} = nothing
-    desc::Union{String,Nothing} = nothing
-    acc::Union{String,Nothing} = nothing
-    author::Union{String,Nothing} = nothing
+    name::Union{String, Nothing} = nothing
+    desc::Union{String, Nothing} = nothing
+    acc::Union{String, Nothing} = nothing
+    author::Union{String, Nothing} = nothing
     # per-column annotation
     ss_cons::OptAnnotation = nothing
     sa_cons::OptAnnotation = nothing
@@ -74,27 +74,27 @@ Base.@kwdef mutable struct MSA
     rf::OptAnnotation = nothing
     mm::OptAnnotation = nothing
     # per-sequence annotation; `nothing`, or one entry per sequence
-    sqacc::Union{Vector{Union{String,Nothing}},Nothing} = nothing
-    sqdesc::Union{Vector{Union{String,Nothing}},Nothing} = nothing
-    ss::Union{Vector{OptAnnotation},Nothing} = nothing
-    sa::Union{Vector{OptAnnotation},Nothing} = nothing
-    pp::Union{Vector{OptAnnotation},Nothing} = nothing
+    sqacc::Union{Vector{Union{String, Nothing}}, Nothing} = nothing
+    sqdesc::Union{Vector{Union{String, Nothing}}, Nothing} = nothing
+    ss::Union{Vector{OptAnnotation}, Nothing} = nothing
+    sa::Union{Vector{OptAnnotation}, Nothing} = nothing
+    pp::Union{Vector{OptAnnotation}, Nothing} = nothing
     # Pfam cutoffs, in the order TC1 TC2 GA1 GA2 NC1 NC2
-    cutoffs::Vector{Union{Float32,Nothing}} = fill(nothing, 6)
+    cutoffs::Vector{Union{Float32, Nothing}} = fill(nothing, 6)
     # everything else in a Stockholm file, in order of appearance
     comments::Vector{String} = []
-    gf::Vector{Pair{String,String}} = []
-    gs::Vector{Pair{String,Vector{Union{String,Nothing}}}} = []
-    gc::Vector{Pair{String,Annotation}} = []
-    gr::Vector{Pair{String,Vector{OptAnnotation}}} = []
+    gf::Vector{Pair{String, String}} = []
+    gs::Vector{Pair{String, Vector{Union{String, Nothing}}}} = []
+    gc::Vector{Pair{String, Annotation}} = []
+    gr::Vector{Pair{String, Vector{OptAnnotation}}} = []
 end
 
-function MSA(rows::Vector{Vector{UInt8}}, names::Vector{String}, abc=nothing)
+function MSA(rows::Vector{Vector{UInt8}}, names::Vector{String}, abc = nothing)
     allequal(length, rows) || throw(ArgumentError("aligned sequences differ in length"))
     return MSA(; rows, names, abc)
 end
 
-function MSA(rows::AbstractVector{<:AbstractString}, names::AbstractVector{<:AbstractString}; name=nothing)
+function MSA(rows::AbstractVector{<:AbstractString}, names::AbstractVector{<:AbstractString}; name = nothing)
     length(rows) == length(names) || throw(ArgumentError("need one name for each sequence"))
     msa = MSA(Vector{UInt8}[Vector{UInt8}(row) for row in rows], collect(String, names))
     msa.name = name
@@ -103,7 +103,7 @@ end
 
 nseq(msa::MSA) = length(msa.rows)
 function Base.show(io::IO, msa::MSA)
-    print(io, "MSA(", nseq(msa), " sequences, ", msa.alen, " columns)")
+    return print(io, "MSA(", nseq(msa), " sequences, ", msa.alen, " columns)")
 end
 
 "Digitize a text-mode alignment in place."

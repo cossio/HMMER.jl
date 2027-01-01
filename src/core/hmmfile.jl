@@ -12,7 +12,7 @@ Write `x` with 5 decimals, right-aligned to `width`, or wider if it does not fit
 function write_fixed5(buf::Vector{UInt8}, pos::Int, x::Float32, width::Int)
     # Float32 * 10^5 is exact in double precision, so this rounds exactly as printf does.
     negative = signbit(x)
-    n = round(UInt64, abs(Float64(x)) * 1e5)
+    n = round(UInt64, abs(Float64(x)) * 1.0e5)
     # -log of denormal numbers can be over 100
     width = max(width, ndigits(n ÷ 100_000) + 6 + negative)
     p = pos + width - 1
@@ -49,7 +49,7 @@ function write_probabilities(io::IO, buf::Vector{UInt8}, p::AbstractVector{Float
             buf[pos + 8] = UInt8('*')
             pos += 9
         else
-            pos = write_fixed5(buf, pos + 1, x == 1 ? 0f0 : -log32(x), 8)
+            pos = write_fixed5(buf, pos + 1, x == 1 ? 0.0f0 : -log32(x), 8)
         end
     end
     write(io, view(buf, 1:(pos - 1)))
@@ -67,7 +67,7 @@ only ASCII.
 write_hmm(path::AbstractString, hmm; kws...) = open(io -> write_hmm(io, hmm; kws...), path, "w")
 write_hmm(io::IO, hmms; kws...) = foreach(hmm -> write_hmm(io, hmm; kws...), hmms)
 
-function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString="3/f", binary::Bool=false)
+function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString = "3/f", binary::Bool = false)
     format == "2" && !binary && return write_hmmer2(io, hmm)
     format in ("3/a", "3/b", "3/c", "3/d", "3/e", "3/f") || fail("No such 3.x output format code ", format, ".")
     version = last(format)
@@ -159,7 +159,7 @@ mutable struct HMMReader <: RecordReader{ProfileHMM}
     tokpos::Int           # next unread byte of the current line
     lineend::Int          # last byte of the current line
     lineno::Int
-    abc::Union{Alphabet,Nothing}
+    abc::Union{Alphabet, Nothing}
 end
 
 function HMMReader(path::AbstractString)
@@ -254,7 +254,7 @@ function read_probability!(r::HMMReader)
     range = next_range!(r)
     isempty(range) && format_error(r, "too few probability fields")
     bytes = r.bytes
-    @inbounds bytes[first(range)] == UInt8('*') && return 0f0
+    @inbounds bytes[first(range)] == UInt8('*') && return 0.0f0
     mantissa = 0
     decimals = -1
     simple = length(range) <= 15
@@ -347,7 +347,7 @@ or `2` for HMMER2. Returns the model with what they say, and the background of H
 """
 function read_header!(r::HMMReader, version::Char)
     hmmer2 = version == '2'
-    fields = Dict{Symbol,Any}()
+    fields = Dict{Symbol, Any}()
     abc, M = nothing, 0
     ev = fill(NaN32, 6)
     null = Float32[]
@@ -521,7 +521,7 @@ function index_hmms(path::AbstractString)
     isfile(path) && isgzipped(path) && fail("can't index HMM file ", path, ", which is compressed")
     isfile(path * ".ssi") && fail("SSI index ", path, ".ssi already exists; delete or rename it")
     r = HMMReader(path)
-    records, aliases = IndexedRecord[], Pair{String,String}[]
+    records, aliases = IndexedRecord[], Pair{String, String}[]
     while true
         # where the next model starts
         offset = something(findnext(!isspace ∘ Char, r.bytes, r.pos), r.pos) - 1
@@ -532,5 +532,5 @@ function index_hmms(path::AbstractString)
     end
     index = sprint(io -> write_ssi(io, [String(path)], records, aliases))
     write(path * ".ssi", index)
-    return (; models=length(records), accessions=length(aliases))
+    return (; models = length(records), accessions = length(aliases))
 end

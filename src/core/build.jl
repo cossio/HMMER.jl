@@ -17,29 +17,29 @@ struct BuildOptions
     fragthresh::Float64
     weights::Symbol                 # :pb, :gsc, :blosum or :none
     wid::Float64
-    neff::Union{Symbol,Float64}     # :entropy, :clusters, :none, or a number
-    ere::Union{Float64,Nothing}
+    neff::Union{Symbol, Float64}     # :entropy, :clusters, :none, or a number
+    ere::Union{Float64, Nothing}
     esigma::Float64
     eid::Float64
     prior::Symbol                   # :dirichlet, :laplace or :none
-    popen::Union{Float64,Nothing}
-    pextend::Union{Float64,Nothing}
-    maxinsertlen::Union{Int,Nothing}
+    popen::Union{Float64, Nothing}
+    pextend::Union{Float64, Nothing}
+    maxinsertlen::Union{Int, Nothing}
     w_beta::Float64
-    w_length::Union{Int,Nothing}
+    w_length::Union{Int, Nothing}
     calibration::@NamedTuple{seed::Int, EmL::Int, EmN::Int, EvL::Int, EvN::Int, EfL::Int, EfN::Int, Eft::Float64}
 end
 
 function BuildOptions(;
-    columns::Symbol=:fast, symfrac::Real=0.5, fragthresh::Real=0.5,
-    weights::Symbol=:pb, wid::Real=0.62,
-    neff::Union{Symbol,Real}=:entropy, ere::Union{Real,Nothing}=nothing, esigma::Real=45.0, eid::Real=0.62,
-    prior::Symbol=:dirichlet, popen::Union{Real,Nothing}=nothing, pextend::Union{Real,Nothing}=nothing,
-    maxinsertlen::Union{Integer,Nothing}=nothing,
-    w_beta::Real=1e-7, w_length::Union{Integer,Nothing}=nothing,
-    seed::Integer=42, EmL::Integer=200, EmN::Integer=200, EvL::Integer=200, EvN::Integer=200,
-    EfL::Integer=100, EfN::Integer=200, Eft::Real=0.04,
-)
+        columns::Symbol = :fast, symfrac::Real = 0.5, fragthresh::Real = 0.5,
+        weights::Symbol = :pb, wid::Real = 0.62,
+        neff::Union{Symbol, Real} = :entropy, ere::Union{Real, Nothing} = nothing, esigma::Real = 45.0, eid::Real = 0.62,
+        prior::Symbol = :dirichlet, popen::Union{Real, Nothing} = nothing, pextend::Union{Real, Nothing} = nothing,
+        maxinsertlen::Union{Integer, Nothing} = nothing,
+        w_beta::Real = 1.0e-7, w_length::Union{Integer, Nothing} = nothing,
+        seed::Integer = 42, EmL::Integer = 200, EmN::Integer = 200, EvL::Integer = 200, EvN::Integer = 200,
+        EfL::Integer = 100, EfN::Integer = 200, Eft::Real = 0.04,
+    )
     check_choice(columns, :columns, (:fast, :hand))
     check_choice(weights, :weights, (:pb, :gsc, :blosum, :none))
     check_choice(prior, :prior, (:dirichlet, :laplace, :none))
@@ -87,7 +87,7 @@ function checksum(msa::MSA)
 end
 
 "Turn the terminal gaps of sequences no longer than `threshold` of the alignment into missing data."
-function mark_fragments!(msa::MSA, threshold=0.5)
+function mark_fragments!(msa::MSA, threshold = 0.5)
     missing_x = missingcode(msa.abc)
     for row in msa.rows
         count(x -> isresidue(msa.abc, x), row) <= threshold * msa.alen || continue
@@ -100,7 +100,7 @@ function mark_fragments!(msa::MSA, threshold=0.5)
 end
 
 "Columns in which at least `symfrac` of the weighted symbols are residues."
-function assign_match_columns(msa::MSA, symfrac::Float32=0.5f0)
+function assign_match_columns(msa::MSA, symfrac::Float32 = 0.5f0)
     r = zeros(Float32, msa.alen)
     total = zeros(Float32, msa.alen)
     for (row, w) in zip(msa.rows, msa.weights)
@@ -157,7 +157,7 @@ end
 
 "Set the relative weights of the sequences."
 function relative_weights!(msa::MSA, options::BuildOptions)
-    options.weights === :pb && return position_based_weights!(msa; use_rf=options.columns === :hand)
+    options.weights === :pb && return position_based_weights!(msa; use_rf = options.columns === :hand)
     options.weights === :gsc && return tree_weights!(msa)
     options.weights === :blosum && return cluster_weights!(msa, options.wid)
     fill!(msa.weights, 1.0)
@@ -273,7 +273,7 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
     set_composition!(hmm)
     set_consensus!(hmm)
     tc1, tc2, ga1, ga2, nc1, nc2 = msa.cutoffs
-    cutoff(a, b) = maybe(a -> (a, something(b, -99999f0)), a)
+    cutoff(a, b) = maybe(a -> (a, something(b, -99999.0f0)), a)
     hmm.ga = cutoff(ga1, ga2)
     hmm.tc = cutoff(tc1, tc2)
     hmm.nc = cutoff(nc1, nc2)
@@ -289,10 +289,10 @@ function build_with_traces(input::MSA, name, options::BuildOptions)
 end
 
 "A copy of an alignment whose rows and weights can be changed."
-copy_for_editing(msa::MSA) = with_fields(msa; rows=copy.(msa.rows), weights=copy(msa.weights))
+copy_for_editing(msa::MSA) = with_fields(msa; rows = copy.(msa.rows), weights = copy(msa.weights))
 
 "The current time in the format of C's `ctime`."
-function c_time(t::DateTime=now())
+function c_time(t::DateTime = now())
     return string(
         dayabbr(t), ' ', monthabbr(t), ' ', lpad(day(t), 2), ' ', Dates.format(t, "HH:MM:SS"), ' ', year(t),
     )
@@ -329,7 +329,7 @@ The defaults of the other options are those of `hmmbuild`:
   is the mass of the tail fitted for Forward scores.
 - `seed=42`: seeds those random sequences; 0 picks an arbitrary seed.
 """
-function build(msa::MSA; name=msa.name, abc::Union{Alphabet,Nothing}=nothing, options...)
+function build(msa::MSA; name = msa.name, abc::Union{Alphabet, Nothing} = nothing, options...)
     options = BuildOptions(; options...)
     isnothing(abc) || msa.abc === abc || (msa = digitize!(copy_for_editing(msa), abc))
     return build_with_traces(msa, name, options).hmm

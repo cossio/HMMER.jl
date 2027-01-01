@@ -17,7 +17,7 @@ import HMMER
 alignment = tempname()
 write(alignment, "# STOCKHOLM 1.0\nseq1 ACDEFGHIK\nseq2 ACDEYGHIK\n//\n")
 
-model = HMMER.hmmbuild(alignment; amino=true, n="toy_profile")
+model = HMMER.hmmbuild(alignment; amino = true, n = "toy_profile")
 
 # The profile HMM is written to `model.hmmout`, and a human-readable summary to
 # `model.o`:
@@ -52,7 +52,7 @@ profile = HMMER.hmmfetch(model.hmmout, "toy_profile")
 seqfile = tempname()
 write(seqfile, ">seq1\nACDEFGHIK\n>seq2\nACDEYGHIK\n")
 
-aligned = HMMER.hmmalign(profile.o, seqfile; outformat="afa")
+aligned = HMMER.hmmalign(profile.o, seqfile; outformat = "afa")
 
 print(read(aligned.o, String))
 
@@ -73,7 +73,7 @@ print(read(fasta.o, String))
 # The functions [`HMMER.build`](@ref), [`HMMER.search`](@ref) and
 # [`HMMER.align`](@ref) take and return Julia objects.
 
-msa = HMMER.MSA(["ACDEFGHIK", "ACDEYGHIK"], ["seq1", "seq2"]; name="toy_profile")
+msa = HMMER.MSA(["ACDEFGHIK", "ACDEYGHIK"], ["seq1", "seq2"]; name = "toy_profile")
 hmm = HMMER.build(msa)
 
 # The result of a search is a vector of hits, best first:

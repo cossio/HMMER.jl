@@ -105,7 +105,7 @@ function amino_prior()
     ]
     return Prior(
         DirichletMixture([0.7939, 0.0278, 0.0135]), DirichletMixture([0.1551, 0.1331]),
-        DirichletMixture([0.9002, 0.5630]), DirichletMixture(q, alpha), DirichletMixture(insert),
+        DirichletMixture([0.9002, 0.563]), DirichletMixture(q, alpha), DirichletMixture(insert),
     )
 end
 
@@ -130,7 +130,7 @@ function laplace_prior(abc::Alphabet)
 end
 
 "The prior called `name`: `:dirichlet`, `:laplace`, or `:none`, which gives `nothing`."
-function prior_for(abc::Alphabet, name::Symbol=:dirichlet)
+function prior_for(abc::Alphabet, name::Symbol = :dirichlet)
     name === :none && return nothing
     name === :laplace && return laplace_prior(abc)
     return isnucleic(abc) ? nucleic_prior() : amino_prior()
@@ -172,7 +172,7 @@ function estimate_parameters!(hmm::ProfileHMM, ::Nothing)
     t[DM, M + 1] = 1
     t[DD, M + 1] = 0
     if t[MD, M + 1] > 0 # no counts at the last node
-        t[MM:MD, M + 1] .= (0.5f0, 0.5f0, 0f0)
+        t[MM:MD, M + 1] .= (0.5f0, 0.5f0, 0.0f0)
     end
     return hmm
 end
