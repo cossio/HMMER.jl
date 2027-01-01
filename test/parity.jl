@@ -17,6 +17,9 @@ function similar_tokens(a, b)
     a == b && return true
     x, y = tryparse(Float64, a), tryparse(Float64, b)
     (isnothing(x) || isnothing(y)) && return false
+    # C HMMER takes numbers below the normal range as zero on x86-64, as this package does
+    # everywhere, but not on ARM
+    abs(x) < floatmin(Float64) && abs(y) < floatmin(Float64) && return true
     # coordinates, counts and lengths must be the same
     isnothing(tryparse(Int, a)) || isnothing(tryparse(Int, b)) || return false
     # a difference of 0.1 bits in a score is one of 7% in its E-value
@@ -33,10 +36,10 @@ end
 
 function same_output(path, reference)
     a, b = relevant_lines(path), relevant_lines(reference)
-    same = EXACT ? a == b : length(a) == length(b) && all(similar_lines.(a, b))
-    same && return true
+    agree = EXACT ? (==) : similar_lines
+    length(a) == length(b) && all(agree.(a, b)) && return true
     length(a) == length(b) || @info "different number of lines" length(a) length(b)
-    for (x, y) in Iterators.take(Iterators.filter(((x, y),) -> x != y, zip(a, b)), 3)
+    for (x, y) in Iterators.take(Iterators.filter(((x, y),) -> !agree(x, y), zip(a, b)), 3)
         println(" Julia: ", x, "\n     C: ", y)
     end
     return false
