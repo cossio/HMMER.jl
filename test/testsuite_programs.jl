@@ -1,13 +1,12 @@
-# HMMER's `testsuite/`, for the programs and options that this package has: the "exercises" of
-# `testsuite.sqc`, the integration tests `i*.pl` and `i*.sh`, and `src/hmmpress.itest.pl`.
+# HMMER's `testsuite/`: the "exercises" of `testsuite.sqc`, the integration tests `i*.pl`
+# and `i*.sh`, and `src/hmmpress.itest.pl`.
 #
 # The searches of DNA are in `testsuite_dna.jl`.
 #
-# Not here, for lack of the programs or options that they test:
-# - the part of i21 about NCBI databases;
+# Not here:
+# - the part of i21 about NCBI databases, which are not supported;
 # - i19 and i22 (hmmpgmd, hmmpgmd_shard and hmmc2): the daemon is not ported. It is a server for
-#   websites, and a Julia session already keeps databases in memory;
-# - the exercises of other options.
+#   websites, and a Julia session already keeps databases in memory.
 
 using Test: @test, @test_throws, @testset
 import HMMER

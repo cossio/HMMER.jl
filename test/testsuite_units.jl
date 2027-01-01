@@ -2,7 +2,7 @@
 # compare the vectorized kernels to plain implementations, on random models and sequences.
 #
 # Not here: tests of memory management, serialization, SSI indices, and other internals of the C
-# code. FM indices are tested in `testsuite_dna.jl`.
+# code.
 
 using Test: @test, @testset
 import HMMER
