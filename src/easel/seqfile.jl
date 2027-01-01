@@ -115,6 +115,30 @@ function sequence_inmap(format::Symbol, abc::Union{Alphabet,Nothing})
     return inmap
 end
 
+"The first line of the next sequence, or `nothing` if there are no more. Not for alignments."
+function first_line!(r::SequenceReader)
+    data = r.lines.data
+    isfirst(line) = r.format in (:genbank, :ddbj) ? hasprefix(data, line, "LOCUS   ") :
+        !all(i -> isspacebyte(data[i]), line)
+    line = nextline!(r.lines)
+    while !isnothing(line) && !isfirst(line)
+        line = nextline!(r.lines)
+    end
+    return line
+end
+
+function has_next(r::SequenceReader)
+    isnothing(r.msas) && return lookahead(() -> !isnothing(first_line!(r)), r.lines)
+    pos, lineno = r.lines.pos, r.lines.lineno
+    try
+        return next_alignment!(r)
+    catch e
+        # go back, for `read_next` to fail in the same way
+        r.lines.pos, r.lines.lineno = pos, lineno
+        return e isa HMMERError || rethrow()
+    end
+end
+
 "Read a sequence; `nothing` at the end of the input."
 function read_next(r::SequenceReader)
     r.format in (:fasta, :hmmpgmd, :daemon) && return read_fasta(r)
@@ -248,10 +272,7 @@ end
 
 function embl_header(r::SequenceReader)
     data = r.lines.data
-    line = nextline!(r.lines)
-    while !isnothing(line) && all(i -> isspacebyte(data[i]), line)
-        line = nextline!(r.lines)
-    end
+    line = first_line!(r)
     isnothing(line) && return nothing
     hasprefix(data, line, "ID   ") || sequence_fail_at(r, first(line), "failed to find ID line")
     name = field(data, line[6:end], " ;")
@@ -271,10 +292,7 @@ end
 
 function genbank_header(r::SequenceReader)
     data = r.lines.data
-    line = nextline!(r.lines)
-    while !isnothing(line) && !hasprefix(data, line, "LOCUS   ")
-        line = nextline!(r.lines)
-    end
+    line = first_line!(r)
     isnothing(line) && return nothing
     name = field(data, line[13:end], " ")
     isnothing(name) && sequence_fail_at(r, first(line), "failed to parse name on LOCUS line")
@@ -305,12 +323,18 @@ end
 # ---------------------------------------------------------------------------------------
 # Unaligned sequences from alignments
 
-function read_from_msa(r::SequenceReader)
+"Unless the current alignment has sequences left, go to the next one that has any; `false` if there is none."
+function next_alignment!(r::SequenceReader)
     while isnothing(r.msa) || r.row >= nseq(r.msa)
         r.msa = read_next(r.msas)
         r.row = 0
-        isnothing(r.msa) && return nothing
+        isnothing(r.msa) && return false
     end
+    return true
+end
+
+function read_from_msa(r::SequenceReader)
+    next_alignment!(r) || return nothing
     r.row += 1
     return Sequence(r.msa, r.row)
 end

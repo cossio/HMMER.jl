@@ -289,6 +289,9 @@ function read_probabilities!(r::HMMReader, p::AbstractVector{Float32})
     return p
 end
 
+has_next(r::HMMReader) = !isnothing(binary_hmm_version(r.bytes, r.pos)) ||
+    next_line!(HMMReader(r.bytes, r.path, r.pos, r.tokpos, r.lineend, r.lineno, r.abc))
+
 function read_next(r::HMMReader)
     isnothing(binary_hmm_version(r.bytes, r.pos)) || return next_binary_hmm!(r)
     next_line!(r) || return nothing

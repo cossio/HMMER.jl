@@ -19,12 +19,17 @@ six_decimals(x) = @sprintf("%f", x)
 
 """
 Readers of files with any number of records of type `T`. They iterate over the records, which
-`read_next(reader)` reads: it returns `nothing` at the end of the file.
+`read_next(reader)` reads: it returns `nothing` at the end of the file. `has_next(reader)` says
+if there is anything left to read, without advancing the reader or failing: if that is not a
+valid record, `read_next` fails.
+
+Iterating advances the reader, so it needs `isdone`: with it `isempty` and `zip` lose no records.
 """
 abstract type RecordReader{T} end
 Base.IteratorSize(::Type{<:RecordReader}) = Base.SizeUnknown()
 Base.eltype(::Type{<:RecordReader{T}}) where {T} = T
 Base.iterate(r::RecordReader, _=nothing) = maybe(record -> (record, nothing), read_next(r))
+Base.isdone(r::RecordReader, _=nothing) = !has_next(r)
 
 # --- checks of options ----------------------------------------------------------------
 

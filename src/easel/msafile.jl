@@ -91,6 +91,14 @@ function nextdata!(r::LineReader)
     return line
 end
 
+"The value of `f()`, after which the reader goes back to where it was."
+function lookahead(f, r::LineReader)
+    pos, lineno = r.pos, r.lineno
+    value = f()
+    r.pos, r.lineno = pos, lineno
+    return value
+end
+
 "Split off the first whitespace-delimited token: `(token, rest)`, or `nothing` if there is none."
 function token(data, line)
     n = last(line)
@@ -239,6 +247,22 @@ end
 Read all alignments of a file or `IO`. See [`MSAReader`](@ref) for the arguments.
 """
 read_msas(input; kws...) = collect(MSAReader(input; kws...))
+
+"The first line of the next alignment, after blank lines and comments; `nothing` at the end of the input."
+function first_line!(r::MSAReader)
+    data = r.lines.data
+    iscomment(line) = hasprefix(data, line, "#") && (
+        r.format in (:stockholm, :pfam) ? !hasprefix(data, line, "# STOCKHOLM") :
+        r.format === :selex && !hasprefix(data, line, "#=")
+    )
+    line = nextdata!(r.lines)
+    while !isnothing(line) && iscomment(line)
+        line = nextdata!(r.lines)
+    end
+    return line
+end
+
+has_next(r::MSAReader) = lookahead(() -> !isnothing(first_line!(r)), r.lines)
 
 "Read an alignment; `nothing` at the end of the input."
 function read_next(r::MSAReader)
@@ -565,10 +589,7 @@ end
 
 function read_stockholm(r::MSAReader)
     data = r.lines.data
-    line = nextdata!(r.lines)
-    while !isnothing(line) && hasprefix(data, line, "#") && !hasprefix(data, line, "# STOCKHOLM")
-        line = nextdata!(r.lines)
-    end
+    line = first_line!(r)
     isnothing(line) && return nothing
     hasprefix(data, line, "# STOCKHOLM 1.") || parsefail(r, "missing Stockholm header")
 
@@ -851,7 +872,7 @@ the end of each. Returns names and descriptions, or `nothing` at the end of the 
 """
 function read_fasta_records(f, done, r::MSAReader, what::String)
     data = r.lines.data
-    line = nextdata!(r.lines)
+    line = first_line!(r)
     isnothing(line) && return nothing
     names = String[]
     descs = Union{String,Nothing}[]
@@ -1009,7 +1030,7 @@ end
 
 function read_clustal(r::MSAReader)
     data = r.lines.data
-    line = nextdata!(r.lines)
+    line = first_line!(r)
     isnothing(line) && return nothing
     tok, rest = token(data, line)
     (r.format === :clustal && !hasprefix(data, tok, "CLUSTAL") || !contains_bytes(data, rest, "alignment")) &&
@@ -1028,7 +1049,7 @@ function read_clustal(r::MSAReader)
 end
 
 function read_psiblast(r::MSAReader)
-    line = nextdata!(r.lines)
+    line = first_line!(r)
     isnothing(line) && return nothing
     msa = MSA(Vector{UInt8}[], String[], r.abc)
     msa.rf = rf = UInt8[]
@@ -1067,10 +1088,7 @@ function read_selex_block!(r::MSAReader)
     data = r.lines.data
     iscomment(line) = hasprefix(data, line, "#") && !hasprefix(data, line, "#=")
     block = Tuple{String,UnitRange{Int},Int}[]
-    line = nextdata!(r.lines)
-    while !isnothing(line) && iscomment(line)
-        line = nextdata!(r.lines)
-    end
+    line = first_line!(r)
     while !isnothing(line) && !isblank(data, line)
         k = findfirst(tag -> hasprefix(data, line, tag), SELEX_TAGS)
         iscomment(line) || push!(block, (isnothing(k) ? "seq" : SELEX_TAGS[k], line, r.lines.lineno))
@@ -1186,7 +1204,7 @@ end
 
 function read_phylip(r::MSAReader)
     data = r.lines.data
-    line = nextdata!(r.lines)
+    line = first_line!(r)
     isnothing(line) && return nothing
     header = "first PHYLIP line should be <nseq> <alen>: "
     tok, rest = token(data, line)

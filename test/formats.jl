@@ -194,6 +194,68 @@ end
     @test_throws HMMER.HMMERError HMMER.esl_reformat("afa", sequences)
 end
 
+"The fields of records, to compare them."
+fields(x) = [getfield(x, name) for name in fieldnames(typeof(x))]
+errormessage(f) = try f(); nothing catch e; e.msg end
+
+# As the manual of Julia asks of iterators with state, `isempty` and `zip` must not take records.
+@testset "iteration over readers" begin
+    stockholm(input) = HMMER.MSAReader(input; format="stockholm")
+    sequences(format) = input -> HMMER.SequenceReader(input; format)
+    alignment = "# STOCKHOLM 1.0\ns1 ACDEF\ns2 ACDEF\n//\n"
+    nosequences = "# STOCKHOLM 1.0\n#=GC RF xxx\n//\n"
+    hmm = HMMER.build(HMMER.MSA(["ACDEF", "ACDEF"], ["a", "b"]; name="tiny"); abc=HMMER.AMINO)
+    hmms(; kws...) = sprint(io -> HMMER.write_hmm(io, [hmm, hmm, hmm]; kws...))
+    blank = "\n  \n\t\n"
+    # reader, text with several records, number of them, what can follow them, what can't
+    cases = [
+        (stockholm, alignment^3, 3, blank * "# a comment\n\n", "junk\n"),
+        (HMMER.MSAReader, ANNOTATED * NUCLEIC, 2, blank, "# STOCKHOLM 1.0\n"),
+        (sequences("stockholm"), nosequences * alignment^2 * nosequences, 4, nosequences * blank * "# a comment\n", nosequences * "junk\n"),
+        (sequences("fasta"), FASTA, 3, blank, ">\n"),
+        (sequences("embl"), EMBL^3, 3, blank, "junk\n"),
+        (sequences("genbank"), GENBANK^3, 3, blank * "junk\n", "LOCUS       x\n"),
+        (HMMER.HMMReader, hmms(), 3, blank * "# a comment\n", "junk\n"),
+        (HMMER.HMMReader, hmms(binary=true), 3, blank, "junk\n"),
+    ]
+    for format in ("a2m", "afa", "clustal", "phylip", "psiblast", "selex") # one alignment per file
+        text = reformat(format, write_input(alignment))
+        push!(cases, (input -> HMMER.MSAReader(input; format), text, 1, blank, ""))
+    end
+    @testset "$i" for (i, (reader, text, n, tail, junk)) in enumerate(cases)
+        open_reader(tail="") = reader(IOBuffer(text * tail))
+        records = fields.(collect(open_reader()))
+        @test length(records) == n
+        for tail in ("", tail)
+            r = open_reader(tail)
+            seen = []
+            while !isempty(r) && !isempty(r)
+                push!(seen, fields(first(r)))
+            end
+            @test isequal(seen, records)
+            @test isempty(r) && isnothing(iterate(r))
+
+            for pairs in (r -> zip(r, 1:(n - 1)), r -> zip(1:(n - 1), r))
+                r = open_reader(tail)
+                @test length(collect(pairs(r))) == n - 1
+                @test isequal(fields.(collect(r)), records[n:n])
+            end
+        end
+
+        # something that isn't a record is an error, also after `isempty`
+        isempty(junk) && continue
+        expected = errormessage(() -> collect(open_reader(junk)))
+        r = open_reader(junk)
+        foreach(_ -> iterate(r), 1:n)
+        @test !isempty(r) && !isempty(r)
+        @test !isnothing(expected) && errormessage(() -> iterate(r)) == expected
+    end
+
+    @test isempty(stockholm(IOBuffer("\n# only a comment\n")))
+    @test isempty(sequences("stockholm")(IOBuffer(nosequences)))
+    @test isempty(HMMER.HMMReader(IOBuffer("\n# only a comment\n")))
+end
+
 @testset "compressed input" begin
     # gzip of ">s1 desc\nACDEF\n"
     compressed = hex2bytes("1f8b08000000000002ffb32b365448492d4ee67274767175e302008b94a8b90f000000")
