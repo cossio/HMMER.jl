@@ -84,11 +84,13 @@ function nhmmer(
 )
     text = text_options(; acc, noali, notextw, textw)
     search_options = (; w_beta, w_length, options...)
-    DNAOptions(; search_options...)
+    DNAOptions(; search_options...) # throws if they are not valid
     check_standard_input(queryfile, seqdb)
     abc = asserted_alphabet(false, dna, rna)
     queries = read_dna_queries(queryfile; qformat, qsingle_seqs, singlemx, abc)
     made_models = !(queries isa HMMReader)
+    targets = dna_targets(seqdb; format=tformat)
+    DNAOptions(targets; search_options...)
     scoring = nothing
     function model(query)
         query isa ProfileHMM && return query
@@ -127,7 +129,7 @@ function nhmmer(
         print(io, RULE, "\n\n")
         header = true
         threads = something(cpu, Threads.nthreads())
-        search_dna(Iterators.map(model, queries), DNATargets(seqdb; format=tformat); threads, search_options...) do result
+        search_dna(Iterators.map(model, queries), targets; threads, search_options...) do result
             made_models && write_hmm(hmmout, result.query)
             write_results(io, result; text...)
             write_target_table(tblout, result; header)
@@ -156,6 +158,17 @@ end
 "Write the options of [`search_dna`](@ref), those that are not the defaults, to the header of a report."
 function write_dna_settings(io::IO, options)
     write_threshold_settings(io, "sequence", options; first_filter="SSV", thresholds=(nothing, DNA_VITERBI_THRESHOLD, DNA_FORWARD_THRESHOLD))
+    real(name, default) = (x = given(options, name, default); isnothing(x) ? nothing : general_format(x, 6))
+    write_settings(io, 35, (
+        "FM Seed length" => given(options, :seed_max_depth, 15),
+        "FM score threshold (bits)" => real(:seed_sc_thresh, 14),
+        "FM score density (bits/pos)" => real(:seed_sc_density, 0.75),
+        "FM max neg-growth length" => given(options, :seed_drop_max_len, 4),
+        "FM max run drop" => real(:seed_drop_lim, 0.3),
+        "FM req positive run length" => given(options, :seed_req_pos, 5),
+        "FM consec consensus match req" => given(options, :seed_consens_match, 11),
+        "FM len used for Vit window" => given(options, :seed_ssv_length, 100),
+    ))
     flag(name, text="on") = isnothing(given(options, name, false)) ? nothing : text
     Z = given(options, :Z)
     write_settings(io, 35, (
@@ -171,3 +184,37 @@ write_window_settings(io::IO, w_beta, w_length) = write_settings(io, 35, (
     "window length beta value" => isnothing(w_beta) ? nothing : general_format(w_beta, 6),
     "window length " => w_length,
 ))
+
+"""
+    makehmmerdb(seqfile; informat=nothing, bin_length=256, sa_freq=8, block_size=50)
+
+Make a binary database from a file of DNA or RNA sequences, which [`nhmmer`](@ref) searches
+several times faster, with a small loss of sensitivity.
+
+Returns a named tuple with the paths of the output files:
+- `binaryfile`: the database
+- `o`: summary of the options
+
+Keyword arguments mirror the command-line options of the `makehmmerdb` program:
+- `informat`: format of `seqfile`; by default it is detected
+- `bin_length`: residues between the counts stored in the index; a power of 2, from 32 to 4096
+- `sa_freq`: rate at which the suffix array is sampled, a power of 2. With lower ones, more
+  positions are stored, and the search is faster but takes more memory.
+- `block_size`: length of the blocks in which the sequences are divided, in millions of residues
+"""
+function makehmmerdb(seqfile; informat=nothing, bin_length::Integer=256, sa_freq::Integer=8, block_size::Real=50)
+    sequences = SequenceReader(seqfile; format=informat, abc=:guess)
+    isnucleic(sequences.abc) || fail("makehmmerdb only takes DNA or RNA sequences")
+    binaryfile, o = with_output_files(2) do files, db, io
+        write_banner(io, "makehmmerdb", "build a HMMER binary-formatted database from an input sequence file")
+        write_settings(io, 43, (
+            "input sequence file" => input_name(seqfile),
+            "output binary-formatted HMMER database" => files[1],
+            "bin_length" => bin_length,
+            "suffix array sample rate" => sa_freq,
+        ))
+        print(io, RULE, "\n\n")
+        write_fm_database(db, sequences; bin_length, sa_freq, block_size)
+    end
+    return (; binaryfile, o)
+end

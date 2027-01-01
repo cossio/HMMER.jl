@@ -1,41 +1,6 @@
 # Searching DNA databases, on several threads.
 
 """
-Options of a search of DNA. The constructor takes the keyword arguments of [`search_dna`](@ref).
-"""
-struct DNAOptions
-    search::SearchOptions           # thresholds have other defaults than in a protein search
-    strand::Symbol                  # :both, :watson or :crick
-    # maximum length of hits, or the probability that they are longer, instead of those of the model
-    w_length::Union{Int,Nothing}
-    w_beta::Union{Float64,Nothing}
-end
-
-const SSV_THRESHOLD = 0.02
-const DNA_VITERBI_THRESHOLD = 3e-3
-const DNA_FORWARD_THRESHOLD = 3e-5
-
-function DNAOptions(;
-    watson::Bool=false, crick::Bool=false, w_length=nothing, w_beta=nothing,
-    max::Bool=false, F1=nothing, F2=nothing, F3=nothing, nobias::Bool=false, options...,
-)
-    exclusive(; watson, crick)
-    isnothing(w_beta) || 0 <= w_beta <= 1 || throw(ArgumentError("`w_beta` must be between 0 and 1"))
-    isnothing(w_length) || w_length >= 4 || throw(ArgumentError("`w_length` must be at least 4"))
-    foreach(keys(options)) do name
-        name in (:E, :T, :incE, :incT, :cut_ga, :cut_nc, :cut_tc, :nonull2, :Z, :seed) ||
-            throw(ArgumentError("unknown option for a search of DNA: $name"))
-    end
-    SearchOptions(; max, F1, F2, F3, nobias, options...) # throws if they are not compatible
-    search = SearchOptions(;
-        F1=something(F1, SSV_THRESHOLD), # not even `max` turns this filter off
-        F2=something(F2, max ? 1 : DNA_VITERBI_THRESHOLD), F3=something(F3, max ? 1 : DNA_FORWARD_THRESHOLD),
-        nobias=nobias || max, options...,
-    )
-    return DNAOptions(search, watson ? :watson : crick ? :crick : :both, w_length, w_beta)
-end
-
-"""
     DNASearchResult
 
 The outcome of searching nucleic sequences with a nucleic profile HMM: a vector of
@@ -191,6 +156,13 @@ function each_batch(f, sequences, abc::Alphabet, threads::Int)
     end
 end
 
+function reverse_complement!(dsq::Vector{UInt8}, abc::Alphabet)
+    table = abc.complement
+    for (i, x) in enumerate(dsq)
+        @inbounds dsq[i] = table[x + 1]
+    end
+    return reverse!(dsq)
+end
 function reverse_complement!(out::Vector{UInt8}, dsq::AbstractVector{UInt8}, abc::Alphabet)
     resize!(out, length(dsq))
     table = abc.complement
@@ -236,10 +208,12 @@ end
 search_dna(hmm::ProfileHMM, sequences; kws...) = only(search_dna([hmm], sequences; kws...))
 
 function search_dna(f, hmms, sequences; threads::Integer=Threads.nthreads(), kws...)
-    options = DNAOptions(; kws...)
+    DNAOptions(; kws...) # throws if they are not valid
+    targets = dna_targets(sequences)
+    options = DNAOptions(targets; kws...)
     for batch in Iterators.partition(hmms, 64)
         prepared = [nucleic_model(hmm, options) for hmm in batch]
-        foreach(f, search_dna_batch(prepared, sequences, options, max(1, Int(threads))))
+        foreach(f, search_dna_batch(prepared, targets, options, max(1, Int(threads))))
     end
     return nothing
 end
@@ -260,15 +234,29 @@ function nucleic_model(hmm::ProfileHMM, options::DNAOptions)
     return hmm
 end
 
-"A file or `IO` with the database, of the given format."
-struct DNATargets
-    input::Input
-    format::Union{AbstractString,Symbol,Nothing}
+"The contents of a file of sequences. Unlike a `SequenceReader`, it can be read several times."
+struct SequenceFile
+    data::Vector{UInt8}
+    source::String                  # file name, or an empty string
+    format::Union{Symbol,Nothing}
 end
-DNATargets(input::Input; format=nothing) = DNATargets(input, format)
 
-sequence_source(input::Input, abc::Alphabet) = sequence_source(DNATargets(input), abc)
-sequence_source(targets::DNATargets, abc::Alphabet) = SequenceReader(targets.input; targets.format, abc)
+"""
+What [`search_dna`](@ref) searches: an `FMDatabase`, a `SequenceFile` or a collection of sequences.
+The format of files is detected if it is `nothing`.
+"""
+function dna_targets(input::Input; format=nothing)
+    fmt = isnothing(format) ? nothing : format_symbol(ALL_FORMATS, format)
+    isnothing(fmt) == isnothing(format) || fail(format, " is not a recognized sequence database file format")
+    data = input isa IO ? maybe_gunzip(read(input)) : read_file(input)
+    if fmt === :fmindex || isnothing(fmt) && is_fm_database(data)
+        return FMDatabase(data)
+    end
+    return SequenceFile(data, input isa IO ? "" : input, fmt)
+end
+dna_targets(sequences) = sequences
+
+sequence_source(file::SequenceFile, abc::Alphabet) = SequenceReader(file.data, file.source; file.format, abc)
 sequence_source(sequences, ::Alphabet) = sequences
 
 function search_dna_batch(hmms, sequences, options::DNAOptions, threads::Int)
