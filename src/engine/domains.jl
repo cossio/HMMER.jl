@@ -88,12 +88,19 @@ heuristics on the posterior probabilities. Also leaves the biased composition co
 `ws.null2_scores`. `nothing` if the numbers left the range of single precision.
 """
 function find_domains!(ws::Workspace, p::SearchProfile, lm::LengthModel, sq::Sequence)
+    unihit = LengthModel(length(sq), false)
+    return find_domains!(ws, p, lm, sq) do i, j, null2_done
+        align_domain!(ws, p, unihit, sq, i, j, null2_done)
+    end
+end
+
+"As above, with a function `f(i, j, null2_done)` that makes the `Domain` for each envelope."
+function find_domains!(f, ws::Workspace, p::SearchProfile, lm::LengthModel, sq::Sequence)
     L = length(sq)
     decode_domains!(ws, lm) || return nothing
     resize!(ws.null2_scores, L)
     fill!(ws.null2_scores, 0f0)
     begins, ends, occupied = ws.begins, ws.ends, ws.occupied # entry i + 1 is residue i
-    unihit = LengthModel(L, false)
     domains = Domain[]
     nregions = nclustered = noverlaps = nenvelopes = 0
     from = -1
@@ -112,14 +119,14 @@ function find_domains!(ws::Workspace, p::SearchProfile, lm::LengthModel, sq::Seq
                 for (i2, j2) in cluster_domains!(ws, p, LengthModel(L, true), sq, from, j)
                     i2 <= last && (noverlaps += 1)
                     nenvelopes += 1
-                    dom = align_domain!(ws, p, unihit, sq, i2, j2, true)
+                    dom = f(i2, j2, true)
                     isnothing(dom) && continue
                     push!(domains, dom)
                     last = j2
                 end
             else
                 nenvelopes += 1
-                dom = align_domain!(ws, p, unihit, sq, from, j, false)
+                dom = f(from, j, false)
                 isnothing(dom) || push!(domains, dom)
             end
             from = -1

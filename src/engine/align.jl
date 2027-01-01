@@ -52,9 +52,9 @@ end
 
 """
 Call `f(state, i)` for `i` from 1 to `n` on several threads, each with its own `state`. If
-some calls fail, throws the exception of the first one.
+some calls fail, throws the exception of the first one. `finish` is called with each `state`.
 """
-function parallel_foreach(f, state, n::Int, threads::Integer)
+function parallel_foreach(f, state, n::Int, threads::Integer; finish=identity)
     next = Threads.Atomic{Int}(1)
     failure = Threads.Atomic{Int}(n + 1)
     exceptions = Dict{Int,Any}()
@@ -69,6 +69,7 @@ function parallel_foreach(f, state, n::Int, threads::Integer)
                 @lock guard exceptions[i] = e
             end
         end
+        finish(s)
     end
     if min(threads, n) <= 1
         worker()

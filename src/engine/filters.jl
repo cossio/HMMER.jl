@@ -147,7 +147,11 @@ end
 
 # --- Viterbi: the best gapped local alignment -----------------------------------------
 
-function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq::Ptr{UInt8}, L::Int)
+"""
+Every time that an alignment reaches `threshold`, if given, its end is added to `windows` and
+the calculation starts afresh.
+"""
+function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq::Ptr{UInt8}, L::Int, threshold::Int=32768, windows=nothing)
     W = WORD_LANES
     S = 2W # bytes per vector
     Q = nsegments(p.M, W)
@@ -195,6 +199,11 @@ function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq
                 c += 3S
             end
             xE = Int(maximum(xEv))
+            if xE >= threshold
+                add_windows!(windows, d, p.M, xE, i, L)
+                fill!(dp, lowest)
+                continue
+            end
             xE >= 32767 && return Inf32
             xC = max(xC, xE + e_move)
             xJ = max(xJ, xE + e_loop)
@@ -232,3 +241,13 @@ function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq
     xC > -32768 || return -Inf32
     return (Float32(xC) + Float32(lm.move_w) - Float32(BASE_W)) / SCALE_W - 3f0
 end
+
+"Add the nodes of row `i` with match score `xE` to `windows`, in the order in which HMMER does."
+function add_windows!(windows, d::Ptr{Int16}, M::Int, xE::Int, i::Int, L::Int)
+    Q = nsegments(M, WORD_LANES)
+    nodes = [k for k in 1:M if unsafe_load(d, 3 * WORD_LANES * ((k - 1) % Q) + (k - 1) ÷ Q + 1) == xE]
+    for k in sort!(nodes; by=k -> striped_order(k, M, 8))
+        push!(windows, Window(i, 1, k, L))
+    end
+end
+add_windows!(::Nothing, d, M, xE, i, L) = nothing
