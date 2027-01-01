@@ -16,7 +16,14 @@ relevant_lines(path) = filter(l -> !any(p -> startswith(l, p), VARIABLE), readli
 function similar_tokens(a, b)
     a == b && return true
     x, y = tryparse(Float64, a), tryparse(Float64, b)
-    return !isnothing(x) && !isnothing(y) && isapprox(x, y; rtol=0.05, atol=0.11)
+    (isnothing(x) || isnothing(y)) && return false
+    # coordinates, counts and lengths must be the same
+    isnothing(tryparse(Int, a)) || isnothing(tryparse(Int, b)) || return false
+    # a difference of 0.1 bits in a score is one of 7% in its E-value
+    occursin('e', a * b) && return isapprox(x, y; rtol=0.15)
+    # scores have one decimal, and other numbers have more
+    decimals = length(last(split(a, '.')))
+    return isapprox(x, y; rtol=0.05, atol=decimals == 1 ? 0.11 : decimals == 2 ? 0.02 : 0.001)
 end
 function similar_lines(a, b)
     occursin(" PP", a) && return occursin(" PP", b)

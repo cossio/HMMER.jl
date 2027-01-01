@@ -1234,10 +1234,10 @@ function read_phylip_interleaved!(r::MSAReader, names, rows, alen, line)
         isnothing(line) || !isblank(r.lines.data, line) || (line = nextdata!(r.lines))
         (isnothing(line) || length(rows[1]) >= alen) && break
     end
-    isnothing(line) || return unread!(r.lines, line)
     length(rows[1]) == alen || parsefail(
         r, "alignment length disagrees with header: header said ", alen, ", parsed ", length(rows[1]),
     )
+    isnothing(line) || unread!(r.lines, line)
     return nothing
 end
 

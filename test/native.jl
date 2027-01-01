@@ -7,6 +7,7 @@ using HMMER: MSA, Sequence
 data(name) = joinpath(@__DIR__, "data", name)
 const TINY = MSA(["ACDEFGHIK", "ACDEYGHIK", "ACDEWGHIK"], ["seq1", "seq2", "seq3"]; name="tiny")
 const TARGETS = [Sequence("hit1", "ACDEFGHIK"; desc="a hit"), Sequence("miss", "TTTTTTTTT"), Sequence("hit2", "ACDEWGHIK")]
+hmm_file(hmm) = (path = tempname(); HMMER.write_hmm(path, hmm); path)
 
 @testset "build" begin
     hmm = HMMER.build(TINY)
@@ -47,6 +48,41 @@ end
     dna = HMMER.build(MSA(["ACGT", "ACGT"], ["a", "b"]; name="n"); abc=HMMER.DNA)
     @test_throws HMMER.HMMERError HMMER.search([hmm, dna], TARGETS)
     @test_throws HMMER.HMMERError HMMER.search(hmm, [Sequence("bad", "ACD3F")])
+    protein = Sequence("protein", HMMER.digitize(HMMER.AMINO, "WYWYW"), HMMER.AMINO)
+    @test_throws HMMER.HMMERError HMMER.search(dna, [protein])
+    @test_throws HMMER.HMMERError HMMER.align(dna, [protein])
+end
+
+@testset "search with a reader of sequences" begin
+    hmm = HMMER.build(HMMER.read_msa(data("globins4.sto")); name="globins4")
+    scores(result) = [(hit.name, hit.score) for hit in result]
+    fasta, stockholm = data("globins45.fa"), tempname()
+    write(stockholm, read(HMMER.hmmalign(hmm_file(hmm), fasta).o))
+    expected = scores(HMMER.search(hmm, fasta))
+    @test length(expected) == 45
+    for path in (fasta, stockholm), abc in (nothing, HMMER.AMINO)
+        @test scores(HMMER.search(hmm, HMMER.SequenceReader(path; abc))) == expected
+    end
+    @test_throws HMMER.HMMERError HMMER.search(hmm, HMMER.SequenceReader(data("MADE1.sto"); abc=HMMER.DNA))
+end
+
+@testset "model without consensus" begin
+    hmm = HMMER.build(TINY)
+    expected = HMMER.search(hmm, TARGETS)
+    @test !isempty(expected)
+    consensus, hmm.consensus = hmm.consensus, nothing
+    hmm = HMMER.read_hmm(hmm_file(hmm))
+    @test isnothing(hmm.consensus)
+    @test sprint(HMMER.write_domain_table, HMMER.search(hmm, TARGETS)) == sprint(HMMER.write_domain_table, expected)
+    @test isnothing(hmm.consensus)
+end
+
+@testset "tiny probabilities in HMM files" begin
+    hmm = HMMER.build(TINY)
+    hmm.match[2:4, 3] .= (1f-44, 1f-40, 0)
+    again = HMMER.read_hmm(hmm_file(hmm))
+    @test again.match ≈ hmm.match atol = 1.0e-4
+    @test again.match[2:4, 3] ≈ hmm.match[2:4, 3] rtol = 0.1
 end
 
 @testset "threads" begin

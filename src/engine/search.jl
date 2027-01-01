@@ -34,8 +34,7 @@ end
 
 function each_sequence(f, seqs::Vector{Sequence}, block, abc::Alphabet)
     for i in block
-        sq = seqs[i]
-        f(isnothing(sq.abc) ? digitized(sq, abc) : sq)
+        f(digitized(seqs[i], abc))
     end
 end
 function each_sequence(f, r::SequenceReader, block, abc::Alphabet)
@@ -46,14 +45,17 @@ function each_sequence(f, r::SequenceReader, block, abc::Alphabet)
         f(sq)
     end
 end
-digitized(sq::Sequence, abc::Alphabet) =
-    Sequence(sq.name, digitize(abc, sq.residues, sq.name), abc; sq.acc, sq.desc, sq.ss, sq.taxid)
+function digitized(sq::Sequence, abc::Alphabet)
+    sq.abc === abc && return sq
+    isnothing(sq.abc) || fail("sequence ", sq.name, " and the model have different alphabets")
+    return Sequence(sq.name, digitize(abc, sq.residues, sq.name), abc; sq.acc, sq.desc, sq.ss, sq.taxid)
+end
 
 "Open a sequence file to search. FASTA files are parsed as they are searched."
-function open_database(path::AbstractString, abc::Alphabet; format=nothing)
-    r = SequenceReader(path; format, abc)
-    return r.format === :fasta ? r : collect(r)
-end
+open_database(path::AbstractString, abc::Alphabet) = open_database(SequenceReader(path; abc), abc)
+open_database(r::SequenceReader, abc::Alphabet) = r.format === :fasta && r.abc === abc ? r : collect(r)
+open_database(sequences::Vector{Sequence}, ::Alphabet) = sequences
+open_database(sequences, ::Alphabet) = collect(Sequence, sequences)
 
 "What one thread found in one block for one query."
 struct BlockResult
@@ -71,7 +73,8 @@ Search `sequences` for matches to a profile HMM, as `hmmsearch` does. Returns a
 returns a vector of results.
 
 `sequences` is a vector of [`Sequence`](@ref)s or the path of a file. In the latter case, a
-FASTA file is parsed while it is searched, so that it can be much larger than memory.
+FASTA file is parsed while it is searched, so that it can be much larger than memory, unless it
+is compressed.
 
 Sequences with an E-value up to `E`, and domains up to `domE`, are reported; `incE` and
 `incdomE` are the thresholds to consider them significant. `Z` is the number of sequences to
@@ -99,8 +102,7 @@ function search(f, hmms, sequences; threads::Integer=Threads.nthreads(), E=10.0,
     for batch in Iterators.partition(hmms, 64)
         if isnothing(abc)
             abc = first(batch).abc
-            database = sequences isa AbstractString ? open_database(sequences, abc) : sequences
-            database isa Database || (database = collect(Sequence, database))
+            database = open_database(sequences, abc)
         end
         for hmm in batch
             hmm.abc === abc || fail("models of different alphabets in one search")

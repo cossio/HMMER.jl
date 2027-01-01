@@ -68,6 +68,13 @@ end
     @test same(msa, read_text(rewrite(msa, "stockholm")))
 end
 
+@testset "wrong length in PHYLIP format" begin # not in the original, which accepts the first
+    for format in ("phylip", "phylips"), copies in (2, 1)
+        text = "2 3\nseq1      ACDE\nseq2      ACDE\n"^copies
+        @test occursin("disagrees with header", error_message(() -> read_text(text; format)))
+    end
+end
+
 @testset "several alignments in PHYLIP format" begin
     c = GOOD[findfirst(c -> c.name == "phylip good 1", GOOD)]
     reader = MSAReader(IOBuffer(c.text^3); abc=:guess)

@@ -104,7 +104,8 @@ function count_trace!(hmm::ProfileHMM, row::Vector{UInt8}, wt::Float32, tr::Trac
     t = hmm.transitions
     n = length(tr)
     first, last = 1, n
-    # in fragments, count only from the first to the last match state
+    # In fragments, count only from the first to the last match state. As in C HMMER, the
+    # emission of the last one is left out.
     if st[1] == State.B && st[2] == State.X
         z = findnext(==(State.M), st, 3)
         !isnothing(z) && z < n && (first = z)

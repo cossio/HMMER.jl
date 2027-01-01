@@ -455,7 +455,7 @@ function same_domain(a::Segment, b::Segment)
     overlap = min(a.j, b.j) - max(a.i, b.i) + 1
     n = min(a.j - a.i + 1, b.j - b.i + 1)
     Float32(overlap) / Float32(n) < 0.8f0 && return false
-    overlap = min(a.m, b.m) - max(a.k, b.k)
+    overlap = min(a.m, b.m) - max(a.k, b.k) # without + 1, as in C HMMER
     n = min(a.m - a.k + 1, b.m - b.k + 1)
     Float32(overlap) / Float32(n) < 0.8f0 && return false
     return abs((a.i - a.k) - (b.i - b.k)) <= 4 || abs((a.j - a.m) - (b.j - b.m)) <= 4

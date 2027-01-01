@@ -5,11 +5,16 @@ const HMMER_DATE = "Aug 2023"
 
 # --- fast number formatting -----------------------------------------------------------
 
-"Write `x ≥ 0` with 5 decimals, right-aligned to `width`, as C's `%*.5f`."
+"""
+Write `x` with 5 decimals, right-aligned to `width`, or wider if it does not fit, as C's
+`%*.5f`. Returns the position after it.
+"""
 function write_fixed5(buf::Vector{UInt8}, pos::Int, x::Float32, width::Int)
     # Float32 * 10^5 is exact in double precision, so this rounds exactly as printf does.
     negative = signbit(x)
     n = round(UInt64, abs(Float64(x)) * 1e5)
+    # -log of denormal numbers can be over 100
+    width = max(width, ndigits(n ÷ 100_000) + 6 + negative)
     p = pos + width - 1
     for digit in 1:5
         n, r = divrem(n, UInt64(10))
@@ -42,10 +47,10 @@ function write_probabilities(io::IO, buf::Vector{UInt8}, p::AbstractVector{Float
         if x == 0
             fill!(view(buf, (pos + 1):(pos + 7)), UInt8(' '))
             buf[pos + 8] = UInt8('*')
+            pos += 9
         else
-            write_fixed5(buf, pos + 1, x == 1 ? 0f0 : -log32(x), 8)
+            pos = write_fixed5(buf, pos + 1, x == 1 ? 0f0 : -log32(x), 8)
         end
-        pos += 9
     end
     write(io, view(buf, 1:(pos - 1)))
     return nothing
@@ -105,7 +110,7 @@ function write_hmm(io::IO, hmm::ProfileHMM)
     end
     print(io, "\n            m->m     m->i     m->d     i->m     i->i     d->m     d->d\n")
 
-    buf = Vector{UInt8}(undef, 9 * max(K, 7))
+    buf = Vector{UInt8}(undef, 10 * max(K, 7))
     if !isnothing(hmm.composition)
         print(io, "  COMPO ")
         write_probabilities(io, buf, hmm.composition)

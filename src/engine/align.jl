@@ -15,9 +15,8 @@ align(hmm::ProfileHMM, path::AbstractString; format=nothing, kws...) =
 
 function align(hmm::ProfileHMM, sequences; threads::Integer=Threads.nthreads())
     abc = hmm.abc
-    seqs = Sequence[isnothing(sq.abc) ? digitized(sq, abc) : sq for sq in sequences]
+    seqs = Sequence[digitized(sq, abc) for sq in sequences]
     isempty(seqs) && fail("no sequences to align")
-    all(sq -> sq.abc === abc, seqs) || fail("the sequences and the model have different alphabets")
     p = SearchProfile(hmm, Background(abc))
     traces = Vector{Trace}(undef, length(seqs))
     parallel_foreach(Workspace, length(seqs), threads) do ws, i

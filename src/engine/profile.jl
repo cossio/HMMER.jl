@@ -129,6 +129,7 @@ end
 
 function SearchProfile(hmm::ProfileHMM, bg::Background)
     isnothing(hmm.composition) && (hmm = set_composition!(shallow_copy(hmm)))
+    isnothing(hmm.consensus) && (hmm = set_consensus!(shallow_copy(hmm)))
     lo = LogOdds(hmm, bg)
     M, abc = hmm.M, hmm.abc
     msc, tsc = lo.msc, lo.tsc
