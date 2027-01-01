@@ -179,7 +179,7 @@ end
     @test occursin("Line 30: illegal character %", error_message(() -> sizes("genbank.bad.1")))
     parse_text(text; kws...) = HMMER.read_sequences(IOBuffer(text); kws...)
     @test occursin("Line 2: illegal character 1", error_message(() -> parse_text(">what happens with a bad character?\nACGT1ACGT\n")))
-    @test [(sq.name, sq.desc, length(sq)) for sq in parse_text(">truncated_nam")] == [("truncated_nam", "", 0)]
+    @test [(sq.name, sq.desc, length(sq)) for sq in parse_text(">truncated_nam")] == [("truncated_nam", nothing, 0)]
     @test [(sq.name, sq.desc, length(sq)) for sq in parse_text(">truncated in descripti")] ==
         [("truncated", "in descripti", 0)]
     @test length.(parse_text(">what happens with empty sequences?\n>we should accept them.\n")) == [0, 0]
@@ -195,12 +195,12 @@ end
         sequences = map(1:50) do i
             dsq = UInt8[roll(abc.Kp) for _ in 1:roll(400)]
             filter!(x -> !HMMER.isgap(abc, x) && !HMMER.ismissingdata(abc, x), dsq)
-            Sequence("seq$i", String(HMMER.textize(abc, dsq)); desc = roll(2) == 1 ? "description $i" : "")
+            Sequence("seq$i", String(HMMER.textize(abc, dsq)); desc = roll(2) == 1 ? "description $i" : nothing)
         end
         text = sprint() do io
             for sq in sequences
                 ugly || (HMMER.write_fasta(io, sq); continue)
-                print(io, '>', " "^roll(3), sq.name, " "^(1 + roll(3)), sq.desc, '\n')
+                print(io, '>', " "^roll(3), sq.name, " "^(1 + roll(3)), something(sq.desc, ""), '\n')
                 for c in String(sq)
                     roll(20) == 0 && print(io, rand_space())
                     print(io, c)
@@ -209,7 +209,7 @@ end
             end
         end
         again = HMMER.read_sequences(IOBuffer(text); format = "fasta")
-        @test [(sq.name, rstrip(sq.desc), uppercase(String(sq))) for sq in again] ==
+        @test [(sq.name, HMMER.maybe(rstrip, sq.desc), uppercase(String(sq))) for sq in again] ==
             [(sq.name, sq.desc, uppercase(String(sq))) for sq in sequences]
         digital = HMMER.read_sequences(IOBuffer(text); format = "fasta", abc)
         @test [sq.residues for sq in digital] == [HMMER.digitize(abc, sq.residues) for sq in sequences]

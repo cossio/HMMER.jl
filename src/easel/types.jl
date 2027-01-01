@@ -15,24 +15,24 @@ fail(msg...) = throw(HMMERError(string(msg...)))
     Sequence
 
 A biological sequence. `residues` holds digital codes when `abc` is an [`Alphabet`](@ref),
-and plain text otherwise. `acc` and `desc` are empty strings when absent. Convert it to a
-`String` to get the residues as text.
+and plain text otherwise. Its accession `acc` and its description `desc` are `nothing` when
+absent. Convert it to a `String` to get the residues as text.
 
-    Sequence(name, residues; acc="", desc="")
+    Sequence(name, residues; acc=nothing, desc=nothing)
 
-Make a sequence from a string of residues.
+Make a sequence from a string of residues. An empty `acc` or `desc` is the same as `nothing`.
 """
 mutable struct Sequence
     name::String
-    acc::String
-    desc::String
+    acc::Union{String, Nothing}
+    desc::Union{String, Nothing}
     residues::Vector{UInt8}
     abc::Union{Alphabet, Nothing}
     ss::Union{Vector{UInt8}, Nothing}   # secondary structure annotation, one byte per residue
     taxid::Int
 end
-Sequence(name, residues::Vector{UInt8}, abc = nothing; acc = "", desc = "", ss = nothing, taxid = -1) =
-    Sequence(name, acc, desc, residues, abc, ss, taxid)
+Sequence(name, residues::Vector{UInt8}, abc = nothing; acc = nothing, desc = nothing, ss = nothing, taxid = -1) =
+    Sequence(name, nonempty(acc), nonempty(desc), residues, abc, ss, taxid)
 Sequence(name, seq::AbstractString, abc::Alphabet; kws...) = Sequence(name, digitize(abc, seq), abc; kws...)
 Sequence(name, seq::AbstractString; kws...) = Sequence(name, Vector{UInt8}(seq); kws...)
 

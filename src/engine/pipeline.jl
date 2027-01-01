@@ -108,14 +108,16 @@ end
     Hit
 
 A target (a sequence, or a model if it was searched with a sequence) that matches the query.
-`score` and `bias` (the correction for biased composition that `score` includes) are in bits. `domains` has all [`Domain`](@ref)s found, and
-`best_domain` is the index of the best one. `included` hits satisfy the inclusion threshold.
+Its accession `acc` and its description `desc` are `nothing` when absent. `score` and `bias` (the
+correction for biased composition that `score` includes) are in bits. `domains` has all
+[`Domain`](@ref)s found, and `best_domain` is the index of the best one. `included` hits satisfy
+the inclusion threshold.
 """
 Base.@kwdef mutable struct Hit
     index::Int                  # number of the target in the database
     name::String
-    acc::String
-    desc::String
+    acc::Union{String, Nothing}
+    desc::Union{String, Nothing}
     score::Float32
     bias::Float32
     log_pvalue::Float64
@@ -284,7 +286,7 @@ function SearchResult(query, hits::Vector{Hit}, counts::SearchCounts, options::S
     Z = something(options.Z, Float64(scan ? counts.models : counts.sequences))
     hits = filter(h -> may_report(h.score, h.log_pvalue, h.index, options), hits)
     name_width = maximum(h -> ncodeunits(h.name), hits; init = 0)
-    acc_width = maximum(h -> ncodeunits(h.acc), hits; init = 0)
+    acc_width = maximum(h -> ncodeunits(something(h.acc, "")), hits; init = 0)
     shown_width = maximum(h -> ncodeunits(shown_name(h, true)), hits; init = 0)
     function before(a, b)
         x, y = sort_key(a, options), sort_key(b, options)

@@ -72,6 +72,8 @@ end
     @test issorted(result; by = h -> h.evalue)
     hit = result[findfirst(h -> h.name == "hit1", result)]
     @test hit.desc == "a hit"
+    @test isnothing(hit.acc)
+    @test isnothing(result[findfirst(h -> h.name == "hit2", result)].desc)
     alignment = only(hit.domains).alignment
     @test alignment.sequence == "ACDEFGHIK"
     @test (alignment.seq_from, alignment.seq_to, alignment.hmm_from, alignment.hmm_to) == (1, 9, 1, 9)
@@ -123,6 +125,23 @@ end
     @test_throws ArgumentError HMMER.search_iteratively(query, data("globins45.fa"); N = 0)
     @test_throws ArgumentError HMMER.search_iteratively(query, data("globins45.fa"); incE = 1, incT = 1)
     @test_throws ArgumentError HMMER.search_iteratively(query, data("globins45.fa"); cut_ga = true)
+end
+
+@testset "missing accessions and descriptions" begin
+    fasta(sq) = sprint(HMMER.write_fasta, sq)
+    for sq in (Sequence("a", "ACD"), Sequence("a", "ACD"; acc = "", desc = ""), Sequence(MSA(["A-CD"], ["a"]), 1))
+        @test isnothing(sq.acc) && isnothing(sq.desc)
+        @test fasta(sq) == ">a\nACD\n"
+        @test isnothing(only(HMMER.read_sequences(IOBuffer(fasta(sq)))).desc)
+    end
+    @test fasta(Sequence("a", "ACD"; acc = "A1")) == ">a A1\nACD\n"
+    @test fasta(Sequence("a", "ACD"; desc = "text")) == ">a text\nACD\n"
+
+    hmm = HMMER.build(TINY)
+    msa = HMMER.align(hmm, [Sequence("a", "ACDEFGHIK"; acc = "A1"), Sequence("b", "ACDEFGHIK")])
+    @test isequal(msa.sqacc, ["A1", nothing]) && isnothing(msa.sqdesc)
+    hit = only(HMMER.scan(Sequence("a", "ACDEFGHIK"), [hmm]; E = 1000))
+    @test isnothing(hit.acc) && isnothing(hit.desc)
 end
 
 @testset "scan" begin

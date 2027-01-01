@@ -97,13 +97,13 @@ function write_hmmpgmd(io::IO, records, id_map)
     timestamp = Libc.strftime("%a %b %e %H:%M:%S %Y", time())
     print(io, '#', sum(length, sequences; init = 0), ' ', n, " 1 ", n, ' ', n, ' ', timestamp, '\n')
     write_buffered(io, enumerate(sequences)) do buffer, (i, sq)
-        write_fasta(buffer, Sequence("$i 1", sq.acc, "", sq.residues, sq.abc, nothing, -1))
+        write_fasta(buffer, Sequence("$i 1", sq.residues, sq.abc; sq.acc))
     end
     isnothing(id_map) && return nothing
     open(id_map, "w") do map_io
         print(map_io, n, '\n')
         write_buffered(map_io, enumerate(sequences)) do buffer, (i, sq)
-            print(buffer, i, ' ', sq.name, ' ', sq.desc, '\n')
+            print(buffer, i, ' ', sq.name, ' ', something(sq.desc, ""), '\n')
         end
     end
     return nothing
