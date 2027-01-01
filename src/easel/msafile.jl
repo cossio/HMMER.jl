@@ -46,9 +46,9 @@ function read_file(path::AbstractString)
     path == "-" && return maybe_gunzip(read(stdin))
     isfile(path) || ispath(path) && !isdir(path) || fail("couldn't open ", path, " for reading")
     data = try
-        filesize(path) > 2^28 ? Mmap.mmap(path) : read(path)
+        open(io -> filesize(io) > 2^28 ? Mmap.mmap(io) : read(io), path)
     catch e
-        e isa Union{SystemError,Base.IOError} || rethrow()
+        e isa SystemError || rethrow()
         fail("couldn't open ", path, " for reading")
     end
     return endswith(path, ".gz") ? gunzip(data) : maybe_gunzip(data)
