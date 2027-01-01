@@ -97,6 +97,24 @@ end
     end
 end
 
+@testset "hmmbuild with a score matrix" begin
+    # for the alignment with one sequence; gaps have fixed probabilities also in the other
+    sequence(residues) = "# STOCKHOLM 1.0\n#=GF ID one\nseq1 $residues\n//\n"
+    write(tmp("proteins.sto"), sequence("ACDEFGHIKL-MNPQRSTVWYXACDEF"),
+        "# STOCKHOLM 1.0\n#=GF ID two\nseq1 ACDEFGHIKLMNPQ\nseq2 ACD-FGHIKLMNPQ\n//\n")
+    write(tmp("dna1.sto"), sequence("ACGTACGTTAGCATCGATCGATNCATGCTAGCTAGC"))
+    for (name, options) in (
+        "proteins" => (; singlemx=true), "proteins" => (; singlemx=true, popen=0.1, mx="PAM30"),
+        "dna1" => (; singlemx=true), "dna1" => (; singlemx=true, pextend=0.5, w_length=300),
+    )
+        silently(`$(HMMER_jll.hmmbuild()) $(flags(options)) -o $(tmp("output")) -O $(tmp("processed")) $(tmp("model")) $(tmp("$name.sto"))`)
+        built = HMMER.hmmbuild(tmp("$name.sto"); options...)
+        @test same_output(built.hmmout, tmp("model"))
+        @test same_output(built.o, tmp("output"))
+        @test same_output(built.O, tmp("processed"))
+    end
+end
+
 @testset "models of single sequences" begin
     residues = "ACDEFGHIKLMNPQRSTVWYBJZOUXWCCCXWWWUHHHOC"
     matrices = filter(!=("DNA1"), collect(keys(HMMER.SCORE_MATRICES)))
@@ -121,6 +139,16 @@ end
     compare(:hmmfetch, several, tmp("keys"); f=true)
     silently(`$(HMMER_jll.hmmfetch()) -o $(tmp("fetched")) $several fn3`)
     @test read(HMMER.hmmfetch(several, "fn3").o) == read(tmp("fetched"))
+    # the index holds the name of the file
+    silently(`$(HMMER_jll.hmmfetch()) --index $several`)
+    index = several * ".ssi"
+    expected = read(index)
+    rm(index)
+    @test HMMER.hmmfetch(several; index=true).ssi == index
+    @test read(index) == expected
+    compare(:hmmfetch, several, tmp("keys"); f=true)
+    @test read(HMMER.hmmfetch(several, "fn3").o) == read(tmp("fetched"))
+    rm(index)
 end
 
 "Difficult sequences: with several copies of a domain, mutated, fragmentary or repetitive."
@@ -192,6 +220,13 @@ end
     compare(:hmmalign, hmmfile, difficult; mapali=data("$name.sto"), trim=true, outformat="pfam")
 end
 
+# probabilities come from logarithms in the text file, and `expf` depends on the platform
+same_value(a, b) = isequal(a, b)
+same_value(a::Array{Float32}, b::Array{Float32}) = EXACT ? a == b : size(a) == size(b) && all(isapprox.(a, b; rtol=1.0e-6))
+
+const MODEL_FIELDS = setdiff(fieldnames(HMMER.ProfileHMM), (:abc,))
+same_models(a, b) = length(a) == length(b) && all(f -> all(splat(same_value), zip(getfield.(a, f), getfield.(b, f))), MODEL_FIELDS)
+
 @testset "samples and properties of $name" for (name, hmmfile) in MODELS
     compare(:hmmemit, hmmfile; seed=7, N=20)
     compare(:hmmemit, hmmfile; seed=7, N=20, a=true)
@@ -205,6 +240,14 @@ end
     end
     for options in ((;), (; outfmt="3/a"), (; outfmt="3/c"), (; var"2"=true))
         compare(:hmmconvert, hmmfile; options...)
+    end
+    for options in ((; b=true), (; b=true, outfmt="3/a"), (; b=true, outfmt="3/b"))
+        binary = HMMER.hmmconvert(hmmfile; options...).o
+        write(tmp("binary"), read(`$(HMMER_jll.hmmconvert()) $(flags(options)) $hmmfile`))
+        EXACT && @test read(binary) == read(tmp("binary"))
+        @test filesize(binary) == filesize(tmp("binary"))
+        @test same_models(HMMER.read_hmms(binary), HMMER.read_hmms(tmp("binary")))
+        compare(:hmmconvert, binary)
     end
 end
 
@@ -284,10 +327,6 @@ function part(hmm, range)
     return HMMER.with_defaults(cut)
 end
 
-# probabilities come from logarithms in the text file, and `expf` depends on the platform
-same_value(a, b) = isequal(a, b)
-same_value(a::Array{Float32}, b::Array{Float32}) = EXACT ? a == b : size(a) == size(b) && all(isapprox.(a, b; rtol=1.0e-6))
-
 """
 Press the same models with both implementations. The files must be the same and each program must
 be able to use those of the other, where the C program has files in the same format.
@@ -298,14 +337,10 @@ function compare_press(path, hmms)
     suffixes = (".h3m", ".h3i", ".h3f", ".h3p")
     original = [read(path * suffix) for suffix in suffixes]
     hmms = HMMER.read_hmms(path)
-    fields = setdiff(fieldnames(HMMER.ProfileHMM), (:abc,))
-    from_binary = HMMER.read_hmms(path * ".h3m")
-    for field in fields
-        @test all(splat(same_value), zip(getfield.(hmms, field), getfield.(from_binary, field)))
-    end
+    @test same_models(hmms, HMMER.read_hmms(path * ".h3m"))
     HMMER.hmmpress(path; f=true)
     from_binary = HMMER.read_hmms(path * ".h3m") # written here, so the same on all platforms
-    @test all(f -> isequal(getfield.(hmms, f), getfield.(from_binary, f)), fields)
+    @test all(f -> isequal(getfield.(hmms, f), getfield.(from_binary, f)), MODEL_FIELDS)
     EXACT && @test all(read.(path .* suffixes) .== original)
     return path
 end

@@ -11,19 +11,19 @@ HMMER.jl is now a port of HMMER 3.4 to Julia, instead of a wrapper of its binari
 - `hmmbuild`, `hmmsearch`, `hmmfetch`, `hmmalign` and `esl_reformat` no longer start a process. The returned named tuples have the same output files as before, but not `process`, `stdout` and `stderr`; and the keyword argument `wait` is gone.
 - If something fails they throw an exception, usually an `HMMERError`, instead of leaving a message in `stderr`.
 - `hmmsearch` uses all the threads of the Julia session (`julia --threads`) unless `cpu` is given.
-- These inputs that HMMER can read are not supported: NCBI BLAST databases, and FM-index files. Indices made by `hmmfetch --index` are ignored.
+- These inputs that HMMER can read are not supported: NCBI BLAST databases, and FM-index files.
 
 ### Added
 
 - Functions that work with Julia objects instead of files: `build`, `search`, `align`, `fetch_hmm`, and functions to read and write profiles, alignments and sequences.
-- The programs `hmmemit`, `hmmconvert` (except to binary files), `hmmstat`, `hmmlogo`, `hmmsim` and `alimask`; and the corresponding functions for Julia objects: `emit`, `emit_alignment`, `consensus`, `model_statistics`, `logo`, `simulate_scores`, `mask` and `match_columns`.
-- `hmmalign` has all the options of the original program, such as `mapali` and `trim`; and `hmmfetch` has `f` and `O`.
+- The programs `hmmemit`, `hmmconvert`, `hmmstat`, `hmmlogo`, `hmmsim` and `alimask`; and the corresponding functions for Julia objects: `emit`, `emit_alignment`, `consensus`, `model_statistics`, `logo`, `simulate_scores`, `mask` and `match_columns`.
+- `hmmalign` has all the options of the original program, such as `mapali` and `trim`; and `hmmfetch` has `f`, `O` and `index`.
 - HMM files of HMMER2 can be read and written, as well as all the versions of the format of HMMER3.
 - `hmmpress` and `hmmscan`, to search a database of profiles with sequences. The files that `hmmpress` makes are interchangeable with those of HMMER. `HMMER.scan` does this with Julia objects.
 - `nhmmer` and `nhmmscan`, to search DNA sequences as long as chromosomes. `HMMER.search_dna` and `HMMER.scan_dna` do this with Julia objects.
 - `hmmsearch` takes all the options of the program, and returns the output of `--pfamtblout`. `HMMER.search` takes those that change the results.
 - `build` also makes models of single sequences, from a score matrix, as `phmmer` does.
-- `hmmbuild` has all the options of the original program, except `singlemx`, `mx` and `mxfile`. `build` has them too, in a more compact form.
+- `hmmbuild` has all the options of the original program. `build` has them too, in a more compact form.
 - Inputs can be streams (`IO`) or `"-"`, the standard input.
 
 ## 1.5.1

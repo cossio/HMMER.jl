@@ -217,6 +217,47 @@ end
     end
 end
 
+@testset "sums of logarithms" begin # logsum.c
+    rng = HMMER.MersenneRNG(42)
+    draw() = Float32((HMMER.rand_uniform(rng) - 0.5) * 40)
+    errors = [abs(log(exp(Float64(a)) + exp(Float64(b))) - HMMER.fast_logsum(a, b)) / 20 for (a, b) in ((draw(), draw()) for _ in 1:1000)]
+    @test maximum(errors) < 1.0e-4
+    @test HMMER.fast_logsum(0f0, -Inf32) == HMMER.fast_logsum(-Inf32, 0f0) == 0
+    @test HMMER.fast_logsum(-Inf32, -Inf32) == -Inf32
+end
+
+@testset "algorithms in log space" begin # generic_fwdback.c, generic_viterbi.c, generic_msv.c
+    rng = HMMER.MersenneRNG(42)
+    bg = Background(AMINO)
+    for (M, L, n) in ((100, 200, 20), (1, 20, 3), (2, 20, 3), (20, 1, 3)), islocal in (true, false), multihit in (true, false)
+        hmm = sample_hmm(rng, M, AMINO)
+        lo = LogOdds(hmm, bg; islocal)
+        xsc = HMMER.SpecialScores(L; islocal, multihit)
+        nodes, matrix = HMMER.NodeScores(lo), HMMER.GenericMatrix(M, L)
+        score(plus, nodes, xsc, dsq) = HMMER.generic_score(HMMER.fill_matrix!(plus, matrix, nodes, dsq, xsc), xsc)
+        sequences = [random_residues(rng, AMINO, L) for _ in 1:n]
+        viterbi = [score(HMMER.fast_max, nodes, xsc, dsq) for dsq in sequences]
+        forward = [score(HMMER.fast_logsum, nodes, xsc, dsq) for dsq in sequences]
+        @test all(viterbi .<= forward)
+        # random sequences are not expected to match; true for most seeds, and this one is fixed
+        M == 100 && islocal && multihit && @test sum(forward) < n * HMMER.null_score(HMMER.set_length!(Background(AMINO), L), L)
+        if islocal
+            special = (; xsc.loop, xsc.move, xsc.e_loop, xsc.e_move)
+            @test viterbi ≈ [align_all(max, lo, special, dsq).score for dsq in sequences] atol = 1.0e-3
+            exact = [align_all(log_sum, lo, special, dsq).score for dsq in sequences]
+            @test maximum(abs, forward - exact) < 0.02 # sums come from a table
+        end
+        # MSV scores are Viterbi scores of a model without gaps
+        ungapped = LogOdds(M, AMINO, fill(-Inf32, size(lo.tsc)), lo.msc)
+        ungapped.tsc[T_MM + 1, 2:M] .= 0
+        ungapped.tsc[T_BM + 1, 1:M] .= log(2 / (M * (M + 1)))
+        local_multihit = HMMER.SpecialScores(L)
+        for dsq in sequences
+            @test HMMER.generic_msv_score(lo, dsq, 2f0) ≈ score(HMMER.fast_max, HMMER.NodeScores(ungapped), local_multihit, dsq) atol = 1.0e-3
+        end
+    end
+end
+
 @testset "sequences from the model" begin # generic_fwdback.c, utest_generation
     rng = HMMER.MersenneRNG(42)
     hmm, p = prepare(rng, 100, DNA)
