@@ -5,12 +5,12 @@ with profile hidden Markov models.
 module HMMER
 
 # programs
-public hmmbuild, hmmsearch, hmmfetch, hmmalign, esl_reformat
+public hmmbuild, hmmsearch, hmmpress, hmmscan, hmmfetch, hmmalign, esl_reformat
 # profile HMMs
 public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
 # searches
-public search, SearchResult, Hit, Domain, Alignment
-public write_results, write_target_table, write_domain_table
+public search, scan, SearchResult, Hit, Domain, Alignment
+public write_results, write_target_table, write_domain_table, write_pfam_table
 # sequences and alignments
 public align, Sequence, MSA, Alphabet, AMINO, DNA, RNA, HMMERError
 public read_sequences, write_fasta, SequenceReader, read_msa, read_msas, write_msa, MSAReader
@@ -30,6 +30,7 @@ include("easel/alphabet.jl")
 include("easel/random.jl")
 include("easel/types.jl")
 include("easel/files.jl")
+include("easel/ssi.jl")
 include("easel/msafile.jl")
 include("easel/seqfile.jl")
 include("easel/reformat.jl")
@@ -37,6 +38,7 @@ include("easel/reformat.jl")
 include("core/numerics.jl")
 include("core/hmm.jl")
 include("core/hmmfile.jl")
+include("core/binaryhmm.jl")
 include("core/prior.jl")
 include("core/background.jl")
 include("core/trace.jl")
@@ -54,6 +56,8 @@ include("engine/pipeline.jl")
 include("engine/generic.jl")
 include("engine/align.jl")
 include("engine/search.jl")
+include("engine/pressed.jl")
+include("engine/scan.jl")
 include("engine/report.jl")
 include("core/calibrate.jl")
 

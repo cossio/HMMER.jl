@@ -21,7 +21,7 @@ end
     build = build_test_hmm()
     seqdb = write_test_fasta()
     search = hmmsearch(build.hmmout, seqdb; Z=3, E=1000.0, cpu=1)
-    @test keys(search) == (:o, :A, :tblout, :domtblout)
+    @test keys(search) == (:o, :A, :tblout, :domtblout, :pfamtblout)
     @test all(isfile, search)
 
     tblout = read(search.tblout, String)
@@ -35,6 +35,13 @@ end
     @test_throws HMMERError hmmsearch(tempname(), seqdb)
     @test_throws HMMERError hmmsearch(build.hmmout, tempname())
     @test_throws ArgumentError hmmsearch(build.hmmout, seqdb; E=-1)
+    @test_throws ArgumentError hmmsearch(build.hmmout, seqdb; E=1, T=10)
+    @test_throws ArgumentError hmmsearch(build.hmmout, seqdb; domT=10, cut_ga=true)
+    @test_throws ArgumentError hmmsearch(build.hmmout, seqdb; max=true, F1=0.1)
+    @test_throws ArgumentError hmmsearch(build.hmmout, seqdb; textw=80)
+    @test_throws ArgumentError hmmsearch(build.hmmout, seqdb; textw=150, notextw=true)
+    @test_throws ArgumentError hmmsearch(build.hmmout, seqdb; seed=-1)
+    @test_throws HMMERError hmmsearch(build.hmmout, seqdb; cut_ga=true) # the model has no thresholds
 end
 
 @testset "hmmfetch" begin
