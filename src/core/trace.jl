@@ -1,7 +1,7 @@
 # State paths ("traces") of a sequence through a model.
 
 module State
-const M, D, I, S, N, B, E, C, T, J, X = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b
+    const M, D, I, S, N, B, E, C, T, J, X = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b
 end
 
 """
@@ -19,16 +19,16 @@ Base.length(tr::Trace) = length(tr.st)
 Base.sizehint!(tr::Trace, n::Integer) = (foreach(v -> sizehint!(v, n), (tr.st, tr.k, tr.i, tr.pp)); tr)
 Base.empty!(tr::Trace) = (foreach(empty!, (tr.st, tr.k, tr.i, tr.pp)); tr)
 
-function append_state!(tr::Trace, st::UInt8, k::Integer, i::Integer, pp::Float32=0f0)
+function append_state!(tr::Trace, st::UInt8, k::Integer, i::Integer, pp::Float32 = 0.0f0)
     if st == State.N || st == State.C || st == State.J # these emit on transition
         k = 0
-        (isempty(tr.st) || tr.st[end] != st) && (i = 0; pp = 0f0)
+        (isempty(tr.st) || tr.st[end] != st) && (i = 0; pp = 0.0f0)
     elseif st == State.D
         i = 0
-        pp = 0f0
+        pp = 0.0f0
     elseif st != State.M && st != State.I
         k = i = 0
-        pp = 0f0
+        pp = 0.0f0
     end
     push!(tr.st, st)
     push!(tr.k, k)
@@ -44,7 +44,7 @@ function reverse_trace!(tr::Trace)
     for z in 1:(length(tr) - 1)
         if st[z] == st[z + 1] && st[z] in (State.N, State.C, State.J) && i[z] == 0 && i[z + 1] > 0
             i[z], i[z + 1] = i[z + 1], 0
-            pp[z], pp[z + 1] = pp[z + 1], 0f0
+            pp[z], pp[z + 1] = pp[z + 1], 0.0f0
         end
     end
     foreach(reverse!, (st, tr.k, i, pp))
@@ -56,7 +56,7 @@ Trace of an aligned sequence, given which alignment columns are consensus column
 are numbered by alignment column. With `repair`, D→I and I→D transitions, which the model lacks,
 are replaced by match states.
 """
-function trace_from_alignment(row::Vector{UInt8}, isconsensus::AbstractVector{Bool}, abc::Alphabet; repair::Bool=true)
+function trace_from_alignment(row::Vector{UInt8}, isconsensus::AbstractVector{Bool}, abc::Alphabet; repair::Bool = true)
     tr = sizehint!(Trace(), length(row) + 2)
     append_state!(tr, State.B, 0, 0)
     k = 0

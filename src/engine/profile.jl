@@ -8,21 +8,21 @@
 
 const BYTE_LANES = Sys.ARCH === :x86_64 ? 32 : 16
 const WORD_LANES = BYTE_LANES ÷ 2
-const VecB = Vec{BYTE_LANES,UInt8}
-const VecS = Vec{BYTE_LANES,Int8}
-const VecW = Vec{WORD_LANES,Int16}
-const VecF = Vec{4,Float32}
+const VecB = Vec{BYTE_LANES, UInt8}
+const VecS = Vec{BYTE_LANES, Int8}
+const VecW = Vec{WORD_LANES, Int16}
+const VecF = Vec{4, Float32}
 
 # SIMD has these functions, but not in its public API. They compile to the same single instructions.
 "`a + b`, limited to the range of the type."
-@inline add_saturate(a::V, b::V) where {V<:Vec{<:Any,<:Unsigned}} = a + min(b, ~a)
-@inline add_saturate(a::V, b::V) where {V<:Vec{<:Any,<:Signed}} = saturating(+, a, b)
+@inline add_saturate(a::V, b::V) where {V <: Vec{<:Any, <:Unsigned}} = a + min(b, ~a)
+@inline add_saturate(a::V, b::V) where {V <: Vec{<:Any, <:Signed}} = saturating(+, a, b)
 "`a - b`, limited to the range of the type."
-@inline sub_saturate(a::V, b::V) where {V<:Vec{<:Any,<:Unsigned}} = max(a, b) - b
-@inline sub_saturate(a::V, b::V) where {V<:Vec{<:Any,<:Signed}} = saturating(-, a, b)
-@inline function saturating(op, a::Vec{W,T}, b::Vec{W,T}) where {W,T<:Signed}
-    Wide = Vec{W,widen(T)}
-    return Vec{W,T}(max(min(op(Wide(a), Wide(b)), Wide(typemax(T))), Wide(typemin(T))))
+@inline sub_saturate(a::V, b::V) where {V <: Vec{<:Any, <:Unsigned}} = max(a, b) - b
+@inline sub_saturate(a::V, b::V) where {V <: Vec{<:Any, <:Signed}} = saturating(-, a, b)
+@inline function saturating(op, a::Vec{W, T}, b::Vec{W, T}) where {W, T <: Signed}
+    Wide = Vec{W, widen(T)}
+    return Vec{W, T}(max(min(op(Wide(a), Wide(b)), Wide(typemax(T))), Wide(typemin(T))))
 end
 
 nsegments(M, lanes) = max(2, (M - 1) ÷ lanes + 1)
@@ -38,11 +38,11 @@ struct LogOdds
     msc::Matrix{Float32}     # [digital code + 1, node]
 end
 
-function LogOdds(hmm::ProfileHMM, bg::Background; islocal::Bool=true)
+function LogOdds(hmm::ProfileHMM, bg::Background; islocal::Bool = true)
     M = hmm.M
     abc = hmm.abc
     tsc = fill(-Inf32, 8, M + 1)
-    Z = 0f0
+    Z = 0.0f0
     if islocal # entry with probability proportional to occupancy
         occ, _ = occupancy(hmm)
         for k in 1:M
@@ -98,25 +98,25 @@ end
 "The approximation of `exp` that HMMER uses to make odds ratios (Easel's `esl_sse_expf`)."
 function approx_exp(x::Float32)
     x > 88.3762626647949f0 && return Inf32
-    x <= -88.3762626647949f0 && return 0f0
+    x <= -88.3762626647949f0 && return 0.0f0
     isnan(x) && return x
     fx = x * Float32(LOG2R) + 0.5f0
     tmp = Float32(unsafe_trunc(Int32, fx))
-    fx = tmp - (tmp > fx ? 1f0 : 0f0)
+    fx = tmp - (tmp > fx ? 1.0f0 : 0.0f0)
     k = unsafe_trunc(Int32, fx)
     tmp = fx * 0.693359375f0
-    z = fx * -2.12194440f-4
+    z = fx * -2.1219444f-4
     x -= tmp
     x -= z
     z = x * x
-    y = 1.9875691500f-4 * x
+    y = 1.98756915f-4 * x
     y = (y + 1.3981999507f-3) * x
     y = (y + 8.3334519073f-3) * x
     y = (y + 4.1665795894f-2) * x
     y = (y + 1.6666665459f-1) * x
     y = (y + 5.0000001201f-1) * z
     y = y + x
-    y = y + 1f0
+    y = y + 1.0f0
     return y * reinterpret(Float32, (k + Int32(127)) << 23)
 end
 
@@ -128,9 +128,9 @@ Base.@kwdef struct SearchProfile
     hmm::ProfileHMM
     M::Int = hmm.M
     abc::Alphabet = hmm.abc
-    evparam::NTuple{6,Float32}
+    evparam::NTuple{6, Float32}
     composition::Vector{Float32} = hmm.composition
-    logodds::Union{LogOdds,Nothing} = nothing # not known if the model is from a pressed database, nor the tables of SSV and MSV
+    logodds::Union{LogOdds, Nothing} = nothing # not known if the model is from a pressed database, nor the tables of SSV and MSV
     # SSV: one diagonal per lane; see `filters.jl`
     ssv_bands::Int = 0
     ssv_scores::Vector{Int8} = Int8[]
@@ -156,8 +156,8 @@ function SearchProfile(hmm::ProfileHMM, bg::Background)
     vit_scores, vit_transitions, ddbound_w = viterbi_tables(logodds, WORD_LANES)
     fwd_odds, fwd_transitions = forward_tables(logodds)
     return SearchProfile(;
-        hmm, evparam=something(hmm.evparam, ntuple(_ -> NaN32, 6)), logodds,
-        ssv_bands, ssv_scores, bias_b, tbm_b, tec_b, msv_scores=stripe(costs, BYTE_LANES, 0xff),
+        hmm, evparam = something(hmm.evparam, ntuple(_ -> NaN32, 6)), logodds,
+        ssv_bands, ssv_scores, bias_b, tbm_b, tec_b, msv_scores = stripe(costs, BYTE_LANES, 0xff),
         vit_scores, vit_transitions, ddbound_w, fwd_odds, fwd_transitions,
     )
 end
@@ -172,8 +172,8 @@ end
 "Scores of the MSV filter: the offset to make them positive, costs of B->M and E->C, and match costs."
 function byte_scores(lo::LogOdds)
     M = lo.M
-    bias = Int(unbiased_byte(Float32(-1.0 * max(0f0, maximum(view(lo.msc, 1:(lo.abc.K), :))))))
-    tbm = Int(unbiased_byte(log32(2f0 / (Float32(M) * Float32(M + 1)))))
+    bias = Int(unbiased_byte(Float32(-1.0 * max(0.0f0, maximum(view(lo.msc, 1:(lo.abc.K), :))))))
+    tbm = Int(unbiased_byte(log32(2.0f0 / (Float32(M) * Float32(M + 1)))))
     tec = Int(unbiased_byte(log32(0.5f0)))
     return bias, tbm, tec, biased_byte.(lo.msc, bias)
 end
@@ -210,7 +210,7 @@ function forward_tables(lo::LogOdds)
     Q = nsegments(lo.M, 4)
     transitions = zeros(Float32, 4, 8Q)
     stripe_transitions!((_, sc) -> approx_exp(sc), transitions, lo.tsc, lo.M, Q)
-    return stripe(approx_exp.(lo.msc), 4, 0f0), vec(transitions)
+    return stripe(approx_exp.(lo.msc), 4, 0.0f0), vec(transitions)
 end
 
 """
@@ -244,12 +244,12 @@ struct LengthModel
     move_w::Int
 end
 
-function LengthModel(L::Integer, multihit::Bool=true)
-    nj = multihit ? 1f0 : 0f0
-    move = (2f0 + nj) / (Float32(L) + 2f0 + nj)
+function LengthModel(L::Integer, multihit::Bool = true)
+    nj = multihit ? 1.0f0 : 0.0f0
+    move = (2.0f0 + nj) / (Float32(L) + 2.0f0 + nj)
     return LengthModel(
-        L, multihit, 1f0 - move, move, multihit ? 0.5f0 : 0f0, multihit ? 0.5f0 : 1f0,
-        unbiased_byte(log32(3f0 / Float32(L + 3))), word(log32(move)),
+        L, multihit, 1.0f0 - move, move, multihit ? 0.5f0 : 0.0f0, multihit ? 0.5f0 : 1.0f0,
+        unbiased_byte(log32(3.0f0 / Float32(L + 3))), word(log32(move)),
     )
 end
 

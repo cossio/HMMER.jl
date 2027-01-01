@@ -21,7 +21,7 @@ Scores of all alignments of `dsq` to the local profile, in double precision: the
 (Viterbi) if `add` is `max`, or their sum (Forward) if it is `log_sum`. `special` has the scores
 of the transitions `loop`, `move`, `e_loop` and `e_move`.
 """
-function align_all(add, lo::LogOdds, special, dsq; backward=false)
+function align_all(add, lo::LogOdds, special, dsq; backward = false)
     backward && return align_all_backward(add, lo, special, dsq)
     (; loop, move, e_loop, e_move) = special
     M, L = lo.M, length(dsq)
@@ -46,7 +46,7 @@ function align_all(add, lo::LogOdds, special, dsq; backward=false)
         n[i] = n[i - 1] + loop
         b[i] = add(n[i], j[i]) + move
     end
-    return (; score=c[end] + move, m, d, i=ins, n, b, e, j, c)
+    return (; score = c[end] + move, m, d, i = ins, n, b, e, j, c)
 end
 
 function align_all_backward(add, lo::LogOdds, special, dsq)
@@ -71,20 +71,20 @@ function align_all_backward(add, lo::LogOdds, special, dsq)
             k < M && (ins[k + 1, i] = add(emit(k + 1) + to(T_IM), inserted + to(T_II)))
         end
     end
-    return (; score=n[1], m, d, i=ins, n, b, e, j, c)
+    return (; score = n[1], m, d, i = ins, n, b, e, j, c)
 end
 
 log_special(lm::LengthModel) =
-    (; loop=log(lm.loop), move=log(lm.move), e_loop=log(lm.e_loop), e_move=log(lm.e_move))
+    (; loop = log(lm.loop), move = log(lm.move), e_loop = log(lm.e_loop), e_move = log(lm.e_move))
 
 "Posterior probabilities that residue `i` is emitted by each state: `m`, `i`, `n`, `j`, `c`."
 function decode(lo, special, dsq)
-    f, b = align_all(log_sum, lo, special, dsq), align_all(log_sum, lo, special, dsq; backward=true)
+    f, b = align_all(log_sum, lo, special, dsq), align_all(log_sum, lo, special, dsq; backward = true)
     L = length(dsq)
     columns = 2:(L + 1)
     main(s) = exp.(f[s][2:end, columns] .+ b[s][2:(lo.M + 1), columns] .- f.score)
     flank(s) = exp.(f[s][1:L] .+ special.loop .+ b[s][columns] .- f.score)
-    return (; m=main(:m), i=main(:i), n=flank(:n), j=flank(:j), c=flank(:c))
+    return (; m = main(:m), i = main(:i), n = flank(:n), j = flank(:j), c = flank(:c))
 end
 
 "Score of a state path: the sum of all its transitions and emissions."
@@ -138,8 +138,8 @@ end
 "Call a kernel with a pointer to the sequence."
 kernel(f, dsq) = HMMER.with_flush_to_zero(() -> GC.@preserve dsq f(pointer(dsq), length(dsq)))
 
-forward(p, lm, dsq, full=Val(true)) = (ox = DPMatrix(); (ox, kernel((ptr, L) -> HMMER.forward!(ox, p, lm, ptr, L, full), dsq)))
-backward(fwd, p, lm, dsq, full=Val(true)) =
+forward(p, lm, dsq, full = Val(true)) = (ox = DPMatrix(); (ox, kernel((ptr, L) -> HMMER.forward!(ox, p, lm, ptr, L, full), dsq)))
+backward(fwd, p, lm, dsq, full = Val(true)) =
     (ox = DPMatrix(); (ox, kernel((ptr, L) -> HMMER.backward!(ox, fwd, p, lm, ptr, L, full), dsq)))
 function posteriors(p, lm, dsq)
     fwd, _ = forward(p, lm, dsq)
@@ -158,6 +158,7 @@ function foreach_comparison(f, rng)
             f(hmm, p, random_residues(rng, abc, L))
         end
     end
+    return
 end
 
 # --- Search kernels -------------------------------------------------------------------
@@ -172,12 +173,12 @@ end
         lo.tsc[T_BM + 1, 1:(p.M)] .= -p.tbm_b
         lo.tsc[T_MM + 1, 2:(p.M)] .= 0
         lm = LengthModel(L)
-        special = (; loop=0.0, move=-lm.tjb_b, e_loop=-p.tec_b, e_move=-p.tec_b)
+        special = (; loop = 0.0, move = -lm.tjb_b, e_loop = -p.tec_b, e_move = -p.tec_b)
         expected = align_all(max, lo, special, dsq).score / HMMER.SCALE_B - 3
         # scores are not below that of a path without residues in the model
         lowest = -(2lm.tjb_b + p.tbm_b + p.tec_b) / HMMER.SCALE_B - 3
         score = kernel((ptr, L) -> HMMER.msv_score(p, lm, UInt8[], ptr, L), dsq)
-        @test isinf(score) ? expected > 5 : isapprox(score, max(expected, lowest); atol=0.001)
+        @test isinf(score) ? expected > 5 : isapprox(score, max(expected, lowest); atol = 0.001)
     end
 end
 
@@ -190,10 +191,10 @@ end
         lo = LogOdds(p.M, p.abc, tsc, words.(p.logodds.msc))
         lm = LengthModel(length(dsq))
         e = HMMER.word(log(0.5f0))
-        special = (; loop=0.0, move=Float64(lm.move_w), e_loop=Float64(e), e_move=Float64(e))
+        special = (; loop = 0.0, move = Float64(lm.move_w), e_loop = Float64(e), e_move = Float64(e))
         expected = align_all(max, lo, special, dsq).score / HMMER.SCALE_W - 3
         score = kernel((ptr, L) -> HMMER.viterbi_score(p, lm, Int16[], ptr, L), dsq)
-        @test isinf(score) ? expected > 30 : isapprox(score, expected; atol=0.001)
+        @test isinf(score) ? expected > 30 : isapprox(score, expected; atol = 0.001)
     end
 end
 
@@ -211,7 +212,7 @@ end
             special = log_special(lm)
             expected = align_all(log_sum, p.logodds, special, dsq).score
             @test score ≈ expected atol = 1.0e-3
-            @test align_all(log_sum, p.logodds, special, dsq; backward=true).score ≈ expected
+            @test align_all(log_sum, p.logodds, special, dsq; backward = true).score ≈ expected
             @test align_all(max, p.logodds, special, dsq).score <= expected
         end
     end
@@ -222,7 +223,7 @@ end
     draw() = Float32((HMMER.rand_uniform(rng) - 0.5) * 40)
     errors = [abs(log(exp(Float64(a)) + exp(Float64(b))) - HMMER.fast_logsum(a, b)) / 20 for (a, b) in ((draw(), draw()) for _ in 1:1000)]
     @test maximum(errors) < 1.0e-4
-    @test HMMER.fast_logsum(0f0, -Inf32) == HMMER.fast_logsum(-Inf32, 0f0) == 0
+    @test HMMER.fast_logsum(0.0f0, -Inf32) == HMMER.fast_logsum(-Inf32, 0.0f0) == 0
     @test HMMER.fast_logsum(-Inf32, -Inf32) == -Inf32
 end
 
@@ -253,7 +254,7 @@ end
         ungapped.tsc[T_BM + 1, 1:M] .= log(2 / (M * (M + 1)))
         local_multihit = HMMER.SpecialScores(L)
         for dsq in sequences
-            @test HMMER.generic_msv_score(lo, dsq, 2f0) ≈ score(HMMER.fast_max, HMMER.NodeScores(ungapped), local_multihit, dsq) atol = 1.0e-3
+            @test HMMER.generic_msv_score(lo, dsq, 2.0f0) ≈ score(HMMER.fast_max, HMMER.NodeScores(ungapped), local_multihit, dsq) atol = 1.0e-3
         end
     end
 end
@@ -280,7 +281,7 @@ end
 @testset "probability of all sequences" begin # generic_fwdback.c, utest_enumeration
     rng = HMMER.MersenneRNG(42)
     M = 6
-    hmm, p = prepare(rng, M, DNA; enumerable=true)
+    hmm, p = prepare(rng, M, DNA; enumerable = true)
     f = Background(DNA).f
     lm = LengthModel(0, false)
     total = 0.0
@@ -293,13 +294,13 @@ end
 end
 
 @testset "enumeration of all paths" begin # itest_brute.c
-    hmm = ProfileHMM(3, DNA; name="itest-brute")
+    hmm = ProfileHMM(3, DNA; name = "itest-brute")
     hmm.match .= 0.1
     hmm.match[1, :] .= 0.7
     hmm.match[:, 1] = [1, 0, 0, 0]
     hmm.insert .= 0.25
     set!(k, mm, mi, im, dd) = hmm.transitions[:, k + 1] = [mm, mi, 1 - mm - mi, im, 1 - im, 1 - dd, dd]
-    set!(0, 0.8, 0.05, 0.90, 0.0)
+    set!(0, 0.8, 0.05, 0.9, 0.0)
     set!(1, 0.7, 0.2, 0.92, 0.57)
     set!(2, 0.1, 0.88, 0.94, 0.59)
     set!(3, 0.6, 0.4, 0.96, 0.0)
@@ -307,7 +308,7 @@ end
     HMMER.set_consensus!(hmm)
     p = SearchProfile(hmm, Background(DNA))
     lo = p.logodds
-    special = map(log, (; loop=0.59, move=0.41, e_loop=0.57, e_move=0.43))
+    special = map(log, (; loop = 0.59, move = 0.41, e_loop = 0.57, e_move = 0.43))
     lm = LengthModel(0, true, 0.59f0, 0.41f0, 0.57f0, 0.43f0, 0, 0)
 
     # scores of all paths that emit `dsq`, from state `st` at node `k` after `i` residues
@@ -485,13 +486,15 @@ end
 end
 
 # an alignment given as text, in digital form
-digital(rows, abc=AMINO) = HMMER.digitize!(MSA(rows, ["seq$i" for i in eachindex(rows)]; name="test"), abc)
+digital(rows, abc = AMINO) = HMMER.digitize!(MSA(rows, ["seq$i" for i in eachindex(rows)]; name = "test"), abc)
 
 @testset "model construction" begin # build.c
-    msa = digital([
-        "--ACDEFGHIKLMNPZXS-TVW-Yyy", "aaACDEFGHIKLMNPQRS-TVWw---",
-        "aaAC-EFGHIKLMNPQRS-TVW-Y--", "aaAC-EFGHIKLMNPQRS-TVW-Y--",
-    ])
+    msa = digital(
+        [
+            "--ACDEFGHIKLMNPZXS-TVW-Yyy", "aaACDEFGHIKLMNPQRS-TVWw---",
+            "aaAC-EFGHIKLMNPQRS-TVW-Y--", "aaAC-EFGHIKLMNPQRS-TVW-Y--",
+        ]
+    )
     @test HMMER.build(msa).M == 21
 
     # Missing data before and after each kind of state. These traces do not need any change,
@@ -526,12 +529,12 @@ end
 @testset "position-based weights" begin # esl_msaweight.c
     weights(rows, abc) = HMMER.position_based_weights!(digital(rows, abc)).weights
     for (rows, expected, alphabets) in (
-        (fill("AAAAA", 5), ones(5), (AMINO, DNA)),
-        (["AAAAA", "AAAAA", "CCCCC", "CCCCC", "TTTTT"], [0.833333, 0.833333, 0.833333, 0.833333, 1.66667], (AMINO, DNA)),
-        (["GYVGS", "GFDGF", "GYDGF", "GYQGG"], [1.066667, 1.066667, 0.8, 1.066667], (AMINO,)),
-        (["AAAAAAAAAA", "TTAAAAAAAA", "ATAAAACCCC", "GGGAAGGGGG"], [0.8, 0.8, 1.0, 1.4], (AMINO, DNA)),
-        (["A----", "-C---", "--G--", "---T-", "----T"], ones(5), (AMINO, DNA)),
-    ), abc in alphabets
+                (fill("AAAAA", 5), ones(5), (AMINO, DNA)),
+                (["AAAAA", "AAAAA", "CCCCC", "CCCCC", "TTTTT"], [0.833333, 0.833333, 0.833333, 0.833333, 1.66667], (AMINO, DNA)),
+                (["GYVGS", "GFDGF", "GYDGF", "GYQGG"], [1.066667, 1.066667, 0.8, 1.066667], (AMINO,)),
+                (["AAAAAAAAAA", "TTAAAAAAAA", "ATAAAACCCC", "GGGAAGGGGG"], [0.8, 0.8, 1.0, 1.4], (AMINO, DNA)),
+                (["A----", "-C---", "--G--", "---T-", "----T"], ones(5), (AMINO, DNA)),
+            ), abc in alphabets
         @test weights(rows, abc) ≈ expected atol = 1.0e-4
     end
 end
@@ -541,13 +544,15 @@ end
     clusters(rows, abc, maxid) = HMMER.cluster_weights!(digital(rows, abc), maxid).weights
     contrived = [0.833333, 0.833333, 0.833333, 0.833333, 1.66667]
     for (rows, by_tree, by_cluster, alphabets) in (
-        (fill("AAAAA", 5), ones(5), ones(5), (AMINO, DNA)),
-        (["AAAAA", "AAAAA", "CCCCC", "CCCCC", "TTTTT"], contrived, contrived, (AMINO, DNA)),
-        (["GYVGS", "GFDGF", "GYDGF", "GYQGG"], [1.125, 0.875, 0.875, 1.125], [1.333333, 0.666667, 0.666667, 1.333333], (AMINO,)),
-        (["AAAAAAAAAA", "TTAAAAAAAA", "ATAAAACCCC", "GGGAAGGGGG"], [0.760870, 0.760870, 1.086957, 1.391304],
-            [0.666667, 0.666667, 1.333333, 1.333333], (AMINO, DNA)),
-        (["A----", "-C---", "--G--", "---T-", "----T"], ones(5), ones(5), (AMINO, DNA)),
-    ), abc in alphabets
+                (fill("AAAAA", 5), ones(5), ones(5), (AMINO, DNA)),
+                (["AAAAA", "AAAAA", "CCCCC", "CCCCC", "TTTTT"], contrived, contrived, (AMINO, DNA)),
+                (["GYVGS", "GFDGF", "GYDGF", "GYQGG"], [1.125, 0.875, 0.875, 1.125], [1.333333, 0.666667, 0.666667, 1.333333], (AMINO,)),
+                (
+                    ["AAAAAAAAAA", "TTAAAAAAAA", "ATAAAACCCC", "GGGAAGGGGG"], [0.76087, 0.76087, 1.086957, 1.391304],
+                    [0.666667, 0.666667, 1.333333, 1.333333], (AMINO, DNA),
+                ),
+                (["A----", "-C---", "--G--", "---T-", "----T"], ones(5), ones(5), (AMINO, DNA)),
+            ), abc in alphabets
         @test tree(rows, abc) ≈ by_tree atol = 1.0e-4
         @test clusters(rows, abc, 0.62) ≈ by_cluster atol = 1.0e-4
         @test clusters(rows, abc, 0.0) == ones(length(rows))
@@ -555,10 +560,12 @@ end
 end
 
 @testset "single linkage clusters" begin # esl_msacluster.c
-    msa = digital([
-        "AAAAAAAAAA", "AAAAAAAAAA", "AAAAAAAAAC", "AAAAAAAADD", "AAAAAAAEEE", "AAAAAAFFFF",
-        "AAAAAGGGGG", "AAAAHHHHHH", "AAAIIIIIII", "AAKKKKKKKK", "ALLLLLLLLL", "MMMMMMMMMM",
-    ])
+    msa = digital(
+        [
+            "AAAAAAAAAA", "AAAAAAAAAA", "AAAAAAAAAC", "AAAAAAAADD", "AAAAAAAEEE", "AAAAAAFFFF",
+            "AAAAAGGGGG", "AAAAHHHHHH", "AAAIIIIIII", "AAKKKKKKKK", "ALLLLLLLLL", "MMMMMMMMMM",
+        ]
+    )
     for (maxid, n) in ((1.0, 11), (0.5, 6), (0.0, 1))
         clusters, found = HMMER.single_linkage(msa, maxid)
         @test found == n == clusters[end]
@@ -575,7 +582,7 @@ end
 
 @testset "counts of degenerate residues" begin # esl_alphabet.c
     counts = zeros(Float32, 21)
-    foreach(x -> HMMER.count_residue!(counts, AMINO, x, 1f0), HMMER.digitize(AMINO, "X~-Z.UAX"))
+    foreach(x -> HMMER.count_residue!(counts, AMINO, x, 1.0f0), HMMER.digitize(AMINO, "X~-Z.UAX"))
     expected = Dict('A' => 1.1, 'C' => 1.1, 'E' => 0.6, 'Q' => 0.6, '-' => 2.0)
     @test counts ≈ [get(expected, c, 0.1) for c in "ACDEFGHIKLMNPQRSTVWY-"] atol = 1.0e-4
 end
@@ -590,11 +597,11 @@ end
 end
 
 @testset "seqmodel: normalization" begin
-    isnormalized(p) = all(≈(1; atol=1.0e-4), sum(p; dims=1))
+    isnormalized(p) = all(≈(1; atol = 1.0e-4), sum(p; dims = 1))
     for abc in (AMINO, DNA), (name, scores) in HMMER.SCORE_MATRICES
         size(scores, 1) == abc.K || continue
         residues = filter(x -> HMMER.isresidue(abc, x), UInt8(0):UInt8(abc.Kp - 1))
-        hmm = HMMER.sequence_model(HMMER.Sequence("test", residues, abc), HMMER.ScoreSystem(abc; popen=0.1, mx=name))
+        hmm = HMMER.sequence_model(HMMER.Sequence("test", residues, abc), HMMER.ScoreSystem(abc; popen = 0.1, mx = name))
         @test isnormalized(hmm.match)
         @test isnormalized(hmm.insert)
         @test all(rows -> isnormalized(hmm.transitions[rows, :]), (1:3, 4:5, 6:7))
@@ -603,10 +610,10 @@ end
 
 @testset "data for searches of DNA" begin # p7_scoredata.c, which does not check the values
     hmm = sample_hmm(HMMER.MersenneRNG(42), 100, DNA)
-    hmm.evparam, hmm.max_length = (-8f0, 0.7f0, -9f0, 0.7f0, -4f0, 0.7f0), 300
+    hmm.evparam, hmm.max_length = (-8.0f0, 0.7f0, -9.0f0, 0.7f0, -4.0f0, 0.7f0), 300
     model = HMMER.LongTargetProfile(hmm, Background(DNA))
     # shares of the length before and after each node
-    @test issorted(model.prefix[2:100]) && issorted(model.suffix[3:101]; rev=true)
+    @test issorted(model.prefix[2:100]) && issorted(model.suffix[3:101]; rev = true)
     @test model.prefix[100] ≈ 1 && model.suffix[3] ≤ 1.0001
     @test all(>=(0), model.prefix) && all(>=(0), model.suffix)
     @test model.emissions ≈ hmm.match[:, 2:101] rtol = 1.0e-5

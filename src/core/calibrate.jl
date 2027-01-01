@@ -39,8 +39,10 @@ Fit the parameters of the MSV, Viterbi and Forward score distributions of `hmm`,
 random sequences: `EmN` of length `EmL` for MSV, `EvN` of length `EvL` for Viterbi, and `EfN`
 of length `EfL` for Forward, whose exponential tail has mass `Eft`.
 """
-function calibrate!(hmm::ProfileHMM, bg::Background; seed::Integer=42, EmL::Integer=200, EmN::Integer=200,
-                    EvL::Integer=200, EvN::Integer=200, EfL::Integer=100, EfN::Integer=200, Eft::Real=0.04)
+function calibrate!(
+        hmm::ProfileHMM, bg::Background; seed::Integer = 42, EmL::Integer = 200, EmN::Integer = 200,
+        EvL::Integer = 200, EvN::Integer = 200, EfL::Integer = 100, EfN::Integer = 200, Eft::Real = 0.04
+    )
     bg = copy(bg)
     rng = KnuthRNG(seed)
     lambda = calibrated_lambda(hmm, bg)

@@ -16,7 +16,7 @@ passed each stage of the search.
 `nhmmscan` do.
 """
 struct DNASearchResult <: AbstractVector{Hit}
-    query::Union{ProfileHMM,Sequence}
+    query::Union{ProfileHMM, Sequence}
     scan::Bool                  # whether the targets are models
     hits::Vector{Hit}           # reported ones
     counts::SearchCounts
@@ -41,7 +41,7 @@ span(h::Hit) = (a = h.domains[1].alignment; minmax(a.seq_from, a.seq_to))
 function DNASearchResult(hmm::ProfileHMM, hits::Vector{Hit}, counts::SearchCounts, dna_options::DNAOptions, times...)
     options = dna_options.search
     strands = dna_options.strand === :both ? 2 : 1
-    residues = isnothing(options.Z) ? counts.residues : trunc(Int, 1e6 * options.Z) * strands
+    residues = isnothing(options.Z) ? counts.residues : trunc(Int, 1.0e6 * options.Z) * strands
     # each hit is the best of a window of `max_length`; there are this many of them
     log_n = log(Float64(Float32(residues) / Float32(hmm.max_length)))
     for h in hits
@@ -51,7 +51,7 @@ function DNASearchResult(hmm::ProfileHMM, hits::Vector{Hit}, counts::SearchCount
     if options.cutoffs !== :none
         T = incT = first(model_cutoffs(hmm, options))
     end
-    sort!(hits; by=h -> (h.index, position_key(h)...), alg=Base.Sort.MergeSort)
+    sort!(hits; by = h -> (h.index, position_key(h)...), alg = Base.Sort.MergeSort)
     return DNASearchResult(hmm, false, hits, counts, residues, options, h -> sort_key(h, options), _ -> (T, incT), times...)
 end
 
@@ -63,13 +63,13 @@ is for the whole database, `rank(hit)` is higher for those that go first, and `c
 are the scores to report it and to include it, if not `nothing`.
 """
 function DNASearchResult(query, scan::Bool, hits::Vector{Hit}, counts::SearchCounts, residues::Int, options::SearchOptions, rank, cutoffs, cpu_seconds, elapsed_seconds)
-    width(f) = maximum(f, hits; init=0)
+    width(f) = maximum(f, hits; init = 0)
     widths = (
         width(h -> ncodeunits(h.name)), width(h -> ncodeunits(something(h.acc, ""))),
         width(h -> ncodeunits(shown_name(h, true))), width(h -> ndigits(last(span(h)))),
     )
     hits = without_duplicates(hits)
-    sort!(hits; by=h -> (-rank(h), h.name, !forward_strand(h), h.domains[1].alignment.seq_from), alg=Base.Sort.MergeSort)
+    sort!(hits; by = h -> (-rank(h), h.name, !forward_strand(h), h.domains[1].alignment.seq_from), alg = Base.Sort.MergeSort)
     for h in hits
         d = h.domains[1]
         d.log_pvalue = h.log_pvalue
@@ -170,6 +170,7 @@ function each_batch(f, sequences, abc::Alphabet, most::Int, residues::Int)
         f(batch)
         batch = fetch(reading)
     end
+    return
 end
 
 function reverse_complement!(out::Vector{UInt8}, dsq::AbstractVector{UInt8}, abc::Alphabet)
@@ -216,7 +217,7 @@ function search_dna(hmms::AbstractVector{ProfileHMM}, sequences; kws...)
 end
 search_dna(hmm::ProfileHMM, sequences; kws...) = only(search_dna([hmm], sequences; kws...))
 
-function search_dna(f, hmms, sequences; threads::Integer=Threads.nthreads(), kws...)
+function search_dna(f, hmms, sequences; threads::Integer = Threads.nthreads(), kws...)
     options = DNAOptions(; kws...)
     targets = dna_targets(sequences)
     for batch in Iterators.partition(hmms, 64)
@@ -242,13 +243,13 @@ end
 struct LoadedSequences
     data::Vector{UInt8}
     source::String                  # file name, or an empty string
-    format::Union{Symbol,Nothing}
+    format::Union{Symbol, Nothing}
 end
 
 """
 What [`search_dna`](@ref) searches: `LoadedSequences` or a collection of sequences. The format of files is detected if it is `nothing`.
 """
-function dna_targets(input::Input; format=nothing)
+function dna_targets(input::Input; format = nothing)
     fmt = maybe(f -> known_format(ALL_FORMATS, f, "sequence database file"), format)
     data = input isa IO ? maybe_gunzip(read(input)) : read_file(input)
     return LoadedSequences(data, input isa IO ? "" : input, fmt)
@@ -270,7 +271,7 @@ function search_dna_batch(hmms, sequences, options::DNAOptions, threads::Int)
     offset = 0
     each_batch(sequence_source(sequences, abc), abc, typemax(Int), DNA_BATCH) do seqs
         jobs = dna_jobs(seqs)
-        results = parallel_map(() -> take!(pool), jobs, threads; finish=s -> put!(pool, s)) do (ws, states), job
+        results = parallel_map(() -> take!(pool), jobs, threads; finish = s -> put!(pool, s)) do (ws, states), job
             [search_chunks(ws, st, seqs, job, offset, options) for st in states]
         end
         for job in results, (m, (found, n, elapsed)) in enumerate(job)
@@ -311,5 +312,5 @@ function search_chunks(ws::Workspace, st::LongTargetState, seqs::Vector{Sequence
             end
         end
     end
-    return hits, counts, (time_ns() - started) / 1e9
+    return hits, counts, (time_ns() - started) / 1.0e9
 end

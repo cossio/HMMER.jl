@@ -15,7 +15,7 @@ GenericMatrix(M::Int, L::Int) = GenericMatrix((fill(-Inf32, M + 1, L + 1) for _ 
 "Aligned to the model as a single domain; see [`align`](@ref)."
 function generic_trace(p::SearchProfile, dsq::Vector{UInt8})
     logodds = p.logodds
-    xsc = SpecialScores(length(dsq); multihit=false)
+    xsc = SpecialScores(length(dsq); multihit = false)
     loop, move = xsc.loop, xsc.move
     fwd = generic_forward(logodds, dsq, xsc)
     bck = generic_backward(logodds, dsq, loop, move)
@@ -23,7 +23,7 @@ function generic_trace(p::SearchProfile, dsq::Vector{UInt8})
     return generic_optimal_accuracy(logodds, pp)
 end
 
-insertable(abc::Alphabet, x) = isresidue(abc, x) ? 0f0 : -Inf32
+insertable(abc::Alphabet, x) = isresidue(abc, x) ? 0.0f0 : -Inf32
 
 "Scores of the special states, for sequences of length `L`, and whether alignments to the model are local."
 struct SpecialScores
@@ -34,11 +34,11 @@ struct SpecialScores
     islocal::Bool
 end
 
-function SpecialScores(L::Integer; islocal::Bool=true, multihit::Bool=true)
-    nj = multihit ? 1f0 : 0f0
-    move = (2f0 + nj) / (Float32(L) + 2f0 + nj)
-    e_loop, e_move = multihit ? (Float32(-LOG2), Float32(-LOG2)) : (-Inf32, 0f0)
-    return SpecialScores(log(Float64(1f0 - move)), log(Float64(move)), e_loop, e_move, islocal)
+function SpecialScores(L::Integer; islocal::Bool = true, multihit::Bool = true)
+    nj = multihit ? 1.0f0 : 0.0f0
+    move = (2.0f0 + nj) / (Float32(L) + 2.0f0 + nj)
+    e_loop, e_move = multihit ? (Float32(-LOG2), Float32(-LOG2)) : (-Inf32, 0.0f0)
+    return SpecialScores(log(Float64(1.0f0 - move)), log(Float64(move)), e_loop, e_move, islocal)
 end
 
 "Scores of a model with those of consecutive nodes together, `[node, transition or residue + 1]`."
@@ -65,8 +65,8 @@ function fill_matrix!(plus::F, f::GenericMatrix, scores::NodeScores, dsq, xsc::S
     column(s) = view(scores.tsc, :, s + 1)
     bm, mm, im, dm, md, dd, mi, ii = map(column, (T_BM, T_MM, T_IM, T_DM, T_MD, T_DD, T_MI, T_II))
     loop, move = xsc.loop, xsc.move
-    exit = xsc.islocal ? 0f0 : -Inf32
-    f.x[X_N, 1] = 0f0
+    exit = xsc.islocal ? 0.0f0 : -Inf32
+    f.x[X_N, 1] = 0.0f0
     f.x[X_B, 1] = move
     f.x[X_E, 1] = f.x[X_J, 1] = f.x[X_C, 1] = -Inf32
     @inbounds for i in 1:L
@@ -143,11 +143,11 @@ end
 
 function generic_decode(f::GenericMatrix, b::GenericMatrix, loop, move)
     pp = GenericMatrix(size(f.M, 1) - 1, size(f.M, 2) - 1)
-    foreach(a -> fill!(a, 0f0), (pp.M, pp.D, pp.I, pp.x))
+    foreach(a -> fill!(a, 0.0f0), (pp.M, pp.D, pp.I, pp.x))
     score = f.x[X_C, end] + move
     M = size(f.M, 1) - 1
     for c in axes(f.M, 2)[2:end]
-        total = 0f0
+        total = 0.0f0
         for k in 1:M
             total += pp.M[k + 1, c] = exp32(f.M[k + 1, c] + b.M[k + 1, c] - score)
             k < M && (total += pp.I[k + 1, c] = exp32(f.I[k + 1, c] + b.I[k + 1, c] - score))
@@ -171,7 +171,7 @@ function generic_optimal_accuracy(lo::LogOdds, pp::GenericMatrix)
     # forbidden transitions multiply the path by a tiny number
     allow(t, k) = lo.tsc[t + 1, k + 1] == -Inf32 ? Float64(floatmin(Float32)) : 1.0
     tiny = Float64(floatmin(Float32))
-    ox.x[X_N, 1] = ox.x[X_B, 1] = 0f0
+    ox.x[X_N, 1] = ox.x[X_B, 1] = 0.0f0
     for i in 1:L
         r, c = i, i + 1
         xE = -Inf32
@@ -232,7 +232,7 @@ function generic_optimal_accuracy(lo::LogOdds, pp::GenericMatrix)
         else # B
             s1 = ox.x[X_N, c] > ox.x[X_J, c] ? State.N : State.J
         end
-        prob = 0f0
+        prob = 0.0f0
         if s1 == State.M
             prob = pp.M[k + 1, i + 1]
         elseif s1 == State.I
@@ -251,11 +251,11 @@ end
 function generic_msv_score(lo::LogOdds, dsq, nu::Float32)
     M, L = lo.M, length(dsq)
     loop = log32(Float32(L) / Float32(L + 3))
-    move = log32(3f0 / Float32(L + 3))
-    tbm = log32(2f0 / (Float32(M) * Float32(M + 1)))
-    tej = nu == 1 ? -Inf32 : log32((nu - 1f0) / nu)
-    tec = log32(1f0 / nu)
-    xN, xB, xJ, xC = 0f0, move, -Inf32, -Inf32
+    move = log32(3.0f0 / Float32(L + 3))
+    tbm = log32(2.0f0 / (Float32(M) * Float32(M + 1)))
+    tej = nu == 1 ? -Inf32 : log32((nu - 1.0f0) / nu)
+    tec = log32(1.0f0 / nu)
+    xN, xB, xJ, xC = 0.0f0, move, -Inf32, -Inf32
     row = fill(-Inf32, M)
     for x in dsq
         xE = diagonal = -Inf32
@@ -278,7 +278,7 @@ the Viterbi algorithm.
 """
 function viterbi_path_length(f::GenericMatrix, lo::LogOdds, dsq, xsc::SpecialScores)
     M, t = lo.M, lo.tsc
-    same(a, b) = a == b || isfinite(a) && isfinite(b) && 2 * abs(Float64(a - b)) / abs(Float64(a + b)) <= 1f-5
+    same(a, b) = a == b || isfinite(a) && isfinite(b) && 2 * abs(Float64(a - b)) / abs(Float64(a + b)) <= 1.0f-5
     n = k = 0
     c = length(dsq) + 1
     st = State.C

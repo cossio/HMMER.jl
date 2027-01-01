@@ -8,7 +8,7 @@ using HMMER: AMINO, DNA, RNA, HMMERError, MSA, MSAReader, Sequence, SequenceRead
 data(name) = joinpath(@__DIR__, "data", "testsuite", name)
 include(data("alignment_formats.jl"))
 
-const ALPHABETS = (; amino=AMINO, dna=DNA, rna=RNA)
+const ALPHABETS = (; amino = AMINO, dna = DNA, rna = RNA)
 const FORMATS = ("stockholm", "pfam", "a2m", "psiblast", "selex", "afa", "clustal", "clustallike", "phylip", "phylips")
 
 read_text(text; kws...) = HMMER.read_msa(IOBuffer(text); kws...)
@@ -23,16 +23,16 @@ end
 plain(x) = x
 plain(x::AbstractVector) = map(plain, x)
 "Whether two alignments have the same sequences and annotation."
-same(a::MSA, b::MSA; except=()) =
+same(a::MSA, b::MSA; except = ()) =
     all(f -> f in except || plain(getfield(a, f)) == plain(getfield(b, f)), fieldnames(MSA))
 
 @testset "good files: $(c.name)" for c in GOOD
     a2m = c.format == "a2m"
-    reader = MSAReader(IOBuffer(c.text); format=a2m ? "a2m" : nothing, abc=:guess)
+    reader = MSAReader(IOBuffer(c.text); format = a2m ? "a2m" : nothing, abc = :guess)
     # PSI-BLAST files look like SELEX files
     @test String(reader.format) == (c.format == "psiblast" ? "selex" : c.format)
     @test reader.abc === ALPHABETS[c.abc]
-    c.format == "psiblast" && (reader = MSAReader(IOBuffer(c.text); format="psiblast", reader.abc))
+    c.format == "psiblast" && (reader = MSAReader(IOBuffer(c.text); format = "psiblast", reader.abc))
     digital = only(reader)
     @test (HMMER.nseq(digital), digital.alen) == (c.nseq, c.alen)
     @test all(row -> length(row) == c.alen, digital.rows)
@@ -40,7 +40,7 @@ same(a::MSA, b::MSA; except=()) =
     text = read_text(rewrite(digital, c.format); c.format)
     @test (HMMER.nseq(text), text.alen) == (c.nseq, c.alen)
     for msa in (digital, text)
-        again = read_text(rewrite(msa, c.format); c.format, abc=:guess)
+        again = read_text(rewrite(msa, c.format); c.format, abc = :guess)
         # names are cut when written in PHYLIP format
         startswith(c.format, "phylip") && (digital.names = first.(digital.names, 10))
         @test same(digital, again)
@@ -48,7 +48,7 @@ same(a::MSA, b::MSA; except=()) =
 end
 
 @testset "bad files: $(c.name)" for c in BAD
-    msg = error_message(() -> read_text(c.text; c.format, abc=ALPHABETS[c.abc]))
+    msg = error_message(() -> read_text(c.text; c.format, abc = ALPHABETS[c.abc]))
     @test occursin(c.message, msg)
     isnothing(c.line) || @test endswith(msg, "at or near line $(c.line)")
 end
@@ -77,20 +77,26 @@ end
 
 @testset "several alignments in PHYLIP format" begin
     c = GOOD[findfirst(c -> c.name == "phylip good 1", GOOD)]
-    reader = MSAReader(IOBuffer(c.text^3); abc=:guess)
+    reader = MSAReader(IOBuffer(c.text^3); abc = :guess)
     @test (reader.format, reader.abc) == (:phylip, ALPHABETS[c.abc])
     @test [(HMMER.nseq(msa), msa.alen) for msa in reader] == fill((c.nseq, c.alen), 3)
 end
 
 @testset "$(c.format) and Stockholm formats" for c in PAIRS, abc in (nothing, :guess)
-    msa, stockholm = read_text(c.text; c.format, abc), read_text(c.stockholm; format="stockholm", abc)
+    msa, stockholm = read_text(c.text; c.format, abc), read_text(c.stockholm; format = "stockholm", abc)
     isnothing(abc) || @test msa.abc === AMINO
     @test same(msa, stockholm)
-    @test isnothing(HMMER.read_next(let r = MSAReader(IOBuffer(c.text); c.format); first(r); r end))
+    @test isnothing(
+        HMMER.read_next(
+            let r = MSAReader(IOBuffer(c.text); c.format)
+                first(r); r
+            end
+        )
+    )
     format = c.format == "clustallike" ? "clustal" : c.format
     @test same(
         read_text(rewrite(stockholm, format); format, abc),
-        read_text(rewrite(msa, "stockholm"); format="stockholm", abc),
+        read_text(rewrite(msa, "stockholm"); format = "stockholm", abc),
     )
 end
 
@@ -102,7 +108,7 @@ end
         seq1    ACDEFGHIKLMNPQRSTVWYacdefghiklmnpq------ACDEFGHIKLMNPQRSTVWYacde......mnpqrstvwyACDEFGHI______RSTVWYacdefghiklmnpqrstvwy
         seq2    $((residues * lowercase(residues))^3)
         //
-        """; format="stockholm", abc=AMINO,
+        """; format = "stockholm", abc = AMINO,
     )
     # the differences allowed between formats
     function normalize(msa)
@@ -111,14 +117,14 @@ end
     end
     for format1 in FORMATS
         written = rewrite(msa1, format1)
-        msa2 = read_text(written; format=format1 == "a2m" ? format1 : nothing)
+        msa2 = read_text(written; format = format1 == "a2m" ? format1 : nothing)
         for format2 in FORMATS
-            msa3 = read_text(rewrite(msa2, format2); format=format2 == "a2m" ? format2 : nothing)
-            reader = MSAReader(IOBuffer(rewrite(msa3, format2)); format=format2, abc=:guess)
+            msa3 = read_text(rewrite(msa2, format2); format = format2 == "a2m" ? format2 : nothing)
+            reader = MSAReader(IOBuffer(rewrite(msa3, format2)); format = format2, abc = :guess)
             msa4 = only(reader)
             @test normalize(msa2) == normalize(msa3)
             @test reader.abc === AMINO
-            @test same(msa1, msa4; except=(:rf,))
+            @test same(msa1, msa4; except = (:rf,))
         end
     end
 end
@@ -131,11 +137,15 @@ end
         any(rf) || continue
         # the format has no pyrrolysine (O) nor other symbols that are not letters
         symbols = filter(x -> HMMER.isresidue(AMINO, x) && HMMER.symbol(AMINO, x) != UInt8('O'), 0:(AMINO.Kp - 1))
-        rows = [[HMMER.rand_roll(rng, 3) == 0 ? HMMER.gapcode(AMINO) :
-            UInt8(symbols[1 + HMMER.rand_roll(rng, length(symbols))]) for _ in 1:alen] for _ in 1:nseq]
+        rows = [
+            [
+                HMMER.rand_roll(rng, 3) == 0 ? HMMER.gapcode(AMINO) :
+                    UInt8(symbols[1 + HMMER.rand_roll(rng, length(symbols))]) for _ in 1:alen
+            ] for _ in 1:nseq
+        ]
         msa = MSA(rows, ["s$i" for i in 1:nseq], AMINO)
         msa.rf = [x ? UInt8('x') : UInt8('.') for x in rf]
-        again = read_text(rewrite(msa, "a2m"); format="a2m", abc=AMINO)
+        again = read_text(rewrite(msa, "a2m"); format = "a2m", abc = AMINO)
         # reading flushes insertions to the left, and removes columns that are not needed
         consensus = findall(==(UInt8('x')), again.rf)
         @test [row[consensus] for row in again.rows] == [row[rf] for row in rows]
@@ -152,18 +162,18 @@ end
 
 @testset "sequence files" begin
     sizes(file; kws...) = [length(sq) for sq in HMMER.read_sequences(data("formats.$file"); kws...)]
-    format(file) = SequenceReader(data("formats.$file"); abc=:guess).format
+    format(file) = SequenceReader(data("formats.$file"); abc = :guess).format
     @test format("fasta") == :fasta
     @test sizes("fasta") == sizes("fasta.2") == [216, 281]
     @test String.(HMMER.read_sequences(data("formats.fasta"))) == String.(HMMER.read_sequences(data("formats.fasta.2")))
-    @test sizes("embl"; abc=:guess) == [1209]
-    @test sizes("uniprot"; format="uniprot", abc=:guess) == [216]
+    @test sizes("embl"; abc = :guess) == [1209]
+    @test sizes("uniprot"; format = "uniprot", abc = :guess) == [216]
     for file in ("genbank", "genbank.2")
         @test format(file) == :genbank
-        @test sizes(file; abc=:guess) == [118, 118]
+        @test sizes(file; abc = :guess) == [118, 118]
     end
     @test format("stockholm.1") == :stockholm
-    @test sum(sizes("stockholm.1"; abc=RNA)) == 12
+    @test sum(sizes("stockholm.1"; abc = RNA)) == 12
 
     # HMMER gives the same message, with the wrong line number
     @test occursin("Line 30: illegal character %", error_message(() -> sizes("genbank.bad.1")))
@@ -174,7 +184,7 @@ end
         [("truncated", "in descripti", 0)]
     @test length.(parse_text(">what happens with empty sequences?\n>we should accept them.\n")) == [0, 0]
     # the alphabet of empty sequences cannot be guessed
-    @test_throws HMMERError parse_text(">seqs0\n\n>seqs1\n\n"; abc=:guess)
+    @test_throws HMMERError parse_text(">seqs0\n\n>seqs1\n\n"; abc = :guess)
 end
 
 @testset "random sequences in FASTA format" begin
@@ -185,7 +195,7 @@ end
         sequences = map(1:50) do i
             dsq = UInt8[roll(abc.Kp) for _ in 1:roll(400)]
             filter!(x -> !HMMER.isgap(abc, x) && !HMMER.ismissingdata(abc, x), dsq)
-            Sequence("seq$i", String(HMMER.textize(abc, dsq)); desc=roll(2) == 1 ? "description $i" : nothing)
+            Sequence("seq$i", String(HMMER.textize(abc, dsq)); desc = roll(2) == 1 ? "description $i" : nothing)
         end
         text = sprint() do io
             for sq in sequences
@@ -198,14 +208,14 @@ end
                 print(io, roll(2) == 1 ? "\n" : "\n\n")
             end
         end
-        again = HMMER.read_sequences(IOBuffer(text); format="fasta")
+        again = HMMER.read_sequences(IOBuffer(text); format = "fasta")
         @test [(sq.name, HMMER.maybe(rstrip, sq.desc), uppercase(String(sq))) for sq in again] ==
             [(sq.name, sq.desc, uppercase(String(sq))) for sq in sequences]
-        digital = HMMER.read_sequences(IOBuffer(text); format="fasta", abc)
+        digital = HMMER.read_sequences(IOBuffer(text); format = "fasta", abc)
         @test [sq.residues for sq in digital] == [HMMER.digitize(abc, sq.residues) for sq in sequences]
         # guessing the alphabet of such sequences may fail, but only in the expected way
         for sq in sequences
-            @test error_message(() -> HMMER.read_sequences(IOBuffer(sprint(HMMER.write_fasta, sq)); abc=:guess)) isa String
+            @test error_message(() -> HMMER.read_sequences(IOBuffer(sprint(HMMER.write_fasta, sq)); abc = :guess)) isa String
         end
     end
 end

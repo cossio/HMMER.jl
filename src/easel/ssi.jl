@@ -17,19 +17,19 @@ IndexedRecord(name, file, offset) = IndexedRecord(name, file, offset, 0, 0)
 Write an SSI index of `records`, which are in the files with the given paths. `aliases` are
 pairs of a secondary name and the name of a record.
 """
-function write_ssi(io::IO, paths::Vector{String}, records::Vector{IndexedRecord}, aliases::Vector{Pair{String,String}})
-    records = sort(records; by=r -> r.name)
-    aliases = sort(aliases; by=first)
+function write_ssi(io::IO, paths::Vector{String}, records::Vector{IndexedRecord}, aliases::Vector{Pair{String, String}})
+    records = sort(records; by = r -> r.name)
+    aliases = sort(aliases; by = first)
     check_unique([r.name for r in records], "primary")
     check_unique(map(first, aliases), "secondary")
-    width(names) = maximum(ncodeunits, names; init=-1) + 1
+    width(names) = maximum(ncodeunits, names; init = -1) + 1
     flen, plen, slen = width(paths), width(r.name for r in records), width(map(first, aliases))
     file_size, record_size, alias_size = flen + 16, plen + 26, slen + plen
     files_at = 78
     records_at = files_at + file_size * length(paths)
     aliases_at = records_at + record_size * length(records)
     number(x::Integer) = write(io, hton(x))
-    text(s, n) = write(io, s) + sum(_ -> write(io, 0x00), 1:(n - ncodeunits(s)); init=0)
+    text(s, n) = write(io, s) + sum(_ -> write(io, 0x00), 1:(n - ncodeunits(s)); init = 0)
 
     foreach(number, (SSI_MAGIC, UInt32(0), UInt32(sizeof(Int64))))
     foreach(number, (UInt16(length(paths)), UInt64(length(records)), UInt64(length(aliases))))
@@ -56,6 +56,7 @@ function check_unique(names::Vector{String}, what) # which are sorted
         names[i] == names[i - 1] &&
             fail("SSI index construction failed:\n  ", what, " keys not unique: '", names[i], "' occurs more than once")
     end
+    return
 end
 
 """

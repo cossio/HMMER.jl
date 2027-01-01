@@ -2,6 +2,8 @@
 # `utest_write_*` and `write_test_msas` of `esl_msafile_*.c`, and from `esl_msa_testfiles/`.
 # For SELEX, what is expected is what HMMER 3.4 does, which the manifest there does not match.
 
+# runic: off
+
 # files that must be read
 const GOOD = [
 (name="stockholm good 1", format="stockholm", abc=:amino, nseq=7, alen=38, text="""

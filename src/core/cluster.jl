@@ -71,6 +71,7 @@ function upgma!(D::Matrix{Float64})
         end
         id[a], id[b] = id[b], id[a]
         members[a], members[b] = members[b], members[a]
+        return nothing
     end
     for N in n:-1:2
         # the closest pair; the first one if there are ties

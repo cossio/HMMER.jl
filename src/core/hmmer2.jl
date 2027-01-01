@@ -3,7 +3,7 @@
 const HMMER2_ALPHABETS = Dict("nucleic" => DNA, "amino" => AMINO)
 
 "Write a score, or `*` for a probability of zero. `null` is the probability it is relative to."
-function write_hmmer2_score(io::IO, p::Real, null::Real=1)
+function write_hmmer2_score(io::IO, p::Real, null::Real = 1)
     p, null = Float32(p), Float32(null)
     p == 0 && return write(io, "      *")
     score = null == 1 && p == 1 ? 0 : floor(Int, 0.5 + 1442.695 * log(Float64(p / null)))
@@ -25,7 +25,7 @@ function write_hmmer2(file::IO, hmm::ProfileHMM)
     abc, M, t = hmm.abc, hmm.M, hmm.transitions
     K = abc.K
     f = Background(abc).f
-    score(p, null=1) = write_hmmer2_score(io, p, null)
+    score(p, null = 1) = write_hmmer2_score(io, p, null)
     println(io, "HMMER2.0  [converted from ", HMMER_VERSION, "]")
     write_header(
         io, "NAME" => hmm.name, "ACC" => hmm.acc, "DESC" => hmm.desc, "LENG" => M, "ALPH" => isnucleic(abc) ? "Nucleic" : "Amino",
@@ -62,11 +62,11 @@ function write_hmmer2(file::IO, hmm::ProfileHMM)
         isnothing(hmm.map) || print(io, ' ', lpad(hmm.map[k], 5))
         print(io, "\n     ", isnothing(hmm.rf) ? '-' : Char(hmm.rf[k]), ' ')
         for x in 1:K
-            write_hmmer2_score(io, last ? 0f0 : hmm.insert[x, k + 1], f[x])
+            write_hmmer2_score(io, last ? 0.0f0 : hmm.insert[x, k + 1], f[x])
         end
         print(io, "\n     ", isnothing(hmm.cs) ? '-' : Char(hmm.cs[k]), ' ')
         for row in 1:7
-            write_hmmer2_score(io, last ? 0f0 : t[row, k + 1])
+            write_hmmer2_score(io, last ? 0.0f0 : t[row, k + 1])
         end
         score(k == 1 ? t[MM, 1] : 0)
         score(last ? 1 : 0)
@@ -80,7 +80,7 @@ end
 "Read a probability, saved as a score relative to `null`."
 function read_hmmer2_score!(r::HMMReader, null::Float32)
     tok = require_token!(r, "probability field")
-    startswith(tok, '*') && return 0f0
+    startswith(tok, '*') && return 0.0f0
     score = tryparse(Int, tok)
     isnothing(score) && format_error(r, "invalid probability field: ", tok)
     return Float32(null * exp(score * 0.00069314718))
@@ -98,7 +98,7 @@ function read_hmmer2!(r::HMMReader)
     hmm.insert .= bg.f
     require_line!(r) # column headings of the transitions
     require_line!(r)
-    entry = [read_hmmer2_score!(r, 1f0) for _ in 1:3]
+    entry = [read_hmmer2_score!(r, 1.0f0) for _ in 1:3]
     t[:, 1] = [entry[1], 0, entry[3], 1, 0, 1, 0]
     for k in 1:M
         require_line!(r)
@@ -114,7 +114,7 @@ function read_hmmer2!(r::HMMReader)
         read_annotation!(r, hmm.cs, k, "CS")
         k < M || break
         for row in 1:7
-            t[row, k + 1] = read_hmmer2_score!(r, 1f0)
+            t[row, k + 1] = read_hmmer2_score!(r, 1.0f0)
         end
     end
     t[:, M + 1] = [1, 0, 0, 1, 0, 1, 0]

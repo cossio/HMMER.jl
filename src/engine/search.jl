@@ -1,13 +1,13 @@
 # Searching sequence databases, on several threads.
 
-const Database = Union{Vector{Sequence},SequenceReader}
+const Database = Union{Vector{Sequence}, SequenceReader}
 
 # A database is divided into blocks: ranges of a vector, or of the bytes of a FASTA file,
 # which each thread then parses for itself.
 const BLOCK_SIZE = 2^17 # residues or bytes, roughly
 
 blocks(seqs::Vector{Sequence}) = blocks_of(length(seqs), cumsum(length.(seqs)))
-function blocks_of(n::Int, cumulative::Vector{Int}, block_size::Int=BLOCK_SIZE)
+function blocks_of(n::Int, cumulative::Vector{Int}, block_size::Int = BLOCK_SIZE)
     out = UnitRange{Int}[]
     from, done = 1, 0
     for i in 1:n
@@ -36,6 +36,7 @@ function each_sequence(f, seqs::Vector{Sequence}, block, abc::Alphabet)
     for i in block
         f(digitized(seqs[i], abc))
     end
+    return
 end
 function each_sequence(f, r::SequenceReader, block, abc::Alphabet)
     r = SequenceReader(LineReader(r.lines.data, first(block)), r.source, r.format, abc, r.inmap, nothing, nothing, 0)
@@ -44,6 +45,7 @@ function each_sequence(f, r::SequenceReader, block, abc::Alphabet)
         isnothing(sq) && break
         f(sq)
     end
+    return
 end
 function digitized(sq::Sequence, abc::Alphabet)
     sq.abc === abc && return sq
@@ -54,7 +56,7 @@ end
 "A file to open when the alphabet of the models is known. `format` can be `nothing`, to detect it."
 struct SequenceFile
     input::Input
-    format::Union{String,Symbol,Nothing}
+    format::Union{String, Symbol, Nothing}
 end
 
 "Open a sequence file to search. FASTA files are parsed as they are searched."
@@ -71,7 +73,7 @@ A sequence, and the model made from it to search for its relatives. In an iterat
 struct SequenceQuery
     sequence::Sequence
     hmm::ProfileHMM
-    previous::Union{Set{String},Nothing}
+    previous::Union{Set{String}, Nothing}
 end
 model(hmm::ProfileHMM) = hmm
 model(q::SequenceQuery) = q.hmm
@@ -87,11 +89,13 @@ end
 
 "Make queries from sequences as they are needed, several at a time. `calibration` is that of [`BuildOptions`](@ref)."
 function sequence_queries(sequences, system::ScoreSystem, calibration, threads::Integer)
-    return Iterators.flatten(Iterators.map(Iterators.partition(sequences, 64)) do batch
-        parallel_map(batch, threads) do sq
-            SequenceQuery(digitized(sq, system.abc), build(sq, system; calibration...), nothing)
+    return Iterators.flatten(
+        Iterators.map(Iterators.partition(sequences, 64)) do batch
+            parallel_map(batch, threads) do sq
+                SequenceQuery(digitized(sq, system.abc), build(sq, system; calibration...), nothing)
+            end
         end
-    end)
+    )
 end
 
 "The alphabet of queries. Text is taken as protein."
@@ -141,7 +145,7 @@ Filters, which discard most targets quickly:
 - `nobias`: if `true`, turn off the filter for biased composition
 - `max`: if `true`, turn off all filters; this is much slower, and a little more sensitive
 """
-function search(hmms::AbstractVector{ProfileHMM}, sequences; threads::Integer=Threads.nthreads(), kws...)
+function search(hmms::AbstractVector{ProfileHMM}, sequences; threads::Integer = Threads.nthreads(), kws...)
     results = SearchResult[]
     search(r -> push!(results, r), hmms, sequences; threads, kws...)
     return results
@@ -164,7 +168,7 @@ function search(queries::AbstractVector{Sequence}, sequences; kws...)
 end
 search(query::Sequence, sequences; kws...) = only(search([query], sequences; kws...))
 
-function search(f, queries::Union{AbstractVector{Sequence},SequenceReader}, sequences; threads::Integer=Threads.nthreads(), kws...)
+function search(f, queries::Union{AbstractVector{Sequence}, SequenceReader}, sequences; threads::Integer = Threads.nthreads(), kws...)
     forscores, others = take_options(kws, SCORE_SYSTEM_OPTIONS)
     calibration, others = take_options(others, CALIBRATION_OPTIONS)
     calibration = BuildOptions(; calibration...).calibration
@@ -179,7 +183,7 @@ end
 Call `f(result)` for each model in turn. This does not keep the results of all models in
 memory, and `hmms` can be any iterator, such as an [`HMMReader`](@ref).
 """
-search(f, hmms, sequences; threads::Integer=Threads.nthreads(), options...) =
+search(f, hmms, sequences; threads::Integer = Threads.nthreads(), options...) =
     search(f, hmms, sequences, SearchOptions(; options...), threads)
 
 function search(f, hmms, sequences, options::SearchOptions, threads::Integer)
@@ -202,7 +206,7 @@ end
 "Check that `hmm` can be part of a search with others that have alphabet `abc`."
 function check_searchable(hmm::ProfileHMM, abc::Alphabet)
     hmm.abc === abc || fail("models of different alphabets in one search")
-    isnothing(hmm.evparam) && fail("model ", hmm.name, " is not calibrated")
+    return isnothing(hmm.evparam) && fail("model ", hmm.name, " is not calibrated")
 end
 
 function search_batch(queries, database::Database, abc::Alphabet, options::SearchOptions, threads::Int)
@@ -229,9 +233,9 @@ end
 
 "Join what was found in all blocks for each query, and make a result with `f(query number, hits, counts, times)`."
 function combine_blocks(f, found::Vector{Vector{BlockResult}}, elapsed::Float64)
-    total = sum(rs -> sum(r -> r.seconds, rs; init=0.0), found)
+    total = sum(rs -> sum(r -> r.seconds, rs; init = 0.0), found)
     return map(enumerate(found)) do (i, rs)
-        sort!(rs; by=r -> r.block)
+        sort!(rs; by = r -> r.block)
         counts = SearchCounts()
         hits = Hit[]
         for r in rs
@@ -241,7 +245,7 @@ function combine_blocks(f, found::Vector{Vector{BlockResult}}, elapsed::Float64)
             end
             add!(counts, r.counts)
         end
-        seconds = sum(r -> r.seconds, rs; init=0.0)
+        seconds = sum(r -> r.seconds, rs; init = 0.0)
         # queries that are searched together share the time that it takes
         f(i, hits, counts, (seconds, total > 0 ? elapsed * seconds / total : 0.0))
     end
@@ -262,6 +266,6 @@ function search_block(ws, profiles, backgrounds, database, block, b, options)
                 isnothing(hit) || push!(hits, hit)
             end
         end
-        BlockResult(b, hits, counts, (time_ns() - started) / 1e9)
+        BlockResult(b, hits, counts, (time_ns() - started) / 1.0e9)
     end
 end

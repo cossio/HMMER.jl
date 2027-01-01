@@ -4,13 +4,13 @@
 residue(dsq::Ptr{UInt8}, i::Int) = Int(unsafe_load(dsq, i)) # 1-based position, 0-based code
 
 "Shift lanes up by one: the value at node k moves to node k + 1. Lane 0 becomes `fill`."
-@generated function shift_up(v::Vec{W,T}, fill::T) where {W,T}
+@generated function shift_up(v::Vec{W, T}, fill::T) where {W, T}
     idx = Tuple([W; 0:(W - 2)])
-    return :(shufflevector(v, Vec{$W,$T}(fill), Val{$idx}()))
+    return :(shufflevector(v, Vec{$W, $T}(fill), Val{$idx}()))
 end
 
 "Broadcast the largest element to all lanes."
-@generated function max_all(v::Vec{W,T}) where {W,T}
+@generated function max_all(v::Vec{W, T}) where {W, T}
     body = Expr(:block)
     h = W ÷ 2
     while h >= 1
@@ -114,7 +114,7 @@ function ssv_score(p, lm::LengthModel, dsq::Ptr{UInt8}, L::Int)
     xE >= 255 - p.bias_b && return Inf32
     xJ = xE - p.tec_b
     xJ > BASE_B && return nothing
-    return (Float32(xJ - lm.tjb_b) - Float32(BASE_B)) / SCALE_B - 3f0
+    return (Float32(xJ - lm.tjb_b) - Float32(BASE_B)) / SCALE_B - 3.0f0
 end
 
 # --- MSV: the best local alignment of several ungapped segments -----------------------
@@ -127,7 +127,7 @@ function msv_score(p, lm::LengthModel, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::In
 end
 msv_table(p::SearchProfile) = Ptr{VecB}(pointer(p.msv_scores))
 
-function multiple_segments_score(p, table::Ptr{V}, lm::LengthModel, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::Int) where {W,V<:Vec{W,UInt8}}
+function multiple_segments_score(p, table::Ptr{V}, lm::LengthModel, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::Int) where {W, V <: Vec{W, UInt8}}
     Q = nsegments(p.M, W)
     length(dp) < Q * W && resize!(dp, Q * W)
     fill!(dp, 0x00)
@@ -155,7 +155,7 @@ function multiple_segments_score(p, table::Ptr{V}, lm::LengthModel, dp::Vector{U
             xB = sub_saturate(max(base, xJ), tjbm)
         end
     end
-    return (Float32(Int(xJ[1]) - lm.tjb_b) - Float32(BASE_B)) / SCALE_B - 3f0
+    return (Float32(Int(xJ[1]) - lm.tjb_b) - Float32(BASE_B)) / SCALE_B - 3.0f0
 end
 
 # --- Viterbi: the best gapped local alignment -----------------------------------------
@@ -164,7 +164,7 @@ end
 Every time that an alignment reaches `threshold`, if given, its end is added to `windows` and
 the calculation starts afresh.
 """
-function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq::Ptr{UInt8}, L::Int, threshold::Int=32768, windows=nothing)
+function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq::Ptr{UInt8}, L::Int, threshold::Int = 32768, windows = nothing)
     W = WORD_LANES
     S = 2W # bytes per vector
     Q = nsegments(p.M, W)
@@ -252,15 +252,16 @@ function viterbi_score(p::SearchProfile, lm::LengthModel, dp::Vector{Int16}, dsq
         end
     end
     xC > -32768 || return -Inf32
-    return (Float32(xC) + Float32(lm.move_w) - Float32(BASE_W)) / SCALE_W - 3f0
+    return (Float32(xC) + Float32(lm.move_w) - Float32(BASE_W)) / SCALE_W - 3.0f0
 end
 
 "Add the nodes of row `i` with match score `xE` to `windows`, in the order in which HMMER does."
 function add_windows!(windows::Vector, d::Ptr{Int16}, M::Int, xE::Int, i::Int)
     Q = nsegments(M, WORD_LANES)
     nodes = [k for k in 1:M if unsafe_load(d, 3 * WORD_LANES * ((k - 1) % Q) + (k - 1) ÷ Q + 1) == xE]
-    for k in sort!(nodes; by=k -> striped_order(k, M, 8))
+    for k in sort!(nodes; by = k -> striped_order(k, M, 8))
         push!(windows, Window(i, 1, k))
     end
+    return
 end
 add_windows!(::Nothing, d, M, xE, i) = nothing

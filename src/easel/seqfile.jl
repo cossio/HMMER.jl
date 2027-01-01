@@ -29,16 +29,16 @@ mutable struct SequenceReader <: RecordReader{Sequence}
     const lines::LineReader
     const source::String                   # file name, or an empty string
     const format::Symbol
-    const abc::Union{Alphabet,Nothing}
+    const abc::Union{Alphabet, Nothing}
     const inmap::Vector{UInt8}
-    const msas::Union{MSAReader,Nothing}   # if the file is an alignment
-    msa::Union{MSA,Nothing}                # its current alignment ...
+    const msas::Union{MSAReader, Nothing}   # if the file is an alignment
+    msa::Union{MSA, Nothing}                # its current alignment ...
     row::Int                               # ... and the last row read from it
 end
 SequenceReader(path::AbstractString; kws...) = SequenceReader(read_file(path), path; kws...)
 SequenceReader(io::IO; kws...) = SequenceReader(maybe_gunzip(read(io)), ""; kws...)
 
-function SequenceReader(data::Vector{UInt8}, source::AbstractString; format=nothing, abc=nothing)
+function SequenceReader(data::Vector{UInt8}, source::AbstractString; format = nothing, abc = nothing)
     if isnothing(format)
         fmt = guess_sequence_format(data, source)
     else
@@ -50,7 +50,7 @@ function SequenceReader(data::Vector{UInt8}, source::AbstractString; format=noth
     end
     if isnothing(fmt) || haskey(MSA_FORMATS, fmt)
         msas = try
-            MSAReader(data, source; format=fmt, abc)
+            MSAReader(data, source; format = fmt, abc)
         catch e
             (isnothing(fmt) && e isa HMMERError) || rethrow()
             fail("Couldn't determine format of sequence file ", source, "\n", e.msg)
@@ -100,7 +100,7 @@ function guess_sequence_format(data::Vector{UInt8}, source::AbstractString)
 end
 
 "The input map of a sequence format: from byte `c` (at `c + 1`) to a residue code or character."
-function sequence_inmap(format::Symbol, abc::Union{Alphabet,Nothing})
+function sequence_inmap(format::Symbol, abc::Union{Alphabet, Nothing})
     if isnothing(abc)
         inmap = fill(DSQ_ILLEGAL, 256)
         foreach(c -> inmap[UInt8(c) + 1] = UInt8(c), ['A':'Z'; 'a':'z'; '*'])
@@ -351,7 +351,7 @@ function Sequence(msa::MSA, i::Integer)
     annotation(v) = maybe(v -> v[i], v)
     return Sequence(
         msa.names[i], row[keep], abc;
-        acc=annotation(msa.sqacc), desc=annotation(msa.sqdesc), ss=maybe(ss -> ss[keep], annotation(msa.ss)),
+        acc = annotation(msa.sqacc), desc = annotation(msa.sqdesc), ss = maybe(ss -> ss[keep], annotation(msa.ss)),
     )
 end
 

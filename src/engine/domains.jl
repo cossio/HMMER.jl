@@ -19,7 +19,7 @@ struct Workspace
     rng::KnuthRNG
     reseed::Bool                    # restart `rng` for each region, for reproducible results
 end
-Workspace(seed::Integer=42) = Workspace(
+Workspace(seed::Integer = 42) = Workspace(
     UInt8[], Int16[], DPMatrix(), DPMatrix(), DPMatrix(), DPMatrix(),
     Float32[], Float32[], Float32[], Float32[], Float32[], Trace(), KnuthRNG(seed), seed != 0,
 )
@@ -43,8 +43,8 @@ Base.@kwdef struct Alignment
     match::String               # identities and positive scores
     sequence::String            # aligned residues; `-` in deletions
     posterior::String           # confidence, from `0` to `9` and `*`
-    rf::Union{String,Nothing}
-    cs::Union{String,Nothing}
+    rf::Union{String, Nothing}
+    cs::Union{String, Nothing}
 end
 Base.length(a::Alignment) = ncodeunits(a.model)
 
@@ -101,7 +101,7 @@ function find_domains!(f, ws::Workspace, p::SearchProfile, lm::LengthModel, sq::
     L = length(sq)
     decode_domains!(ws, lm) || return nothing
     resize!(ws.null2_scores, L)
-    fill!(ws.null2_scores, 0f0)
+    fill!(ws.null2_scores, 0.0f0)
     begins, ends, occupied = ws.begins, ws.ends, ws.occupied # entry i + 1 is residue i
     domains = Domain[]
     nregions = nclustered = noverlaps = nenvelopes = 0
@@ -109,11 +109,11 @@ function find_domains!(f, ws::Workspace, p::SearchProfile, lm::LengthModel, sq::
     triggered = false
     for j in 1:L
         if !triggered
-            if occupied[j + 1] - (begins[j + 1] - begins[j]) < 0.10f0 || from == -1
+            if occupied[j + 1] - (begins[j + 1] - begins[j]) < 0.1f0 || from == -1
                 from = j
             end
             triggered = occupied[j + 1] >= 0.25f0
-        elseif occupied[j + 1] - (ends[j + 1] - ends[j]) < 0.10f0
+        elseif occupied[j + 1] - (ends[j + 1] - ends[j]) < 0.1f0
             nregions += 1
             if has_several_domains(ws, from, j)
                 nclustered += 1
@@ -143,8 +143,8 @@ function decode_domains!(ws::Workspace, lm::LengthModel)
     L = fwd.L
     begins, ends, occupied = ws.begins, ws.ends, ws.occupied
     foreach(v -> resize!(v, L + 1), (begins, ends, occupied))
-    begins[1] = ends[1] = occupied[1] = 0f0
-    f = 1f0 / special(bck, X_N, 0)
+    begins[1] = ends[1] = occupied[1] = 0.0f0
+    f = 1.0f0 / special(bck, X_N, 0)
     for i in 1:L
         begins[i + 1] = begins[i] + special(fwd, X_B, i - 1) * special(bck, X_B, i - 1) * special(fwd, X_SCALE, i - 1) * f
         bck.own_scales && (f *= special(fwd, X_SCALE, i - 1) / special(bck, X_SCALE, i - 1))
@@ -152,18 +152,18 @@ function decode_domains!(ws::Workspace, lm::LengthModel)
         outside = special(fwd, X_N, i - 1) * special(bck, X_N, i) * lm.loop * f
         outside += special(fwd, X_J, i - 1) * special(bck, X_J, i) * lm.loop * f
         outside += special(fwd, X_C, i - 1) * special(bck, X_C, i) * lm.loop * f
-        occupied[i + 1] = 1f0 - outside
+        occupied[i + 1] = 1.0f0 - outside
     end
     return !isinf(f)
 end
 
 "Whether some split of residues `from:to` is expected to have domains on both sides."
 function has_several_domains(ws::Workspace, from::Int, to::Int)
-    most = -1f0
+    most = -1.0f0
     for z in from:to
         most = max(most, min(ws.ends[z + 1] - ws.ends[from], ws.begins[to + 1] - ws.begins[z]))
     end
-    return most >= 0.20f0
+    return most >= 0.2f0
 end
 
 """
@@ -192,11 +192,11 @@ function align_domain!(ws::Workspace, p::SearchProfile, lm::LengthModel, sq::Seq
             ws.null2_scores[pos] = log32(ws.null2[dsq[pos] + 1])
         end
     end
-    correction = 0f0
+    correction = 0.0f0
     for pos in i:j
         correction += ws.null2_scores[pos]
     end
-    return Domain(; env_from=i, env_to=j, envelope_score, correction, accuracy=expected / (1.0 + (j - i)), alignment)
+    return Domain(; env_from = i, env_to = j, envelope_score, correction, accuracy = expected / (1.0 + (j - i)), alignment)
 end
 
 "The display of the first domain in `tr`, whose residues are offset by `offset`."
@@ -231,10 +231,10 @@ function domain_alignment(p::SearchProfile, sq::Sequence, tr::Trace, offset::Int
     annotation(::Nothing) = nothing
     annotation(line) = String([tr.st[z] == State.I ? UInt8('.') : line[tr.k[z]] for z in z1:z2])
     return Alignment(;
-        hmm_name=hmm.name, hmm_from=tr.k[z1], hmm_to=tr.k[z2], model_length=p.M,
-        seq_name=sq.name, seq_from=offset + tr.i[z1], seq_to=offset + tr.i[z2], seq_length=length(sq),
-        model=String(model), match=String(match), sequence=String(seq), posterior=String(pp),
-        rf=annotation(hmm.rf), cs=annotation(hmm.cs),
+        hmm_name = hmm.name, hmm_from = tr.k[z1], hmm_to = tr.k[z2], model_length = p.M,
+        seq_name = sq.name, seq_from = offset + tr.i[z1], seq_to = offset + tr.i[z2], seq_length = length(sq),
+        model = String(model), match = String(match), sequence = String(seq), posterior = String(pp),
+        rf = annotation(hmm.rf), cs = annotation(hmm.cs),
     )
 end
 
@@ -256,7 +256,7 @@ function null2_odds!(null2::Vector{Float32}, p::SearchProfile, ox::DPMatrix, out
         for x in 0:4:(abc.K - 1)
             a = pointer(ox.dp)
             r = pointer(p.fwd_odds) + x * Q * VS
-            @nexprs 4 n -> sv_n = VecF(0f0)
+            @nexprs 4 n -> sv_n = VecF(0.0f0)
             for _ in 1:Q
                 m, i = vload(VecF, a), vload(VecF, a + 2VS)
                 @nexprs 4 n -> sv_n = sv_n + m * vload(VecF, r + (n - 1) * Q * VS) + i
@@ -267,7 +267,7 @@ function null2_odds!(null2::Vector{Float32}, p::SearchProfile, ox::DPMatrix, out
         end
     end
     average_scores!(null2, abc)
-    null2[abc.K + 1] = null2[abc.Kp - 1] = null2[abc.Kp] = 1f0
+    null2[abc.K + 1] = null2[abc.Kp - 1] = null2[abc.Kp] = 1.0f0
     return null2
 end
 
@@ -275,7 +275,7 @@ end
 function null2_by_expectation!(null2::Vector{Float32}, p::SearchProfile, pp::DPMatrix)
     Q = nsegments(p.M, 4)
     L = pp.L
-    norm = 1f0 / Float32(L)
+    norm = 1.0f0 / Float32(L)
     GC.@preserve pp begin
         base = pointer(pp.dp)
         for q in 0:(Q - 1), offset in (0, 2VS) # M and I
@@ -302,26 +302,26 @@ end
 "Null2 from one domain of a sampled trace, steps `z1:z2`; uses row 0 of `work`."
 function null2_by_trace!(null2::Vector{Float32}, p::SearchProfile, tr::Trace, z1::Int, z2::Int, work::DPMatrix)
     Q = nsegments(p.M, 4)
-    fill!(view(work.dp, 1:12Q), 0f0)
+    fill!(view(work.dp, 1:12Q), 0.0f0)
     n = 0
     for z in z1:z2 # within a domain, all residues are emitted by M and I
         tr.i[z] == 0 && continue
         n += 1
         r, q = segment_position(tr.k[z], Q)
-        work.dp[12q + r + 1] += 1f0 # HMMER counts insertions as matches here
+        work.dp[12q + r + 1] += 1.0f0 # HMMER counts insertions as matches here
     end
-    norm = 1f0 / Float32(n)
+    norm = 1.0f0 / Float32(n)
     for c in 1:12Q
         work.dp[c] *= norm
     end
-    return null2_odds!(null2, p, work, 0f0)
+    return null2_odds!(null2, p, work, 0.0f0)
 end
 
 # --- Regions with several domains -----------------------------------------------------
 
 "Choose an index with probability proportional to `p`, as HMMER does."
-@inline function choose(rng::EaselRNG, p::NTuple{N,Float32}) where {N}
-    s = c = 0f0
+@inline function choose(rng::EaselRNG, p::NTuple{N, Float32}) where {N}
+    s = c = 0.0f0
     for x in p # compensated sum
         y = x - c
         t = s + y
@@ -351,7 +351,7 @@ function stochastic_trace!(tr::Trace, rng::EaselRNG, ox::DPMatrix, p::SearchProf
     s0 = State.C
     while s0 != State.S
         if s0 == State.M
-            m, ins, d = k == 1 ? (0f0, 0f0, 0f0) :
+            m, ins, d = k == 1 ? (0.0f0, 0.0f0, 0.0f0) :
                 (cell(ox, 0, i - 1, k - 1), cell(ox, 2, i - 1, k - 1), cell(ox, 1, i - 1, k - 1))
             path = (
                 special(ox, X_B, i - 1) * transition(p, T_BM, k), m * transition(p, T_MM, k),
@@ -390,7 +390,7 @@ end
 function choose_exit(rng::EaselRNG, ox::DPMatrix, i::Int)
     Q = nsegments(ox.M, 4)
     roll = rand_uniform(rng)
-    norm = 1f0 / special(ox, X_E, i)
+    norm = 1.0f0 / special(ox, X_E, i)
     base = 12Q * i
     s = 0.0
     while true
@@ -403,6 +403,7 @@ function choose_exit(rng::EaselRNG, ox::DPMatrix, i::Int)
         end
         s > 0.99 || error("Forward matrix is inconsistent")
     end
+    return
 end
 
 "Where a domain starts and ends, on the sequence (i:j) and on the model (k:m), in one sample."
@@ -424,7 +425,7 @@ function cluster_domains!(ws::Workspace, p::SearchProfile, lm::LengthModel, sq::
     dsq, n2 = sq.residues, ws.null2_scores
     GC.@preserve dsq forward!(ws.fwd, p, lm, pointer(dsq, from), n, Val(true))
     reshape!(ws.bck, p.M, n, true)
-    fill!(view(n2, from:to), 0f0)
+    fill!(view(n2, from:to), 0.0f0)
     segments = Segment[]
     ws.reseed && seed!(ws.rng, ws.rng.seed)
     tr = ws.trace
@@ -441,7 +442,7 @@ function cluster_domains!(ws::Workspace, p::SearchProfile, lm::LengthModel, sq::
             push!(segments, seg)
             null2_by_trace!(ws.null2, p, tr, z1, z2, ws.bck)
             for c in pos:(seg.i)
-                n2[c] += 1f0
+                n2[c] += 1.0f0
             end
             for c in max(pos, seg.i + 1):(seg.j)
                 n2[c] += ws.null2[dsq[c] + 1]
@@ -450,7 +451,7 @@ function cluster_domains!(ws::Workspace, p::SearchProfile, lm::LengthModel, sq::
             z = z2
         end
         for c in pos:to
-            n2[c] += 1f0
+            n2[c] += 1.0f0
         end
     end
     for c in from:to
@@ -484,9 +485,9 @@ function significant_envelopes(segments::Vector{Segment}, nsamples::Int)
         j = outermost([s.j for s in members], threshold, true)
         m = outermost([s.m for s in members], threshold, true)
         (i > j || k > m) && continue
-        push!(found, (; i, j, prob=Float32(count) / Float32(nsamples)))
+        push!(found, (; i, j, prob = Float32(count) / Float32(nsamples)))
     end
-    sort!(found; by=c -> c.i, alg=Base.Sort.MergeSort)
+    sort!(found; by = c -> c.i, alg = Base.Sort.MergeSort)
     # of envelopes that overlap by more than 80%, keep the more probable
     dropped = falses(length(found))
     for a in eachindex(found)

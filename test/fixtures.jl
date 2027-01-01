@@ -32,7 +32,7 @@ function write_test_fasta()
 end
 
 function fasta_sequences(path)
-    sequences = Dict{String,String}()
+    sequences = Dict{String, String}()
     FASTX.FASTA.Reader(open(path)) do reader
         for record in reader
             sequences[String(FASTX.identifier(record))] = String(FASTX.sequence(record))
@@ -44,7 +44,7 @@ end
 is_alignment_position(c) = !islowercase(c) && c != '.' && c != '-'
 
 function normalized_alignment_sequences(path)
-    sequences = Dict{String,String}()
+    sequences = Dict{String, String}()
     FASTX.FASTA.Reader(open(path)) do reader
         for record in reader
             cleaned = filter(is_alignment_position, FASTX.sequence(record))

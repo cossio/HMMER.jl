@@ -50,7 +50,7 @@ function scan_dna(sequences, hmms; kws...)
     scan_dna(r -> push!(results, r), sequences, hmms; kws...)
     return results
 end
-function scan_dna(f, sequences, hmms; threads::Integer=Threads.nthreads(), kws...)
+function scan_dna(f, sequences, hmms; threads::Integer = Threads.nthreads(), kws...)
     for (name, _) in kws
         name in (:Z, :w_length, :w_beta) && throw(ArgumentError("unknown option for a scan of models: $name"))
     end
@@ -59,7 +59,7 @@ function scan_dna(f, sequences, hmms; threads::Integer=Threads.nthreads(), kws..
 end
 
 scan_dna(f, path::AbstractString, db::DNAModelDatabase, options::DNAOptions, threads::Integer) =
-    scan_dna(f, SequenceReader(path; abc=alphabet(db)), db, options, threads)
+    scan_dna(f, SequenceReader(path; abc = alphabet(db)), db, options, threads)
 function scan_dna(f, sequences, db::DNAModelDatabase, options::DNAOptions, threads::Integer)
     abc = alphabet(db)
     # several sequences go through the database together, to prepare the models fewer times
@@ -86,14 +86,14 @@ function scan_dna_batch(queries::Vector{Sequence}, db::DNAModelDatabase, options
         scan_model!(found, j, ws, bg, windows, queries, reversed, db, i, complements, options.search)
     end
     elapsed = time() - started
-    total = sum(rs -> sum(last, rs; init=0.0), found)
+    total = sum(rs -> sum(last, rs; init = 0.0), found)
     return map(queries, found) do sq, results
         hits, counts = Hit[], SearchCounts()
         for (h, c, _) in results
             append!(hits, h)
             add!(counts, c)
         end
-        seconds = sum(last, results; init=0.0)
+        seconds = sum(last, results; init = 0.0)
         counts.sequences, counts.models = 1, n
         counts.nodes = sum(model_lengths(db))
         # as HMMER, which counts the given strand even if it is not searched
@@ -127,8 +127,9 @@ function scan_model!(found, j::Int, ws::Workspace, bg::Background, windows::Vect
             with_flush_to_zero(() -> search_windows!(hits, ws, st, windows, dsq, origin, options, counts))
             foreach(h -> name_hit!(h, st.model.p.hmm), view(hits, (from + 1):length(hits)))
         end
-        found[q][j] = (hits, counts, (time_ns() - started) / 1e9)
+        found[q][j] = (hits, counts, (time_ns() - started) / 1.0e9)
     end
+    return
 end
 
 function dna_scan_result(sq::Sequence, hits::Vector{Hit}, counts::SearchCounts, db::DNAModelDatabase, dna_options::DNAOptions, times...)
@@ -138,12 +139,12 @@ function dna_scan_result(sq::Sequence, hits::Vector{Hit}, counts::SearchCounts, 
         h.log_pvalue += log(Float64(Float32(searched) / Float32(max_length(db, h.index))))
         h.log_pvalue += log(Float64(Float32(counts.models)))
     end
-    thresholds = Dict{Int,Float32}()
+    thresholds = Dict{Int, Float32}()
     if options.cutoffs !== :none
         foreach(i -> thresholds[i] = first(model_cutoffs(model_hmm(db, i), options)), unique(h.index for h in hits))
     end
     cutoffs(h) = (x = get(thresholds, h.index, nothing); isnothing(x) ? (options.T, options.incT) : (x, x))
-    sort!(hits; by=h -> (h.name, position_key(h)...), alg=Base.Sort.MergeSort)
+    sort!(hits; by = h -> (h.name, position_key(h)...), alg = Base.Sort.MergeSort)
     return DNASearchResult(sq, true, hits, counts, counts.residues, options, h -> -h.log_pvalue, cutoffs, times...)
 end
 
@@ -154,9 +155,10 @@ Likewise, for the result of a scan of `hmms`, a vector of models or the path of 
 """
 write_alignment_scores(io::IO, r::DNASearchResult, hmms) = write_alignment_scores(io, r, open_dna_models(hmms, Threads.nthreads()))
 function write_alignment_scores(io::IO, r::DNASearchResult, db::DNAModelDatabase)
-    profiles = Dict{Int,SearchProfile}()
+    profiles = Dict{Int, SearchProfile}()
     for h in r
         p = get!(() -> SearchProfile(model_hmm(db, h.index), Background(alphabet(db))), profiles, h.index)
         write_alignment_scores(io, r, h, p)
     end
+    return
 end

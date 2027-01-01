@@ -1,8 +1,8 @@
 # Comparing sequences to a database of models, on several threads.
 
 # Models prepared in memory, or a pressed database
-const ModelDatabase = Union{Vector{SearchProfile},PressedDatabase}
-const DNAModelDatabase = Union{Vector{LongTargetProfile},PressedDatabase}
+const ModelDatabase = Union{Vector{SearchProfile}, PressedDatabase}
+const DNAModelDatabase = Union{Vector{LongTargetProfile}, PressedDatabase}
 
 filter_model(db::Vector{SearchProfile}, i::Int) = db[i]
 filter_model(db::PressedDatabase, i::Int) = PressedModel(db, i)
@@ -70,11 +70,11 @@ end
 Call `f(result)` for each sequence in turn. This does not keep the results of all sequences in
 memory, and `sequences` can be any iterator, such as a [`SequenceReader`](@ref).
 """
-scan(f, sequences, hmms; threads::Integer=Threads.nthreads(), options...) =
+scan(f, sequences, hmms; threads::Integer = Threads.nthreads(), options...) =
     scan(f, sequences, open_models(hmms, threads), SearchOptions(; options...), threads)
 
 scan(f, path::Input, db::ModelDatabase, options::SearchOptions, threads::Integer) =
-    scan(f, SequenceReader(path; abc=alphabet(db)), db, options, threads)
+    scan(f, SequenceReader(path; abc = alphabet(db)), db, options, threads)
 function scan(f, sequences, db::ModelDatabase, options::SearchOptions, threads::Integer)
     # several sequences go through the database together, to read it fewer times
     for batch in Iterators.partition(sequences, 64)
@@ -99,7 +99,7 @@ function scan_batch(queries::Vector{Sequence}, db::ModelDatabase, options::Searc
     end
     return combine_blocks(found, time() - started) do i, hits, counts, times
         counts.sequences, counts.residues = 1, length(queries[i])
-        SearchResult(queries[i], hits, counts, options, times...; scan=true)
+        SearchResult(queries[i], hits, counts, options, times...; scan = true)
     end
 end
 
@@ -107,15 +107,15 @@ function scan_block(ws::Workspace, bg::Background, queries::Vector{Sequence}, db
     models = [filter_model(db, i) for i in block]
     nodes = sum(m -> m.M, models)
     # profiles are only needed for models that pass the first filter
-    profiles = Vector{Union{SearchProfile,Nothing}}(nothing, length(block))
+    profiles = Vector{Union{SearchProfile, Nothing}}(nothing, length(block))
     return GC.@preserve db map(queries) do sq
         hits = Hit[]
-        counts = SearchCounts(; models=length(block), nodes)
+        counts = SearchCounts(; models = length(block), nodes)
         started = time_ns()
         with_flush_to_zero() do
             scan_models!(hits, ws, bg, sq, db, models, profiles, options, counts)
         end
-        BlockResult(b, hits, counts, (time_ns() - started) / 1e9)
+        BlockResult(b, hits, counts, (time_ns() - started) / 1.0e9)
     end
 end
 
@@ -136,4 +136,5 @@ function scan_models!(hits, ws::Workspace, bg::Background, sq::Sequence, db, mod
         isnothing(hit) && continue
         push!(hits, name_hit!(hit, p.hmm))
     end
+    return
 end

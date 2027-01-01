@@ -6,7 +6,7 @@ const LOG2 = 0.69314718055994529
 const LOG2R = 1.44269504088896341
 
 "Kahan compensated sum."
-function kahan_sum(v::AbstractVector{T}) where {T<:AbstractFloat}
+function kahan_sum(v::AbstractVector{T}) where {T <: AbstractFloat}
     s = c = zero(T)
     @inbounds for x in v
         y = x - c
@@ -17,7 +17,7 @@ function kahan_sum(v::AbstractVector{T}) where {T<:AbstractFloat}
     return s
 end
 
-function normalize!(v::AbstractVector{T}) where {T<:AbstractFloat}
+function normalize!(v::AbstractVector{T}) where {T <: AbstractFloat}
     s = kahan_sum(v)
     if s != 0
         v ./= s
@@ -48,7 +48,7 @@ const LOG_TABLE = ( # 1/c and log(c), for c near the center of 16 intervals
     (0x1.767dcf5534862p-1, 0x1.4043057b6ee09p-2),
 )
 function log32(x::Float32)
-    x == 1 && return 0f0
+    x == 1 && return 0.0f0
     if !(floatmin(Float32) <= x < Inf32)
         (x < 0 || isnan(x)) && return NaN32
         return x == 0 ? -Inf32 : isinf(x) ? x : Float32(log(Float64(x)))
@@ -70,7 +70,7 @@ end
 # Bits of 2^(i/32), minus i << 47
 const EXP_TABLE = ntuple(i -> reinterpret(UInt64, 2.0^((i - 1) / 32)) - (UInt64(i - 1) << 47), 32)
 function exp32(x::Float32)
-    abs(x) >= 87f0 && return Float32(exp(Float64(x)))
+    abs(x) >= 87.0f0 && return Float32(exp(Float64(x)))
     # x = log(2) (k + r) / 32
     z = 0x1.71547652b82fep+5 * Float64(x)
     kd = z + 0x1.8p52
@@ -94,7 +94,7 @@ function log_sum(v::AbstractVector{Float64})
 end
 
 function relative_entropy(p::AbstractVector{Float32}, q::AbstractVector{Float32})
-    kl = 0f0
+    kl = 0.0f0
     @inbounds for i in eachindex(p, q)
         p[i] > 0 || continue
         q[i] == 0 && return Inf32
@@ -104,10 +104,10 @@ function relative_entropy(p::AbstractVector{Float32}, q::AbstractVector{Float32}
 end
 
 const LOGGAMMA_COEF = (
-    4.694580336184385e+04, -1.560605207784446e+05, 2.065049568014106e+05,
-    -1.388934775095388e+05, 5.031796415085709e+04, -9.601592329182778e+03,
-    8.785855930895250e+02, -3.155153906098611e+01, 2.908143421162229e-01,
-    -2.319827630494973e-04, 1.251639670050933e-10,
+    4.694580336184385e+4, -1.560605207784446e+5, 2.065049568014106e+5,
+    -1.388934775095388e+5, 5.031796415085709e+4, -9.601592329182778e+3,
+    8.78585593089525e+2, -3.155153906098611e+1, 2.908143421162229e-1,
+    -2.319827630494973e-4, 1.251639670050933e-10,
 )
 
 function log_gamma(x::Float64)
@@ -132,7 +132,7 @@ function bisect(f, xl::Float64, xr::Float64, tol::Float64)
         x = (xl + xr) / 2
         fx = f(x)
         xmag = xl < 0 && xr > 0 ? 0.0 : x
-        (fx == 0 || xr - xl < tol + 1e-12 * xmag) && return x
+        (fx == 0 || xr - xl < tol + 1.0e-12 * xmag) && return x
         if (fl > 0) == (fx > 0)
             xl = x
             fl = fx
@@ -149,24 +149,24 @@ gumbel_invcdf(p, mu, lambda) = mu - log(-1.0 * log(p)) / lambda
 function gumbel_surv(x, mu, lambda)
     y = lambda * (x - mu)
     ey = -exp(-y)
-    return abs(ey) < 5e-9 ? -ey : 1 - exp(ey)
+    return abs(ey) < 5.0e-9 ? -ey : 1 - exp(ey)
 end
 
 function gumbel_invsurv(p, mu, lambda)
-    log_part = p < 5e-9 ? (p^p - 1) / p : log(-1.0 * log(1 - p))
+    log_part = p < 5.0e-9 ? (p^p - 1) / p : log(-1.0 * log(1 - p))
     return mu - log_part / lambda
 end
 
 function gumbel_logsurv(x, mu, lambda)
     y = lambda * (x - mu)
     ey = -exp(-y)
-    abs(ey) < 5e-9 && return -y
-    abs(exp(ey)) < 5e-9 && return -exp(ey)
+    abs(ey) < 5.0e-9 && return -y
+    abs(exp(ey)) < 5.0e-9 && return -exp(ey)
     return log(1 - exp(ey))
 end
 
 "Maximum likelihood location of a Gumbel with known `lambda`."
-gumbel_fit_mu(x::Vector{Float64}, lambda) = -log(foldl((s, xi) -> s + exp(-lambda * xi), x; init=0.0) / length(x)) / lambda
+gumbel_fit_mu(x::Vector{Float64}, lambda) = -log(foldl((s, xi) -> s + exp(-lambda * xi), x; init = 0.0) / length(x)) / lambda
 
 function lawless416(x::Vector{Float64}, lambda)
     esum = xesum = xxesum = xsum = 0.0
@@ -195,7 +195,7 @@ function gumbel_fit(x::Vector{Float64})
     converged = false
     for _ in 1:100
         fx, dfx = lawless416(x, lambda)
-        converged = abs(fx) < 1e-5
+        converged = abs(fx) < 1.0e-5
         converged && break
         lambda -= fx / dfx
         lambda <= 0 && (lambda = 0.001)
@@ -210,7 +210,7 @@ function gumbel_fit(x::Vector{Float64})
         for _ in 1:100
             lambda = (left + right) / 2
             fx = first(lawless416(x, lambda))
-            abs(fx) < 1e-5 && break
+            abs(fx) < 1.0e-5 && break
             fx > 0 ? (left = lambda) : (right = lambda)
         end
     end

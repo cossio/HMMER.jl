@@ -20,7 +20,7 @@ last_residue(w::Window) = w.from + w.length - 1
 "What the SSV filter needs of a model; a [`LongTargetProfile`](@ref) has all of it too."
 struct SSVModel
     M::Int
-    evparam::NTuple{6,Float32}
+    evparam::NTuple{6, Float32}
     bias_b::Int
     tbm_b::Int
     tec_b::Int
@@ -41,7 +41,7 @@ end
 function LongTargetProfile(hmm::ProfileHMM, bg::Background)
     p = SearchProfile(hmm, bg)
     M = p.M
-    share(k) = (mi = transition(p, T_MI, k); mi == 0 ? 1f0 : Float32(1 + trunc(Int, log(1e-7 / Float64(mi)) / log(Float64(transition(p, T_II, k))))))
+    share(k) = (mi = transition(p, T_MI, k); mi == 0 ? 1.0f0 : Float32(1 + trunc(Int, log(1.0e-7 / Float64(mi)) / log(Float64(transition(p, T_II, k))))))
     prefix, suffix = zeros(Float32, M + 1), zeros(Float32, M + 1)
     for k in 1:(M - 1)
         prefix[k + 1] = share(k)
@@ -81,7 +81,7 @@ end
 function LongTargetState(model::LongTargetProfile)
     p = model.p
     bg = set_filter!(Background(p.abc), p.M, p.composition)
-    return LongTargetState(model, bg, with_fields(p; fwd_odds=copy(p.fwd_odds)), Window[], Window[])
+    return LongTargetState(model, bg, with_fields(p; fwd_odds = copy(p.fwd_odds)), Window[], Window[])
 end
 
 "The order in which HMMER, with `lanes` lanes, comes across node `k`."
@@ -93,7 +93,7 @@ striped_order(k, M, lanes) = (Q = nsegments(M, lanes); ((k - 1) % Q, (k - 1) ÷ 
 Find the ungapped alignments to `dsq[1:L]` with a P-value of at most `F1`, and append them to
 `windows`. When one is found, the search continues after its end.
 """
-function ssv_windows!(windows::Vector{Window}, model::Union{SSVModel,LongTargetProfile}, bg::Background, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::Int, F1::Float64)
+function ssv_windows!(windows::Vector{Window}, model::Union{SSVModel, LongTargetProfile}, bg::Background, dp::Vector{UInt8}, dsq::Ptr{UInt8}, L::Int, F1::Float64)
     p = model isa SSVModel ? model : model.p
     M = p.M
     set_length!(bg, model.max_length)
@@ -228,8 +228,8 @@ end
 struct Origin
     index::Int                      # number of the target
     name::String
-    acc::Union{String,Nothing}
-    desc::Union{String,Nothing}
+    acc::Union{String, Nothing}
+    desc::Union{String, Nothing}
     start::Int                      # coordinate of the first residue
     complement::Bool                # whether coordinates decrease from there
     length::Int                     # of the whole target
@@ -251,7 +251,7 @@ end
 
 "Search the windows that the SSV filter found."
 function search_windows!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, windows::Vector{Window}, dsq::AbstractVector{UInt8}, origin::Origin, options::SearchOptions, counts::SearchCounts)
-    extend_and_merge!(windows, st.model, length(dsq), 0f0)
+    extend_and_merge!(windows, st.model, length(dsq), 0.0f0)
     for w in windows
         search_window!(hits, ws, st, view(dsq, (w.from):last_residue(w)), w.from, origin, options, counts)
     end
@@ -271,7 +271,7 @@ function search_window!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, d
         msv_sc = msv_score(p, LengthModel(L), ws.bytes, x, L)
         Float32(gumbel_surv(Float64(msv_sc - null_sc) / LOG2, msv_mu, msv_lambda)) > options.F1 && return
         counts.msv += L
-        bias = 0f0
+        bias = 0.0f0
         if options.bias_filter
             bias = filter_score(bg, dsq) - null_sc
             filter_sc = null_sc + bias * (Float32(min(L, BIAS_LENGTH_SSV)) / Float32(L))
@@ -316,7 +316,7 @@ function find_hits!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::
     tau, lambda = Float64(p.evparam[5]), Float64(p.evparam[6])
     set_length!(bg, L)
     null_sc = null_score(bg, L)
-    bias = options.bias_filter ? filter_score(bg, dsq) - null_sc : 0f0
+    bias = options.bias_filter ? filter_score(bg, dsq) - null_sc : 0.0f0
     lm = LengthModel(L)
     GC.@preserve dsq begin
         x = pointer(dsq)
@@ -347,7 +347,7 @@ function find_hits!(hits::Vector{Hit}, ws::Workspace, st::LongTargetState, dsq::
         d.bias = d.correction * LOG2R
         d.log_pvalue = exp_logsurv(d.score, tau, lambda)
         place!(d, origin, from)
-        push!(hits, Hit(; origin.index, origin.name, origin.acc, origin.desc, d.score, d.bias, d.log_pvalue, domains=[d]))
+        push!(hits, Hit(; origin.index, origin.name, origin.acc, origin.desc, d.score, d.bias, d.log_pvalue, domains = [d]))
     end
     return true
 end
@@ -357,7 +357,7 @@ function place!(d::Domain, origin::Origin, from::Int)
     at(i) = origin.complement ? origin.start - (from + i - 2) : origin.start + (from + i - 2)
     d.env_from, d.env_to = at(d.env_from), at(d.env_to)
     (; seq_from, seq_to) = d.alignment
-    d.alignment = with_fields(d.alignment; seq_from=at(seq_from), seq_to=at(seq_to), seq_length=origin.length)
+    d.alignment = with_fields(d.alignment; seq_from = at(seq_from), seq_to = at(seq_to), seq_length = origin.length)
     return d
 end
 
@@ -370,7 +370,7 @@ function adjust_odds!(st::LongTargetState, dsq::Vector{UInt8}, i::Int, j::Int)
     K = abc.K
     composition = zeros(Float32, K + 1)
     for pos in i:j
-        count_residue!(composition, abc, dsq[pos], 1f0)
+        count_residue!(composition, abc, dsq[pos], 1.0f0)
     end
     composition = normalize!(composition[1:K])
     w = Float32(25.0 / clamp(length(dsq), 50, 100)) # weight of the usual background
@@ -388,7 +388,7 @@ function set_odds!(p::SearchProfile, emissions::Matrix{Float32}, f::Vector{Float
         fill!(sc, -Inf32)
         masked = ismasked(p.hmm, k)
         for x in 1:K
-            sc[x] = masked ? 0f0 : Float32(log(Float64(emissions[x, k]) / f[x]))
+            sc[x] = masked ? 0.0f0 : Float32(log(Float64(emissions[x, k]) / f[x]))
         end
         expect_scores!(sc, abc, f)
         q, z = (k - 1) % Q, (k - 1) ÷ Q
@@ -428,7 +428,7 @@ function rescore_envelope!(ws::Workspace, st::LongTargetState, sq::Sequence, i::
         d = pass(i, j)
         isnothing(d) && return nothing
     end
-    d.correction = 0f0
+    d.correction = 0.0f0
     if adjust
         dsq = sq.residues
         sc = GC.@preserve dsq forward!(ws.fwd, plain, LengthModel(j - i + 1, false), pointer(dsq, i), j - i + 1, Val(true))

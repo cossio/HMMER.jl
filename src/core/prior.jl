@@ -75,6 +75,7 @@ end
 
 function amino_prior()
     q = [0.178091, 0.056591, 0.0960191, 0.0781233, 0.0834977, 0.0904123, 0.114468, 0.0682132, 0.234585]
+    # runic: off
     alpha = [
         0.270671 0.021465 0.561459 0.070143 0.041103 0.115607 0.093461 0.452171 0.005193
         0.039848 0.010300 0.045448 0.011140 0.014794 0.037381 0.004737 0.114613 0.004039
@@ -97,23 +98,26 @@ function amino_prior()
         0.003758 0.071770 0.029510 0.011254 0.012744 0.004373 0.003215 0.061533 0.002772
         0.009621 0.419641 0.121090 0.028723 0.026466 0.016741 0.018742 0.199373 0.002686
     ]
+    # runic: on
     insert = [
         681.0, 120.0, 623.0, 651.0, 313.0, 902.0, 241.0, 371.0, 687.0, 676.0,
         143.0, 548.0, 647.0, 415.0, 551.0, 926.0, 623.0, 505.0, 102.0, 269.0,
     ]
     return Prior(
         DirichletMixture([0.7939, 0.0278, 0.0135]), DirichletMixture([0.1551, 0.1331]),
-        DirichletMixture([0.9002, 0.5630]), DirichletMixture(q, alpha), DirichletMixture(insert),
+        DirichletMixture([0.9002, 0.563]), DirichletMixture(q, alpha), DirichletMixture(insert),
     )
 end
 
 function nucleic_prior()
+    # runic: off
     alpha = [
         0.16 0.09 1.29 1.74
         0.45 0.03 0.40 1.49
         0.12 0.09 6.58 1.57
         0.39 0.04 0.51 1.95
     ]
+    # runic: on
     return Prior(
         DirichletMixture([2.0, 0.1, 0.1]), DirichletMixture([0.12, 0.4]), DirichletMixture([0.5, 1.0]),
         DirichletMixture([0.24, 0.26, 0.08, 0.42], alpha), DirichletMixture(ones(4)),
@@ -126,7 +130,7 @@ function laplace_prior(abc::Alphabet)
 end
 
 "The prior called `name`: `:dirichlet`, `:laplace`, or `:none`, which gives `nothing`."
-function prior_for(abc::Alphabet, name::Symbol=:dirichlet)
+function prior_for(abc::Alphabet, name::Symbol = :dirichlet)
     name === :none && return nothing
     name === :laplace && return laplace_prior(abc)
     return isnucleic(abc) ? nucleic_prior() : amino_prior()
@@ -168,7 +172,7 @@ function estimate_parameters!(hmm::ProfileHMM, ::Nothing)
     t[DM, M + 1] = 1
     t[DD, M + 1] = 0
     if t[MD, M + 1] > 0 # no counts at the last node
-        t[MM:MD, M + 1] .= (0.5f0, 0.5f0, 0f0)
+        t[MM:MD, M + 1] .= (0.5f0, 0.5f0, 0.0f0)
     end
     return hmm
 end

@@ -17,14 +17,14 @@ hold more than one alignment.
 Returns a named tuple `(; o)` with the path of the reformatted file. With the `"hmmpgmd"`
 format, a map from sequence numbers to names is also written to `seqfile * ".map"`.
 """
-function esl_reformat(format, seqfile::AbstractString; informat=nothing)
+function esl_reformat(format, seqfile::AbstractString; informat = nothing)
     fmt = output_format(format)
     isnothing(informat) || known_format(ALL_FORMATS, informat, "input seqfile")
     if haskey(MSA_FORMATS, fmt)
-        return esl_reformat(fmt, MSAReader(seqfile; format=informat))
+        return esl_reformat(fmt, MSAReader(seqfile; format = informat))
     end
     id_map = fmt === :hmmpgmd ? string(seqfile, ".map") : nothing
-    return esl_reformat(fmt, SequenceReader(seqfile; format=informat); id_map)
+    return esl_reformat(fmt, SequenceReader(seqfile; format = informat); id_map)
 end
 
 """
@@ -34,7 +34,7 @@ Write an [`MSA`](@ref), or any iterable of `MSA`s or of [`Sequence`](@ref)s, to 
 With the `"hmmpgmd"` format, `id_map` is an optional path where the names of the sequences are
 written.
 """
-function esl_reformat(format, records; id_map=nothing)
+function esl_reformat(format, records; id_map = nothing)
     fmt = output_format(format)
     o = tempname()
     try
@@ -48,7 +48,7 @@ function esl_reformat(format, records; id_map=nothing)
             end
         end
     catch
-        rm(o; force=true)
+        rm(o; force = true)
         rethrow()
     end
     return (; o)
@@ -95,7 +95,7 @@ function write_hmmpgmd(io::IO, records, id_map)
     sequences = collect(Sequence, records)
     n = length(sequences)
     timestamp = Libc.strftime("%a %b %e %H:%M:%S %Y", time())
-    print(io, '#', sum(length, sequences; init=0), ' ', n, " 1 ", n, ' ', n, ' ', timestamp, '\n')
+    print(io, '#', sum(length, sequences; init = 0), ' ', n, " 1 ", n, ' ', n, ' ', timestamp, '\n')
     write_buffered(io, enumerate(sequences)) do buffer, (i, sq)
         write_fasta(buffer, Sequence("$i 1", sq.residues, sq.abc; sq.acc))
     end

@@ -41,7 +41,7 @@ end
 Set position-based weights, which sum to the number of sequences. Consensus columns are those
 of the reference annotation if `use_rf`, and are otherwise determined from the residues.
 """
-function position_based_weights!(msa::MSA; use_rf::Bool=false)
+function position_based_weights!(msa::MSA; use_rf::Bool = false)
     abc = msa.abc
     n = nseq(msa)
     n == 1 && (msa.weights[1] = 1.0; return msa)

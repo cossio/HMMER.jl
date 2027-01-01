@@ -16,7 +16,7 @@ mutable struct DPMatrix
     log_scale::Float32
     own_scales::Bool
 end
-DPMatrix() = DPMatrix(0, 0, Float32[], Float32[], 0f0, false)
+DPMatrix() = DPMatrix(0, 0, Float32[], Float32[], 0.0f0, false)
 
 function reshape!(ox::DPMatrix, M::Int, L::Int, full::Bool)
     ox.M = M
@@ -42,9 +42,9 @@ end
     return nothing
 end
 
-@inline shift_up(v::VecF) = shift_up(v, 0f0)
+@inline shift_up(v::VecF) = shift_up(v, 0.0f0)
 "Shift lanes down by one: the value at node k moves to node k - 1. The last lane becomes 0."
-@inline shift_down(v::VecF) = shufflevector(v, VecF(0f0), Val{(1, 2, 3, 4)}())
+@inline shift_down(v::VecF) = shufflevector(v, VecF(0.0f0), Val{(1, 2, 3, 4)}())
 "Horizontal sum, in HMMER's order."
 @inline function hsum(v::VecF)
     v += shufflevector(v, Val{(1, 2, 3, 0)}())
@@ -68,11 +68,11 @@ function forward!(ox::DPMatrix, p::SearchProfile, lm::LengthModel, dsq::Ptr{UInt
     reshape!(ox, M, L, full)
     Q = nsegments(M, 4)
     rowsize = 3VS * Q
-    zero4 = VecF(0f0)
-    fill!(view(ox.dp, 1:12Q), 0f0)
-    xN, xJ, xC, xB = 1f0, 0f0, 0f0, lm.move
-    set_specials!(ox, 0, 0f0, xN, xJ, xB, xC, 1f0)
-    log_scale = 0f0
+    zero4 = VecF(0.0f0)
+    fill!(view(ox.dp, 1:12Q), 0.0f0)
+    xN, xJ, xC, xB = 1.0f0, 0.0f0, 0.0f0, lm.move
+    set_specials!(ox, 0, 0.0f0, xN, xJ, xB, xC, 1.0f0)
+    log_scale = 0.0f0
     GC.@preserve ox p begin
         t0 = pointer(p.fwd_transitions)
         tdd = t0 + 7VS * Q
@@ -130,7 +130,7 @@ function forward!(ox::DPMatrix, p::SearchProfile, lm::LengthModel, dsq::Ptr{UInt
                         c += 3VS
                     end
                 else # stop as soon as nothing changes
-                    changed = Vec{4,Bool}(false)
+                    changed = Vec{4, Bool}(false)
                     for _ in 1:Q
                         old = vload(VecF, c)
                         dv = dcv + old
@@ -153,16 +153,16 @@ function forward!(ox::DPMatrix, p::SearchProfile, lm::LengthModel, dsq::Ptr{UInt
             xC = (xC * lm.loop) + (xE * lm.e_move)
             xJ = (xJ * lm.loop) + (xE * lm.e_loop)
             xB = (xJ * lm.move) + (xN * lm.move)
-            scale = 1f0
-            if xE > 1f4
+            scale = 1.0f0
+            if xE > 1.0f4
                 scale = xE
                 xN /= xE
                 xC /= xE
                 xJ /= xE
                 xB /= xE
-                scale_row!(cur, Q, 1f0 / xE)
+                scale_row!(cur, Q, 1.0f0 / xE)
                 log_scale = Float32(log_scale + log(Float64(xE)))
-                xE = 1f0
+                xE = 1.0f0
             end
             set_specials!(ox, i, xE, xN, xJ, xB, xC, scale)
         end
@@ -190,8 +190,8 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
     reshape!(bck, M, L, full)
     Q = nsegments(M, 4)
     rowsize = 3VS * Q
-    zero4 = VecF(0f0)
-    log_scale = 0f0
+    zero4 = VecF(0.0f0)
+    log_scale = 0.0f0
     own_scales = false
     GC.@preserve bck fwd p begin
         t0 = pointer(p.fwd_transitions)
@@ -202,7 +202,7 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
 
         # Row L
         cur = base + (full ? L * rowsize : 0)
-        xJ = xB = xN = 0f0
+        xJ = xB = xN = 0.0f0
         xC = lm.move
         xE = xC * lm.e_move
         xEv = VecF(xE)
@@ -231,7 +231,7 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
             xC /= scale
             xJ /= scale
             xB /= scale
-            scale_row!(cur, Q, 1f0 / scale)
+            scale_row!(cur, Q, 1.0f0 / scale)
         end
         log_scale = log32(scale)
         set_specials!(bck, L, xE, xN, xJ, xB, xC, scale)
@@ -285,14 +285,14 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
             add_match_to_delete!(cur, t0, Q)
 
             xB > 1.0e16 && (own_scales = true)
-            scale = own_scales ? (xB > 1f4 ? xB : 1f0) : special(fwd, X_SCALE, i)
+            scale = own_scales ? (xB > 1.0f4 ? xB : 1.0f0) : special(fwd, X_SCALE, i)
             if scale > 1
                 xE /= scale
                 xN /= scale
                 xJ /= scale
                 xB /= scale
                 xC /= scale
-                scale_row!(cur, Q, 1f0 / scale)
+                scale_row!(cur, Q, 1.0f0 / scale)
                 log_scale = Float32(log_scale + log(Float64(scale)))
             end
             set_specials!(bck, i, xE, xN, xJ, xB, xC, scale)
@@ -308,7 +308,7 @@ function backward!(bck::DPMatrix, fwd::DPMatrix, p::SearchProfile, lm::LengthMod
         end
         xB = hsum(xBv)
         xN = (xB * lm.move) + (xN * lm.loop)
-        set_specials!(bck, 0, 0f0, xN, 0f0, xB, 0f0, 1f0)
+        set_specials!(bck, 0, 0.0f0, xN, 0.0f0, xB, 0.0f0, 1.0f0)
     end
     bck.log_scale = log_scale
     bck.own_scales = own_scales
@@ -321,7 +321,7 @@ least `xE`, and `dcv` can only decrease, because transitions are probabilities. 
 than half a unit in the last place of `xE` the rest of the passes would change nothing.
 """
 @inline function propagate_deletes_back!(cur::Ptr{Float32}, ddlast::Ptr{Float32}, Q::Int, dcv::VecF, xE::Float32)
-    negligible = VecF(xE * 2f0^-26)
+    negligible = VecF(xE * 2.0f0^-26)
     for _ in 1:3
         dcv = shift_down(dcv)
         c, t = cur + 3VS * (Q - 1) + VS, ddlast
@@ -355,11 +355,11 @@ the calculation left the range of single precision.
 function decode!(pp::DPMatrix, fwd::DPMatrix, bck::DPMatrix, lm::LengthModel)
     L, M = fwd.L, fwd.M
     Q = nsegments(M, 4)
-    f = 1f0 / special(bck, X_N, 0)
+    f = 1.0f0 / special(bck, X_N, 0)
     own_scales = bck.own_scales
     pp === bck || reshape!(pp, M, L, true)
-    fill!(view(pp.dp, 1:12Q), 0f0)
-    fill!(view(pp.x, 1:5), 0f0)
+    fill!(view(pp.dp, 1:12Q), 0.0f0)
+    fill!(view(pp.x, 1:5), 0.0f0)
     GC.@preserve pp fwd bck begin
         for i in 1:L
             offset = i * 3VS * Q
@@ -369,7 +369,7 @@ function decode!(pp::DPMatrix, fwd::DPMatrix, bck::DPMatrix, lm::LengthModel)
             total = VecF(f * special(fwd, X_SCALE, i))
             for _ in 1:Q
                 vstore(vload(VecF, a) * vload(VecF, b) * total, c)
-                vstore(VecF(0f0), c + VS)
+                vstore(VecF(0.0f0), c + VS)
                 vstore(vload(VecF, a + 2VS) * vload(VecF, b + 2VS) * total, c + 2VS)
                 a += 3VS
                 b += 3VS
@@ -379,8 +379,8 @@ function decode!(pp::DPMatrix, fwd::DPMatrix, bck::DPMatrix, lm::LengthModel)
             for s in (X_N, X_J, X_C)
                 set_special!(pp, s, i, special(fwd, s, i - 1) * special(bck, s, i) * lm.loop * f)
             end
-            set_special!(pp, X_E, i, 0f0)
-            set_special!(pp, X_B, i, 0f0)
+            set_special!(pp, X_E, i, 0.0f0)
+            set_special!(pp, X_B, i, 0.0f0)
             own_scales && (f *= special(fwd, X_SCALE, i) / bscale)
         end
     end
@@ -397,9 +397,9 @@ function optimal_accuracy!(ox::DPMatrix, pp::DPMatrix, p::SearchProfile, lm::Len
     M, L = pp.M, pp.L
     reshape!(ox, M, L, true)
     Q = nsegments(M, 4)
-    inf4, zero4 = VecF(-Inf32), VecF(0f0)
+    inf4, zero4 = VecF(-Inf32), VecF(0.0f0)
     fill!(view(ox.dp, 1:12Q), -Inf32)
-    set_specials!(ox, 0, -Inf32, 0f0, -Inf32, 0f0, -Inf32, 1f0)
+    set_specials!(ox, 0, -Inf32, 0.0f0, -Inf32, 0.0f0, -Inf32, 1.0f0)
     allow(tv, v) = vifelse(tv > zero4, v, zero4)
     GC.@preserve ox pp p begin
         t0 = pointer(p.fwd_transitions)
@@ -468,12 +468,12 @@ function optimal_accuracy!(ox::DPMatrix, pp::DPMatrix, p::SearchProfile, lm::Len
                 c += 3VS
             end
             xE = maximum(xEv)
-            from(allowed, v) = allowed == 0 ? 0f0 : v
+            from(allowed, v) = allowed == 0 ? 0.0f0 : v
             xJ = max(from(lm.loop, special(ox, X_J, i - 1) + special(pp, X_J, i)), from(lm.e_loop, xE))
             xC = max(from(lm.loop, special(ox, X_C, i - 1) + special(pp, X_C, i)), from(lm.e_move, xE))
             xN = from(lm.loop, special(ox, X_N, i - 1) + special(pp, X_N, i))
             xB = max(from(lm.move, xN), from(lm.move, xJ))
-            set_specials!(ox, i, xE, xN, xJ, xB, xC, 1f0)
+            set_specials!(ox, i, xE, xN, xJ, xB, xC, 1.0f0)
         end
     end
     return ox
@@ -506,9 +506,9 @@ function optimal_accuracy_trace!(tr::Trace, ox::DPMatrix, pp::DPMatrix, p::Searc
     while s0 != State.S
         if s0 == State.M
             path = (
-                k == 1 ? from(transition(p, T_MM, k), 0f0) : from(transition(p, T_MM, k), cell(ox, 0, i - 1, k - 1)),
-                k == 1 ? from(transition(p, T_IM, k), 0f0) : from(transition(p, T_IM, k), cell(ox, 2, i - 1, k - 1)),
-                k == 1 ? from(transition(p, T_DM, k), 0f0) : from(transition(p, T_DM, k), cell(ox, 1, i - 1, k - 1)),
+                k == 1 ? from(transition(p, T_MM, k), 0.0f0) : from(transition(p, T_MM, k), cell(ox, 0, i - 1, k - 1)),
+                k == 1 ? from(transition(p, T_IM, k), 0.0f0) : from(transition(p, T_IM, k), cell(ox, 2, i - 1, k - 1)),
+                k == 1 ? from(transition(p, T_DM, k), 0.0f0) : from(transition(p, T_DM, k), cell(ox, 1, i - 1, k - 1)),
                 from(transition(p, T_BM, k), special(ox, X_B, i - 1)),
             )
             s1 = (State.M, State.I, State.D, State.B)[argmax(path)]
@@ -541,7 +541,7 @@ function optimal_accuracy_trace!(tr::Trace, ox::DPMatrix, pp::DPMatrix, p::Searc
             j = from(lm.move, special(ox, X_J, i))
             s1 = n > j ? State.N : State.J
         end
-        prob = 0f0
+        prob = 0.0f0
         if s1 == State.M
             prob = cell(pp, 0, i, k)
         elseif s1 == State.I

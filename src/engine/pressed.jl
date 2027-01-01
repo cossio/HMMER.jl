@@ -16,7 +16,7 @@ const PRESSED_LENGTH = 400          # length of sequences that profiles are set 
 "A model in the formats of the files `.h3m`, `.h3f` and `.h3p`. Offsets in these files are left out."
 struct PressedRecord
     name::String
-    acc::Union{String,Nothing}
+    acc::Union{String, Nothing}
     hmm::Vector{UInt8}
     msv::Vector{UInt8}
     profile::Vector{UInt8}
@@ -66,7 +66,7 @@ function profile_record(hmm::ProfileHMM, lo::LogOdds)
     e, move = word(log32(lm.e_move)), Int16(lm.move_w)
     write(io, e, word(log32(lm.e_loop))) # to C and J
     foreach(_ -> write(io, move, Int16(0)), (:N, :J, :C))
-    write(io, SCALE_W, Int16(BASE_W), Int16(ddbound), 0f0)
+    write(io, SCALE_W, Int16(BASE_W), Int16(ddbound), 0.0f0)
 
     emissions, transitions = forward_tables(lo)
     write(io, transitions, emissions)
@@ -74,7 +74,7 @@ function profile_record(hmm::ProfileHMM, lo::LogOdds)
     move, loop = exp32(log32(lm.move)), exp32(log32(lm.loop))
     foreach(_ -> write(io, move, loop), (:N, :J, :C))
 
-    write(io, score_cutoffs(hmm), 1f0, Int32(1), Int32(PRESSED_LENGTH), PROFILE_MAGIC) # 1: multihit local alignment
+    write(io, score_cutoffs(hmm), 1.0f0, Int32(1), Int32(PRESSED_LENGTH), PROFILE_MAGIC) # 1: multihit local alignment
     return io
 end
 
@@ -88,7 +88,7 @@ accessions there are in the index.
 function press(hmms, path::AbstractString)
     paths = map(suffix -> path * suffix, PRESSED_SUFFIXES)
     records = IndexedRecord[]
-    aliases = Pair{String,String}[]
+    aliases = Pair{String, String}[]
     abc = nothing
     files = IOStream[]
     try
@@ -113,10 +113,10 @@ function press(hmms, path::AbstractString)
         foreach(close, files)
     catch # do not leave partial files
         foreach(close, files)
-        foreach(p -> rm(p; force=true), paths[1:length(files)])
+        foreach(p -> rm(p; force = true), paths[1:length(files)])
         rethrow()
     end
-    return (; models=length(records), accessions=length(aliases))
+    return (; models = length(records), accessions = length(aliases))
 end
 
 ispressed(path::AbstractString) = all(suffix -> isfile(path * suffix), PRESSED_SUFFIXES)
@@ -172,7 +172,7 @@ function read_header!(c::ByteCursor, expected::UInt32)
             fail("bad format, binary auxfiles, ", c.path, ": bad magic; not an HMM database?")
         fail("bad format, binary auxfiles, ", c.path, ": they are in an outdated HMMER format; please hmmpress your HMM file again")
     end
-    M, code, n = read_value!(c, NTuple{3,Int32})
+    M, code, n = read_value!(c, NTuple{3, Int32})
     M > 0 || fail("bad format, binary auxfiles, ", c.path, ": invalid model length ", M)
     return Int(M), code, Int(n)
 end
@@ -188,8 +188,8 @@ struct PressedModel
     bias_b::Int
     ssv_scores::Ptr{Int8}
     msv_scores::Ptr{UInt8}
-    evparam::NTuple{6,Float32}
-    offsets::NTuple{3,Int64}    # in the files `.h3m`, `.h3f` and `.h3p`
+    evparam::NTuple{6, Float32}
+    offsets::NTuple{3, Int64}    # in the files `.h3m`, `.h3f` and `.h3p`
     composition::Ptr{Float32}
 end
 
@@ -202,7 +202,7 @@ function PressedModel(db::PressedDatabase, i::Int)
     footer = msv + PRESSED_LANES * Kp * Q
     return PressedModel(
         M, unsafe_load(header), unsafe_load(header, 2), unsafe_load(header, MSV_HEADER_SIZE), Ptr{Int8}(ssv), msv,
-        unsafe_load(Ptr{NTuple{6,Float32}}(footer)), unsafe_load(Ptr{NTuple{3,Int64}}(footer + 24)), Ptr{Float32}(footer + 48),
+        unsafe_load(Ptr{NTuple{6, Float32}}(footer)), unsafe_load(Ptr{NTuple{3, Int64}}(footer + 24)), Ptr{Float32}(footer + 48),
     )
 end
 
@@ -240,7 +240,7 @@ function SearchProfile(db::PressedDatabase, m::PressedModel)
     read_value!(c, UInt32) == PROFILE_MAGIC || fail("bad sentinel magic; ", c.path, " file corrupted?")
     return SearchProfile(;
         hmm, m.evparam, m.bias_b, m.tbm_b, m.tec_b,
-        vit_scores=restripe_emissions(vit_scores, M), vit_transitions=restripe_transitions(vit_transitions, M),
+        vit_scores = restripe_emissions(vit_scores, M), vit_transitions = restripe_transitions(vit_transitions, M),
         ddbound_w, fwd_odds, fwd_transitions,
     )
 end
@@ -284,7 +284,7 @@ end
 # The copies of the first vectors after the last allow several registers to read at a common
 # position. This is the algorithm of HMMER, but with two of its registers in each of ours.
 
-const VecP = Vec{2PRESSED_LANES,Int8}
+const VecP = Vec{2PRESSED_LANES, Int8}
 const SSV_PAIRS = 9 # registers used at once; limited by the copies of the first vectors
 
 "Shift the lower (0) or upper (1) half of `v` up by one lane, which becomes the lowest score."
@@ -298,13 +298,13 @@ end
 The best score of the diagonals that start at vectors `first` to `first + 2B - 1`, of `Q`, or
 `best` if it is better. `2B` can be up to `Q`; or `Q + 1`, and then `first` must be 0.
 """
-@generated function ssv_diagonals(scores::Ptr{Int8}, stride::Int, Q::Int, dsq::Ptr{UInt8}, L::Int, first::Int, best::Vec{2PRESSED_LANES,UInt8}, ::Val{B}) where {B}
+@generated function ssv_diagonals(scores::Ptr{Int8}, stride::Int, Q::Int, dsq::Ptr{UInt8}, L::Int, first::Int, best::Vec{2PRESSED_LANES, UInt8}, ::Val{B}) where {B}
     W = PRESSED_LANES
     step = quote # score residue i + 1 with the first diagonal at vector q
         row = scores + Int(unsafe_load(dsq, i + 1)) * stride + q * $W
         @nexprs $B j -> begin
             s_j = sub_saturate(s_j, vload(VecP, row + 2 * $W * (j - 1)))
-            best = max(best, reinterpret(Vec{2 * $W,UInt8}, s_j))
+            best = max(best, reinterpret(Vec{2 * $W, UInt8}, s_j))
         end
         i += 1
         q += 1
@@ -353,7 +353,7 @@ end
 function ssv_best(m::PressedModel, dsq::Ptr{UInt8}, L::Int)
     Q = nsegments(m.M, PRESSED_LANES)
     stride = PRESSED_LANES * (Q + EXTRA_SSV_VECTORS)
-    best = Vec{2PRESSED_LANES,UInt8}(0x80)
+    best = Vec{2PRESSED_LANES, UInt8}(0x80)
     left = (Q + 1) ÷ 2 # pairs of diagonals
     nblocks = (left - 1) ÷ SSV_PAIRS + 1
     from = 0
@@ -367,4 +367,4 @@ function ssv_best(m::PressedModel, dsq::Ptr{UInt8}, L::Int)
     return Int(maximum(best))
 end
 
-msv_table(m::PressedModel) = Ptr{Vec{PRESSED_LANES,UInt8}}(m.msv_scores)
+msv_table(m::PressedModel) = Ptr{Vec{PRESSED_LANES, UInt8}}(m.msv_scores)

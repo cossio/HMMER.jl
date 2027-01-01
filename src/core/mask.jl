@@ -6,7 +6,7 @@
 The columns of an alignment that become match states of a model: element `k` is the column of match
 state `k`. Options are those of [`build`](@ref).
 """
-match_columns(msa::MSA; abc::Union{Alphabet,Nothing}=nothing, options...) =
+match_columns(msa::MSA; abc::Union{Alphabet, Nothing} = nothing, options...) =
     match_columns!(digital_copy(msa, abc), BuildOptions(; options...))
 
 "Like `match_columns`, but sets weights and marks fragments in the alignment."
@@ -17,7 +17,7 @@ function match_columns!(msa::MSA, options::BuildOptions)
 end
 
 "An alignment that can be modified, with its residues as digital codes."
-function digital_copy(msa::MSA, abc::Union{Alphabet,Nothing}=nothing)
+function digital_copy(msa::MSA, abc::Union{Alphabet, Nothing} = nothing)
     abc = something(abc, guess_alphabet(msa), Some(nothing))
     isnothing(abc) && fail("couldn't guess the alphabet of the alignment")
     return digitize!(copy_for_editing(msa), abc)
@@ -35,11 +35,11 @@ spurious hits, such as simple repeats.
 `mm` of the alignment, where masked columns have an `m`. With `append=true`, those that it already
 has are kept.
 """
-function mask(msa::MSA, ranges; model::Bool=false, append::Bool=false, abc::Union{Alphabet,Nothing}=nothing, options...)
+function mask(msa::MSA, ranges; model::Bool = false, append::Bool = false, abc::Union{Alphabet, Nothing} = nothing, options...)
     return mask!(digital_copy(msa, abc), ranges, model ? BuildOptions(; options...) : nothing, append)
 end
 
-function mask!(msa::MSA, ranges, options::Union{BuildOptions,Nothing}, append::Bool)
+function mask!(msa::MSA, ranges, options::Union{BuildOptions, Nothing}, append::Bool)
     isnothing(options) && check_ranges(ranges, msa.alen, "alignment length")
     mm = append && !isnothing(msa.mm) ? copy(msa.mm) : fill(UInt8('.'), msa.alen)
     if !isnothing(options)

@@ -4,10 +4,10 @@
 Call `f(state, i)` for `i` from 1 to `n` on several threads, each with its own `state`. If
 some calls fail, throws the exception of the first one. `finish` is called with each `state`.
 """
-function parallel_foreach(f, state, n::Int, threads::Integer; finish=identity)
+function parallel_foreach(f, state, n::Int, threads::Integer; finish = identity)
     next = Threads.Atomic{Int}(1)
     failure = Threads.Atomic{Int}(n + 1)
-    exceptions = Dict{Int,Any}()
+    exceptions = Dict{Int, Any}()
     guard = ReentrantLock()
     function worker()
         s = state()
@@ -19,7 +19,7 @@ function parallel_foreach(f, state, n::Int, threads::Integer; finish=identity)
                 @lock guard exceptions[i] = e
             end
         end
-        finish(s)
+        return finish(s)
     end
     if min(threads, n) <= 1
         worker()
@@ -34,7 +34,7 @@ end
 Like `map(x -> f(s, x), items)` on several threads, where `s` is the `state()` of each thread.
 Without `state`, the function is called as `f(x)`.
 """
-function parallel_map(f, state, items, threads::Integer; finish=identity)
+function parallel_map(f, state, items, threads::Integer; finish = identity)
     results = Vector{Any}(undef, length(items))
     parallel_foreach(state, length(items), threads; finish) do s, i
         results[i] = f(s, items[i])
