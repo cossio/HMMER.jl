@@ -315,6 +315,15 @@ end
 end
 
 @testset "saturated arithmetic" begin
+    # from the tests of SIMD
+    v = HMMER.Vec{4,UInt8}((150, 250, 125, 0))
+    @test HMMER.add_saturate(v, typeof(v)(50)) === typeof(v)((200, 255, 175, 50))
+    @test HMMER.sub_saturate(v, typeof(v)(100)) === typeof(v)((50, 150, 25, 0))
+    v = HMMER.Vec{4,Int8}((100, -100, 20, -20))
+    @test HMMER.add_saturate(v, typeof(v)(50)) === typeof(v)((127, -50, 70, 30))
+    @test HMMER.sub_saturate(v, typeof(v)(50)) === typeof(v)((50, -128, -30, -70))
+
+    # against scalar arithmetic: all pairs of bytes, and a sample of words
     for V in (HMMER.VecB, HMMER.VecS, HMMER.VecW)
         T = eltype(V)
         values = T == Int16 ? [typemin(T):Int16(997):typemax(T); Int16[-1, 0, 1, typemax(T)]] : typemin(T):typemax(T)
