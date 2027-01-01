@@ -508,12 +508,14 @@ function significant_envelopes(segments::Vector{Segment}, nsamples::Int)
     sort!(found; by=c -> c.i, alg=Base.Sort.MergeSort)
     # of envelopes that overlap by more than 80%, keep the more probable
     dropped = falses(length(found))
-    for a in eachindex(found), b in (a + 1):length(found)
-        overlap = min(found[a].j, found[b].j) - max(found[a].i, found[b].i) + 1
-        overlap == 0 && break
-        n = min(found[a].j - found[a].i + 1, found[b].j - found[b].i + 1)
-        if Float32(overlap) / Float32(n) >= 0.8
-            dropped[found[a].prob > found[b].prob ? b : a] = true
+    for a in eachindex(found)
+        for b in (a + 1):length(found)
+            overlap = min(found[a].j, found[b].j) - max(found[a].i, found[b].i) + 1
+            overlap == 0 && break # must not leave the outer loop
+            n = min(found[a].j - found[a].i + 1, found[b].j - found[b].i + 1)
+            if Float32(overlap) / Float32(n) >= 0.8
+                dropped[found[a].prob > found[b].prob ? b : a] = true
+            end
         end
     end
     return [(c.i, c.j) for (c, d) in zip(found, dropped) if !d]
