@@ -2,6 +2,7 @@
 
 [![Documentation (stable)](https://img.shields.io/badge/docs-stable-blue.svg)](https://cossio.github.io/HMMER.jl/stable)
 [![Documentation (dev)](https://img.shields.io/badge/docs-dev-blue.svg)](https://cossio.github.io/HMMER.jl/dev)
+[![codecov](https://codecov.io/gh/cossio/HMMER.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/cossio/HMMER.jl)
 
 A Julia port of [HMMER](http://hmmer.org) 3.4, software to search and align biological sequences with profile hidden Markov models. It does not need the original programs: it gives the same results, to the last digit on x86-64 Linux, and is at least as fast.
 
