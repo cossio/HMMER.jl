@@ -275,9 +275,8 @@ function search_dna_batch(hmms, sequences, options::DNAOptions, threads::Int)
     offset = 0
     each_batch(sequence_source(sequences, abc), abc, typemax(Int), DNA_BATCH) do seqs
         jobs = dna_jobs(seqs)
-        results = Vector{Any}(undef, length(jobs))
-        parallel_foreach(() -> take!(pool), length(jobs), threads; finish=s -> put!(pool, s)) do (ws, states), j
-            results[j] = [search_chunks(ws, st, seqs, jobs[j], offset, options) for st in states]
+        results = parallel_map(() -> take!(pool), jobs, threads; finish=s -> put!(pool, s)) do (ws, states), job
+            [search_chunks(ws, st, seqs, job, offset, options) for st in states]
         end
         for job in results, (m, (found, n, elapsed)) in enumerate(job)
             append!(hits[m], found)

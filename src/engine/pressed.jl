@@ -98,11 +98,7 @@ function press(hmms, path::AbstractString)
             isnothing(abc) && (abc = first(batch).abc)
             all(hmm -> hmm.abc === abc, batch) || fail("HMM file ", path, " contains different alphabets")
             bg = Background(abc)
-            pressed = Vector{PressedRecord}(undef, length(batch))
-            parallel_foreach(() -> nothing, length(batch), Threads.nthreads()) do _, i
-                pressed[i] = PressedRecord(batch[i], bg)
-            end
-            for r in pressed
+            for r in parallel_map(hmm -> PressedRecord(hmm, bg), batch, Threads.nthreads())
                 offsets = Int64[position(hmmfile), position(msvfile), position(profilefile)]
                 push!(records, IndexedRecord(r.name, 1, offsets[1]))
                 isnothing(r.acc) || push!(aliases, r.acc => r.name)

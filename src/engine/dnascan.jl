@@ -1,6 +1,5 @@
 # Comparing nucleic sequences to a database of models, on several threads.
 
-ssv_model(model::LongTargetProfile, ::Int) = model
 function ssv_model(db::PressedDatabase, i::Int)
     m = PressedModel(db, i)
     n = nsegments(m.M, PRESSED_LANES) * PRESSED_LANES * db.abc.Kp
@@ -15,8 +14,6 @@ long_target_profile(db::PressedDatabase, i::Int) = LongTargetProfile(read_model(
 model_hmm(models::Vector{LongTargetProfile}, i::Int) = models[i].p.hmm
 model_hmm(db::PressedDatabase, i::Int) = read_model(db, i)
 
-const DNAModelDatabase = Union{Vector{LongTargetProfile},PressedDatabase}
-
 "Open nucleic models to scan: the path of a file, pressed or not, or the models themselves."
 open_dna_models(path::AbstractString, threads::Integer) =
     ispressed(path) ? open_dna_models(PressedDatabase(path), threads) : open_dna_models(read_hmms(path), threads)
@@ -29,9 +26,7 @@ function open_dna_models(hmms, threads::Integer)
     hmms = [nucleic_model(hmm, DNAOptions()) for hmm in hmms]
     isempty(hmms) && fail("there are no models to scan")
     allequal(hmm.abc for hmm in hmms) || fail("models of different alphabets in one search")
-    models = Vector{LongTargetProfile}(undef, length(hmms))
-    parallel_foreach((_, i) -> models[i] = LongTargetProfile(hmms[i], Background(hmms[i].abc)), () -> nothing, length(hmms), threads)
-    return models
+    return parallel_map(hmm -> LongTargetProfile(hmm, Background(hmm.abc)), hmms, threads)
 end
 
 """
@@ -63,13 +58,10 @@ function scan_dna(f, sequences, hmms; threads::Integer=Threads.nthreads(), kws..
     return scan_dna(f, sequences, open_dna_models(hmms, threads), options, threads)
 end
 
-model_alphabet(db::PressedDatabase) = db.abc
-model_alphabet(models::Vector{LongTargetProfile}) = first(models).p.abc
-
 scan_dna(f, path::AbstractString, db::DNAModelDatabase, options::DNAOptions, threads::Integer) =
-    scan_dna(f, SequenceReader(path; abc=model_alphabet(db)), db, options, threads)
+    scan_dna(f, SequenceReader(path; abc=alphabet(db)), db, options, threads)
 function scan_dna(f, sequences, db::DNAModelDatabase, options::DNAOptions, threads::Integer)
-    abc = model_alphabet(db)
+    abc = alphabet(db)
     # several sequences go through the database together, to prepare the models fewer times
     each_batch(sequences, abc, 64, SCAN_BATCH) do batch
         foreach(f, scan_dna_batch(batch, db, options, max(1, Int(threads))))
@@ -81,7 +73,7 @@ end
 const SCAN_BATCH = 2^22
 
 function scan_dna_batch(queries::Vector{Sequence}, db::DNAModelDatabase, options::DNAOptions, threads::Int)
-    abc = model_alphabet(db)
+    abc = alphabet(db)
     n = length(db)
     strands = options.strand === :both ? [true, false] : [options.strand === :crick]
     reversed = [true in strands ? reverse_complement!(UInt8[], sq.residues, abc) : UInt8[] for sq in queries]
@@ -103,15 +95,13 @@ function scan_dna_batch(queries::Vector{Sequence}, db::DNAModelDatabase, options
         end
         seconds = sum(last, results; init=0.0)
         counts.sequences, counts.models = 1, n
-        counts.nodes = sum(i -> model_length(db, i), 1:n)
+        counts.nodes = sum(model_lengths(db))
         # as HMMER, which counts the given strand even if it is not searched
         counts.residues = length(sq) * (options.strand === :watson ? 1 : 2)
         dna_scan_result(sq, hits, counts, db, options, seconds, total > 0 ? elapsed * seconds / total : 0.0)
     end
 end
 
-model_length(db::PressedDatabase, i::Int) = db.lengths[i]
-model_length(models::Vector{LongTargetProfile}, i::Int) = models[i].p.M
 max_length(models::Vector{LongTargetProfile}, i::Int) = models[i].max_length
 
 "Compare model `i` to all queries, and store what is found in element `j` of each element of `found`."
@@ -132,13 +122,10 @@ function scan_model!(found, j::Int, ws::Workspace, bg::Background, windows::Vect
                 st = LongTargetState(long_target_profile(db, i))
                 options.cutoffs === :none || model_cutoffs(st.model.p.hmm, options) # fails if it does not have them
             end
-            hmm = st.model.p.hmm
             origin = Origin(i, sq.name, sq.acc, sq.desc, complement ? L : 1, complement, L)
             from = length(hits)
             with_flush_to_zero(() -> search_windows!(hits, ws, st, windows, dsq, origin, options, counts))
-            for h in view(hits, (from + 1):length(hits))
-                h.name, h.acc, h.desc = hmm.name, something(hmm.acc, ""), something(hmm.desc, "")
-            end
+            foreach(h -> name_hit!(h, st.model.p.hmm), view(hits, (from + 1):length(hits)))
         end
         found[q][j] = (hits, counts, (time_ns() - started) / 1e9)
     end
@@ -169,7 +156,7 @@ write_alignment_scores(io::IO, r::DNASearchResult, hmms) = write_alignment_score
 function write_alignment_scores(io::IO, r::DNASearchResult, db::DNAModelDatabase)
     profiles = Dict{Int,SearchProfile}()
     for h in r
-        p = get!(() -> SearchProfile(model_hmm(db, h.index), Background(model_alphabet(db))), profiles, h.index)
+        p = get!(() -> SearchProfile(model_hmm(db, h.index), Background(alphabet(db))), profiles, h.index)
         write_alignment_scores(io, r, h, p)
     end
 end

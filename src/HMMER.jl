@@ -55,6 +55,7 @@ include("core/mask.jl")
 include("core/scorematrix.jl")
 include("core/tracealign.jl")
 
+include("engine/parallel.jl")
 include("engine/profile.jl")
 include("engine/filters.jl")
 include("engine/fwdback.jl")

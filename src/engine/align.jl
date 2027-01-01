@@ -22,10 +22,7 @@ function align(hmm::ProfileHMM, sequences; mapali=nothing, trim::Bool=false, thr
     seqs = Sequence[digitized(sq, abc) for sq in sequences]
     isempty(seqs) && fail("no sequences to align")
     p = SearchProfile(hmm, Background(abc))
-    traces = Vector{Trace}(undef, length(seqs))
-    parallel_foreach(Workspace, length(seqs), threads) do ws, i
-        traces[i] = align_sequence(ws, p, seqs[i].residues)
-    end
+    traces = parallel_map((ws, sq) -> align_sequence(ws, p, sq.residues), Workspace, seqs, threads)
     nmapped = 0
     if !isnothing(mapali)
         mapped, mapped_traces = map_alignment(hmm, mapali)
@@ -90,34 +87,4 @@ function align_sequence(ws::Workspace, p::SearchProfile, dsq::Vector{UInt8})
     decode!(ws.bck, ws.fwd, ws.bck, lm) || return generic_trace(p, dsq)
     optimal_accuracy!(ws.fwd, ws.bck, p, lm)
     return optimal_accuracy_trace!(Trace(), ws.fwd, ws.bck, p, lm)
-end
-
-"""
-Call `f(state, i)` for `i` from 1 to `n` on several threads, each with its own `state`. If
-some calls fail, throws the exception of the first one. `finish` is called with each `state`.
-"""
-function parallel_foreach(f, state, n::Int, threads::Integer; finish=identity)
-    next = Threads.Atomic{Int}(1)
-    failure = Threads.Atomic{Int}(n + 1)
-    exceptions = Dict{Int,Any}()
-    guard = ReentrantLock()
-    function worker()
-        s = state()
-        while (i = Threads.atomic_add!(next, 1)) <= n && i < failure[]
-            try
-                f(s, i)
-            catch e
-                Threads.atomic_min!(failure, i)
-                @lock guard exceptions[i] = e
-            end
-        end
-        finish(s)
-    end
-    if min(threads, n) <= 1
-        worker()
-    else
-        foreach(wait, [Threads.@spawn(worker()) for _ in 1:min(threads, n)])
-    end
-    failure[] <= n && throw(exceptions[failure[]])
-    return nothing
 end

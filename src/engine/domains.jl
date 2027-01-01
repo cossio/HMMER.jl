@@ -470,32 +470,6 @@ function same_domain(a::Segment, b::Segment)
     return 5overlap >= 4n
 end
 
-"Cluster number of each item by single linkage; `linked` must be symmetric."
-function single_linkage(linked, items::Vector)
-    assignment = zeros(Int, length(items))
-    todo = collect(length(items):-1:1)
-    stack = Int[]
-    nc = 0
-    while !isempty(todo)
-        push!(stack, pop!(todo))
-        nc += 1
-        while !isempty(stack)
-            v = pop!(stack)
-            assignment[v] = nc
-            i = length(todo)
-            while i > 0
-                if linked(items[v], items[todo[i]])
-                    push!(stack, todo[i])
-                    todo[i] = todo[end]
-                    pop!(todo)
-                end
-                i -= 1
-            end
-        end
-    end
-    return assignment, nc
-end
-
 function significant_envelopes(segments::Vector{Segment}, nsamples::Int)
     assignment, nc = single_linkage(same_domain, segments)
     found = @NamedTuple{i::Int, j::Int, prob::Float32}[]

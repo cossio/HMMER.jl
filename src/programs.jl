@@ -301,10 +301,8 @@ function hmmbuild(msafile; n=nothing, amino::Bool=false, dna::Bool=false, rna::B
         end
         for batch in Iterators.partition(msas, 4 * threads)
             names = [build_name(msa, n, msafile, count + i, length(batch)) for (i, msa) in enumerate(batch)]
-            built = Vector{BuildResult}(undef, length(batch))
-            parallel_foreach(() -> nothing, length(batch), threads) do _, i
-                single = singlemx && nseq(batch[i]) == 1
-                built[i] = single ? build_single(batch[i], names[i], system, options) : build_with_traces(batch[i], names[i], options)
+            built = parallel_map(collect(zip(batch, names)), threads) do (msa, name)
+                singlemx && nseq(msa) == 1 ? build_single(msa, name, system, options) : build_with_traces(msa, name, options)
             end
             for (msa, b) in zip(batch, built)
                 count += 1
