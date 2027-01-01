@@ -10,6 +10,10 @@ jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      actions: write # for julia-actions/cache to delete old caches
+      contents: read
+      id-token: write # to upload coverage to Codecov without a token
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +30,19 @@ jobs:
       - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
       - uses: julia-actions/julia-buildpkg@e3eb439fad4f9aba7da2667e7510e4a46ebc46e1 # v1.7.0
       - uses: julia-actions/julia-runtest@e89ac6c957d7c4d7e0cb3162f12d8290a008f9d1 # v1.13.0
+      - uses: julia-actions/julia-processcoverage@03114f09f119417c3242a9fb6e0b722676aedf38 # v1.2.2
+        if: matrix.os == 'ubuntu-latest'
+      # Pull requests of forks and Dependabot may not get an OIDC token.
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        if: >-
+          matrix.os == 'ubuntu-latest' &&
+          (github.event_name != 'pull_request' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.user.login != 'dependabot[bot]'))
+        with:
+          files: lcov.info
+          use_oidc: true
+          fail_ci_if_error: true
 
   # Exercises the *low* end of every [compat] range. julia-downgrade-compat
   # resolves each direct dependency of the root and test/ projects to the
