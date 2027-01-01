@@ -202,3 +202,69 @@ end
         compare_search(hmmfile, difficult; options..., cpu=1)
     end
 end
+
+function compare_dna_search(query, seqdb; made_models=true, options...)
+    flags = String[]
+    for (k, v) in pairs(options)
+        push!(flags, length(string(k)) == 1 ? "-$k" : "--$k")
+        v === true || push!(flags, string(v))
+    end
+    outputs = made_models ? ["--hmmout", tmp("models")] : String[]
+    # with threads, the program divides the sequences at places that depend on `--block_length`
+    silently(`$(HMMER_jll.nhmmer()) $flags --cpu 0 -o $(tmp("output")) -A $(tmp("hits")) --tblout $(tmp("tblout")) --dfamtblout $(tmp("dfamtblout")) --aliscoresout $(tmp("aliscores")) $outputs $query $seqdb`)
+    found = HMMER.nhmmer(query, seqdb; options..., cpu=1)
+    @test same_output(found.o, tmp("output"))
+    @test same_output(found.A, tmp("hits"))
+    @test same_output(found.tblout, tmp("tblout"))
+    @test same_output(found.dfamtblout, tmp("dfamtblout"))
+    @test same_output(found.aliscoresout, tmp("aliscores"))
+    made_models && @test same_output(found.hmmout, tmp("models"))
+end
+
+@testset "searches of DNA" begin
+    model = last(MODELS[3])
+    difficult = tmp("dna.fa")
+    sequences = HMMER.read_sequences(difficult_sequences(data("MADE1.sto"), collect("ACGT"), 300))
+    filter!(sq -> length(sq) > 0, sequences) # the program does not take empty ones
+    open(io -> foreach(sq -> HMMER.write_fasta(io, sq), sequences), difficult, "w")
+    # a few long sequences, with copies of the model in both strands
+    rng = HMMER.MersenneRNG(5)
+    residues(n) = String(HMMER.textize(HMMER.DNA, HMMER.random_sequence!(Vector{UInt8}(undef, n), rng, fill(0.25f0, 4))))
+    copies = [filter(isletter, String(sq)) for sq in HMMER.read_sequences(data("MADE1.sto"))]
+    long = tmp("long.fa")
+    open(long, "w") do io
+        for i in 1:3
+            println(io, ">long$i the description\n", join(residues(20_000) * copies[HMMER.rand_roll(rng, length(copies)) + 1] for _ in 1:(4i)))
+        end
+    end
+    for options in (
+        (;), (; E=1.0e-3), (; T=20, incT=40), (; incE=1, acc=true, noali=true), (; notextw=true, watson=true), (; textw=200, crick=true),
+        (; max=true), (; F1=0.1, F2=0.05, F3=0.01), (; nobias=true, nonull2=true), (; Z=100, seed=7), (; w_length=90), (; w_beta=0.001),
+    )
+        compare_dna_search(model, difficult; made_models=false, options...)
+    end
+    compare_dna_search(model, long; made_models=false)
+    # other kinds of queries
+    compare_dna_search(data("MADE1.sto"), long)
+    compare_dna_search(data("testsuite/iss159.sto"), data("testsuite/iss159.fa"); tformat="fasta", dna=true)
+    few = tmp("few.fa")
+    write(few, join(">q$i some description\n$s\n" for (i, s) in enumerate(copies[1:3])))
+    compare_dna_search(few, long; qformat="fasta")
+    compare_dna_search(few, long; popen=0.05, pextend=0.5)
+    one = tmp("one.sto")
+    write(one, "# STOCKHOLM 1.0\n#=GF ID single\nq1 ", first(copies), "\n//\n")
+    compare_dna_search(one, long)
+    compare_dna_search(one, long; singlemx=true)
+
+    @testset "databases of makehmmerdb" begin
+        for (fasta, options) in (difficult => (;), long => (; bin_length=64, sa_freq=2), long => (; block_size=1))
+            flags = [x for (k, v) in pairs(options) for x in ("--$k", string(v))]
+            silently(`$(HMMER_jll.makehmmerdb()) $flags $fasta $(tmp("database"))`)
+            result = HMMER.makehmmerdb(fasta; options...)
+            @test read(result.binaryfile) == read(tmp("database"))
+        end
+        for options in ((;), (; seed_max_depth=12, seed_sc_thresh=12, seed_ssv_length=50), (; watson=true, F1=0.1), (; crick=true, seed_req_pos=4, seed_sc_density=0.5, seed_drop_lim=1, seed_drop_max_len=6, seed_consens_match=9))
+            compare_dna_search(model, tmp("database"); made_models=false, options...)
+        end
+    end
+end

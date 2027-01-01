@@ -1,13 +1,13 @@
 # HMMER's `testsuite/`, for the programs and options that this package has: the "exercises" of
 # `testsuite.sqc`, and the integration tests `i*.pl` and `i*.sh`.
 #
+# The searches of DNA are in `testsuite_dna.jl`.
+#
 # Not here, for lack of the programs or options that they test:
-# - i3 (phmmer), i14 (hmmemit), i15 (hmmconvert), i18 and iss159 (nhmmer), i19 and i22
-#   (hmmpgmd), i20 (makehmmerdb), i17 (input from `-`) and i6 (hmmalign --mapali);
-# - the parts of i2 (hmmscan), i7 (--fragthresh), i9 and i10 (hmmscan, hmmpress, phmmer,
-#   jackhmmer), i11 (--mapali) and i21 (phmmer, nhmmer, NCBI databases) for other programs
-#   and options;
-# - the exercises of other options.
+# - i3 (phmmer), i14 (hmmemit), i15 (hmmconvert), i19 and i22 (hmmpgmd) and i6 (hmmalign --mapali);
+# - the parts of i9, i10, i17 and i21 for hmmscan, hmmpress, phmmer, jackhmmer and NCBI databases,
+#   and of i11 for --mapali;
+# - the exercises of the options of hmmalign and hmmfetch that are missing.
 
 using Test: @test, @test_throws, @testset
 import HMMER
