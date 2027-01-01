@@ -19,7 +19,25 @@ Documenter.makedocs(
     repo = Documenter.Remotes.GitHub("cossio", "HMMER.jl"),
     pages = [
         "Home" => "index.md",
-        "Tutorial" => "literate/tutorial.md",
+        "Introduction" => "introduction.md",
+        "Tutorials" => [
+            "Getting started" => "literate/tutorial.md",
+            "Searching with a profile" => "literate/profile_search.md",
+            "Searching with a sequence" => "literate/sequence_search.md",
+            "Annotating domains" => "literate/profile_database.md",
+            "Aligning sequences" => "literate/alignment.md",
+            "Searching DNA" => "literate/dna.md",
+            "Working with profiles" => "literate/profiles.md",
+        ],
+        "Manual" => [
+            "From the command line to Julia" => "programs.md",
+            "Building profiles" => "building.md",
+            "The search pipeline" => "pipeline.md",
+            "Output tables" => "tables.md",
+            "File formats" => "formats.md",
+            "Large searches" => "large.md",
+        ],
+        "Glossary" => "glossary.md",
         "Reference" => "reference.md",
     ],
     format = Documenter.HTML(;

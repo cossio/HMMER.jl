@@ -1,91 +1,100 @@
-# # Tutorial
+# # Getting started
 #
-# This tutorial shows how to use `HMMER.jl` to build a profile HMM, search a
-# sequence database, fetch a profile, align sequences, and reformat alignments.
-# These functions are named after the HMMER programs (and Easel miniapps), and
-# return a named tuple with the paths of the generated output files. The last
-# section shows how to do the same with Julia objects instead of files.
-
-import HMMER
-
-# ## Build a profile
+# This page builds a profile from an alignment and searches sequences with it, first with Julia
+# objects and then with files. The next ones explain the results and the other kinds of searches.
 #
-# We start from a small multiple-sequence alignment in Stockholm format and
-# build a profile HMM with [`HMMER.hmmbuild`](@ref). The `amino` keyword forces
-# the amino-acid alphabet and `n` sets the model name.
-
-alignment = tempname()
-write(alignment, "# STOCKHOLM 1.0\nseq1 ACDEFGHIK\nseq2 ACDEYGHIK\n//\n")
-
-model = HMMER.hmmbuild(alignment; amino=true, n="toy_profile")
-
-# The profile HMM is written to `model.hmmout`, and a human-readable summary to
-# `model.o`:
-
-print(read(model.o, String))
-
-# ## Search a sequence database
+# ## Files of the tutorials
 #
-# We can now search a FASTA database for matches to the profile with
-# [`HMMER.hmmsearch`](@ref). The per-sequence hit table is written to
-# `hits.tblout`.
-
-seqdb = tempname()
-write(seqdb, ">match\nACDEFGHIK\n>nonmatch\nTTTTTTTTT\n")
-
-hits = HMMER.hmmsearch(model.hmmout, seqdb)
-
-print(read(hits.tblout, String))
-
-# ## Fetch a profile
+# The tutorials use files from the tutorial of HMMER, which are included in the package:
 #
-# [`HMMER.hmmfetch`](@ref) extracts a single profile (by name) from an HMM
-# database into its own file, available at `profile.o`.
+# - `globins4.sto`: an alignment of four globins, in Stockholm format
+# - `globins45.fa`: 45 globins that are not aligned, in FASTA format
+# - `HBB_HUMAN`: the sequence of human beta hemoglobin
+# - `fn3.sto`: the seed alignment of fibronectin type III domains, from Pfam
+# - `Pkinase.sto`: the seed alignment of protein kinase domains, from Pfam
+# - `7LESS_DROME`: the sequence of the Sevenless protein of *Drosophila*, a receptor tyrosine kinase
+#   with several fibronectin type III domains outside the cell and a kinase domain inside
+# - `MADE1.sto`: an alignment of copies of the MADE1 transposable element, from Dfam
+# - `dna_target.fa`: a piece of human chromosome 1, of 330,000 bases, that has copies of MADE1
 
-profile = HMMER.hmmfetch(model.hmmout, "toy_profile")
+using HMMER: HMMER
 
-# ## Align sequences to a profile
+tutorial_file(name) = joinpath(pkgdir(HMMER), "test", "data", name)
+
+# ## With Julia objects
 #
-# [`HMMER.hmmalign`](@ref) aligns sequences against a profile HMM. Here we use
-# the profile fetched above and request aligned FASTA output via `outformat`.
+# [`HMMER.read_msa`](@ref) reads an alignment, and [`HMMER.build`](@ref) makes a profile from it.
+# This alignment has no name, so the profile needs one:
 
-seqfile = tempname()
-write(seqfile, ">seq1\nACDEFGHIK\n>seq2\nACDEYGHIK\n")
+msa = HMMER.read_msa(tutorial_file("globins4.sto"))
+globins = HMMER.build(msa; name = "globins4")
 
-aligned = HMMER.hmmalign(profile.o, seqfile; outformat="afa")
+# [`HMMER.search`](@ref) compares the profile to each sequence of a file, or of a vector of
+# [`HMMER.Sequence`](@ref)s. The result is a vector of hits, the most significant first:
 
-print(read(aligned.o, String))
+result = HMMER.search(globins, tutorial_file("globins45.fa"))
+length(result)
 
-# ## Reformat an alignment with Easel
-#
-# Finally, [`HMMER.esl_reformat`](@ref) converts a sequence or alignment file to
-# another format. Here we convert a Stockholm alignment to aligned FASTA.
+#-
 
-stockholm = tempname()
-write(stockholm, "# STOCKHOLM 1.0\nseq1 ACDE\nseq2 AC-E\n//\n")
+first(result, 5)
 
-fasta = HMMER.esl_reformat("afa", stockholm)
-
-print(read(fasta.o, String))
-
-# ## Without files
-#
-# The functions [`HMMER.build`](@ref), [`HMMER.search`](@ref) and
-# [`HMMER.align`](@ref) take and return Julia objects.
-
-msa = HMMER.MSA(["ACDEFGHIK", "ACDEYGHIK"], ["seq1", "seq2"]; name="toy_profile")
-hmm = HMMER.build(msa)
-
-# The result of a search is a vector of hits, best first:
-
-targets = [HMMER.Sequence("match", "ACDEFGHIK"), HMMER.Sequence("nonmatch", "TTTTTTTTT")]
-result = HMMER.search(hmm, targets)
-
-# Each hit has one or more domains, with an alignment to the model:
+# Each hit has one or more domains, which are the regions of the sequence that match the profile. Each
+# domain has an alignment:
 
 only(result[1].domains).alignment
 
-# `align` returns an alignment, which can be written in several formats:
+# The fields of hits and domains are ordinary numbers and strings, to use in any computation:
 
-aligned = HMMER.align(hmm, targets)
-HMMER.write_msa(stdout, aligned, "stockholm")
+[(; hit.name, hit.score, hit.evalue) for hit in result if hit.score > 205]
+
+# [`HMMER.align`](@ref) makes a multiple alignment of any number of sequences to the profile:
+
+aligned = HMMER.align(globins, tutorial_file("globins45.fa"))
+
+# To save profiles and alignments, use [`HMMER.write_hmm`](@ref) and [`HMMER.write_msa`](@ref):
+
+directory = mktempdir()
+HMMER.write_hmm(joinpath(directory, "globins4.hmm"), globins)
+HMMER.write_msa(joinpath(directory, "globins45.sto"), aligned, "stockholm")
+
+# ## With files, like the original programs
+#
+# There is also a function for each program of HMMER, such as [`HMMER.hmmbuild`](@ref) and
+# [`HMMER.hmmsearch`](@ref). They read files, and write the same files as the programs.
+# Keyword arguments have the names of the options of the programs. The name of the profile
+# is that of the file here, as with the program `hmmbuild`:
+
+model = HMMER.hmmbuild(tutorial_file("globins4.sto"))
+keys(model)
+
+# The result has the paths of the files that were written: here, `hmmout` is that of the
+# profile, and `o` is that of what the program prints.
+
+hits = HMMER.hmmsearch(model.hmmout, tutorial_file("globins45.fa"); E = 1.0e-50)
+keys(hits)
+
+# `o` is the main report, and `tblout` is a table with one line for each hit, described in [Output tables](@ref):
+
+foreach(println, first(eachline(hits.tblout), 8))
+
+# These are temporary files, which are deleted when Julia exits. To keep one, copy it:
+
+cp(hits.tblout, joinpath(directory, "globins.tbl"))
+nothing #hide
+
+# [From the command line to Julia](@ref) lists all the programs, with the functions that do the same with
+# Julia objects.
+#
+# ## Where to go next
+#
+# - [Searching with a profile](@ref) explains what the scores, E-values and coordinates of the results mean.
+# - [Searching with a sequence](@ref) is about `phmmer` and `jackhmmer`, which need no alignment.
+# - [Annotating the domains of a sequence](@ref) searches a database of profiles, such as Pfam.
+# - [Aligning sequences to a profile](@ref) explains the alignments that `hmmalign` makes.
+# - [Searching DNA](@ref) finds matches in sequences as long as chromosomes.
+# - [Working with profiles](@ref) shows how to summarize, draw, sample, mask and convert them.
+#
+# Profiles of known families are in [Pfam](https://www.ebi.ac.uk/interpro/entry/pfam/) for proteins, and in
+# [Dfam](https://dfam.org) for transposable elements. Databases of protein sequences are in
+# [UniProt](https://www.uniprot.org/downloads).
