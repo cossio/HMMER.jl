@@ -272,7 +272,8 @@ write_window_settings(io::IO, w_beta, w_length) = write_settings(io, 35, (
     makehmmerdb(seqfile; informat=nothing, bin_length=256, sa_freq=8, block_size=50)
 
 Make a binary database from a file of DNA or RNA sequences, which [`nhmmer`](@ref) searches
-several times faster, with a small loss of sensitivity.
+with an index instead of reading every residue. This loses a little sensitivity, and it is only
+faster for some models, mostly short ones. Compare both with yours.
 
 Returns a named tuple with the paths of the output files:
 - `binaryfile`: the database

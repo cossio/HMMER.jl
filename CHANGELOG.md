@@ -20,7 +20,7 @@ HMMER.jl is now a port of HMMER 3.4 to Julia, instead of a wrapper of its binari
 - Inputs can be streams (`IO`) or `"-"`, the standard input.
 - `build` also makes models of single sequences, from a score matrix, as `phmmer` does.
 - `hmmpress` and `hmmscan`, to search a database of profiles with sequences. The files that `hmmpress` makes are interchangeable with those of HMMER. `HMMER.scan` does this with Julia objects.
-- `nhmmer` and `nhmmscan`, to search DNA sequences as long as chromosomes, and `makehmmerdb`, to make databases that `nhmmer` searches faster. The databases are interchangeable with those of HMMER. `HMMER.search_dna` and `HMMER.scan_dna` do this with Julia objects.
+- `nhmmer` and `nhmmscan`, to search DNA sequences as long as chromosomes, and `makehmmerdb`, to make databases that `nhmmer` searches with an index. The databases are interchangeable with those of HMMER. `HMMER.search_dna` and `HMMER.scan_dna` do this with Julia objects.
 - `hmmsearch` takes all the options of the program, except `--tformat`, and returns the output of `--pfamtblout`. `HMMER.search` takes those that change the results.
 
 ## 1.5.1

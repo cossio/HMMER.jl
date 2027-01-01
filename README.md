@@ -110,7 +110,7 @@ hits = nhmmer(query, genome) # in both strands
 read(hits.tblout, String)
 ```
 
-To search a large genome many times, make a database of it with `makehmmerdb` once, and give that to `nhmmer`.
+`nhmmer` also searches the databases made by `makehmmerdb`, which can be faster with short queries.
 
 ### Fetch a profile and align sequences to it
 
