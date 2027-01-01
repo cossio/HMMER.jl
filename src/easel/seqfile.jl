@@ -148,7 +148,7 @@ function read_next(r::SequenceReader)
     name, acc, desc = header
     residues = read_residues!(r, UInt8('/'))
     end_record!(r)
-    return Sequence(name, acc, desc, residues, r.abc, nothing, -1)
+    return Sequence(name, residues, r.abc; acc, desc)
 end
 
 "Read residues up to the next `terminator`, or the end of the file."
@@ -182,7 +182,7 @@ function read_fasta(r::SequenceReader)
     daemon = r.format === :daemon
     residues = read_residues!(r, UInt8(daemon ? '/' : '>'))
     daemon && end_daemon_record!(r)
-    return Sequence(name, "", desc, residues, r.abc, nothing, -1)
+    return Sequence(name, residues, r.abc; desc)
 end
 
 "Read `>name description`, leaving the reader at the start of the residues."
@@ -349,10 +349,9 @@ function Sequence(msa::MSA, i::Integer)
     abc = msa.abc
     keep = isnothing(abc) ? [c ∉ codeunits("-_.~") for c in row] : [!isgap(abc, x) && !ismissingdata(abc, x) for x in row]
     annotation(v) = maybe(v -> v[i], v)
-    ss = annotation(msa.ss)
     return Sequence(
-        msa.names[i], something(annotation(msa.sqacc), ""), something(annotation(msa.sqdesc), ""),
-        row[keep], abc, maybe(ss -> ss[keep], ss), -1,
+        msa.names[i], row[keep], abc;
+        acc=annotation(msa.sqacc), desc=annotation(msa.sqdesc), ss=maybe(ss -> ss[keep], annotation(msa.ss)),
     )
 end
 
@@ -391,8 +390,8 @@ Write a [`Sequence`](@ref) to `io` in FASTA format.
 """
 function write_fasta(io::IO, sq::Sequence)
     print(io, '>', sq.name)
-    isempty(sq.acc) || print(io, ' ', sq.acc)
-    isempty(sq.desc) || print(io, ' ', sq.desc)
+    isnothing(sq.acc) || print(io, ' ', sq.acc)
+    isnothing(sq.desc) || print(io, ' ', sq.desc)
     print(io, '\n')
     return write_wrapped(io, isnothing(sq.abc) ? sq.residues : textize(sq.abc, sq.residues))
 end

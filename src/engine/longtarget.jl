@@ -228,8 +228,8 @@ end
 struct Origin
     index::Int                      # number of the target
     name::String
-    acc::String
-    desc::String
+    acc::Union{String,Nothing}
+    desc::Union{String,Nothing}
     start::Int                      # coordinate of the first residue
     complement::Bool                # whether coordinates decrease from there
     length::Int                     # of the whole target

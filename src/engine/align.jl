@@ -48,8 +48,8 @@ end
 
 "Copy the accessions and descriptions of sequences to an alignment of them."
 function annotate_sequences!(msa::MSA, seqs)
-    any(sq -> !isempty(sq.acc), seqs) && (msa.sqacc = [nonempty(sq.acc) for sq in seqs])
-    any(sq -> !isempty(sq.desc), seqs) && (msa.sqdesc = [nonempty(sq.desc) for sq in seqs])
+    all(sq -> isnothing(sq.acc), seqs) || (msa.sqacc = [sq.acc for sq in seqs])
+    all(sq -> isnothing(sq.desc), seqs) || (msa.sqdesc = [sq.desc for sq in seqs])
     return msa
 end
 
@@ -66,7 +66,7 @@ function map_alignment(hmm::ProfileHMM, msa::MSA)
         fail("the alignment to map isn't the one that the HMM was built from (checksum mismatch)")
     ismatch = falses(msa.alen)
     ismatch[hmm.map] .= true
-    annotation(a, i) = isnothing(a) ? "" : something(a[i], "")
+    annotation(a, i) = maybe(a -> a[i], a)
     seqs = [
         Sequence(msa.names[i], row, msa.abc; acc=annotation(msa.sqacc, i), desc=annotation(msa.sqdesc, i))
         for (i, row) in enumerate(msa.rows)

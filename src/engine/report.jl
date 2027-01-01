@@ -13,7 +13,8 @@ end
 padright(s::AbstractString, w)::String = ncodeunits(s) >= w ? s : string(s, " "^(w - ncodeunits(s)))
 padleft(s::AbstractString, w)::String = ncodeunits(s) >= w ? s : string(" "^(w - ncodeunits(s)), s)
 padleft(n::Integer, w) = padleft(string(n), w)
-"At most `n` bytes of `s`, as `%.*s` prints."
+"At most `n` bytes of `s`, as `%.*s` prints. Nothing if `s` is absent."
+truncated(::Nothing, n) = ""
 truncated(s::String, ::Nothing) = s
 truncated(s::String, n::Int) = ncodeunits(s) <= n ? s : String(codeunits(s)[1:n])
 
@@ -420,8 +421,8 @@ function align_hits(r, program; all_consensus::Bool, with_query::Bool=false)
         push!(seqs, sq.residues)
         push!(traces, consensus_trace(length(sq)))
         push!(names, sq.name)
-        push!(accs, nonempty(sq.acc))
-        push!(descs, nonempty(sq.desc))
+        push!(accs, sq.acc)
+        push!(descs, sq.desc)
     end
     for h in r, d in h.domains
         d.included || continue
@@ -430,8 +431,8 @@ function align_hits(r, program; all_consensus::Bool, with_query::Bool=false)
         push!(seqs, digitize(abc, filter(!=(UInt8('-')), codeunits(a.sequence))))
         push!(traces, Trace(a))
         push!(names, string(h.name, '/', a.seq_from, '-', a.seq_to))
-        push!(accs, nonempty(h.acc))
-        push!(descs, string("[subseq from] ", isempty(h.desc) ? h.name : h.desc))
+        push!(accs, h.acc)
+        push!(descs, string("[subseq from] ", something(h.desc, h.name)))
     end
     isempty(seqs) && return nothing
     msa = align_traces(seqs, names, traces, M, abc; all_consensus, pp_from=with_query ? 2 : 1)
