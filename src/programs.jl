@@ -129,10 +129,9 @@ function build_options(;
     exclusive(; wpb, wgsc, wblosum, wnone)
     exclusive(; eent, eclust, enone, eset=!isnothing(eset))
     exclusive(; pnone, plaplace)
-    requires(ok, name, flag) = ok || throw(ArgumentError("`$name` requires `$flag=true`"))
-    requires(!hand || isnothing(symfrac), :symfrac, :fast)
-    requires(wblosum || isnothing(wid), :wid, :wblosum)
-    requires(eclust || isnothing(eid), :eid, :eclust)
+    requires(!hand || isnothing(symfrac), "`symfrac`", :fast)
+    requires(wblosum || isnothing(wid), "`wid`", :wblosum)
+    requires(eclust || isnothing(eid), "`eid`", :eclust)
     given = filter(!isnothing ∘ last, pairs((; symfrac, fragthresh, wid, ere, esigma, eid, values...)))
     return BuildOptions(;
         columns=hand ? :hand : :fast,
@@ -148,6 +147,9 @@ function exclusive(; flags...)
     count(values(values(flags))) <= 1 ||
         throw(ArgumentError(join(("`$name`" for name in keys(flags)), ", ", " and ") * " are mutually exclusive"))
 end
+
+"Check a condition for using an option: that `flag` is set."
+requires(ok::Bool, what, flag) = ok || throw(ArgumentError("$what requires `$flag=true`"))
 
 "The alphabet asserted by flags, or `nothing`."
 function asserted_alphabet(amino::Bool, dna::Bool, rna::Bool)
@@ -487,37 +489,528 @@ function hmmscan(hmmdb, seqfile; cpu=nothing, qformat=nothing, acc::Bool=false, 
 end
 
 """
-    hmmfetch(hmmfile, key)
+    hmmfetch(hmmfile, key; O=false)
+    hmmfetch(hmmfile, keyfile; f=true)
 
-Retrieve the profile HMM with name or accession `key` from `hmmfile`.
+Retrieve the profile HMM with name or accession `key` from `hmmfile`; with `f=true`, all those
+with a name or accession in `keyfile`, which has one on each line. Lines that start with `#`, what
+follows the first word of a line, and keys that are not in `hmmfile` are ignored.
 
-Returns a named tuple `(; o)` with the path of a file with the model. To get it as a Julia
-object, see [`fetch_hmm`](@ref).
+Returns a named tuple `(; o)` with the path of a file with the models. It is a temporary file,
+unless `O=true`, which writes the model to a file named `key` in the current directory.
+
+To get a model as a Julia object, see [`fetch_hmm`](@ref).
 """
-function hmmfetch(hmmfile, key)
-    hmm = fetch_hmm(hmmfile, key)
-    o, = with_output_files((_, io) -> write_hmm(io, hmm), 1)
+function hmmfetch(hmmfile, key; f::Bool=false, O::Bool=false)
+    exclusive(; f, O)
+    f && check_standard_input(hmmfile, key)
+    hmms = f ? fetch_hmms(hmmfile, read_keys(key)) : fetch_hmm(hmmfile, key)
+    if O
+        write_hmm(key, hmms)
+        return (; o=key)
+    end
+    o, = with_output_files((_, io) -> write_hmm(io, hmms), 1)
     return (; o)
 end
 
+"The names in a file of keys: the first word of each line, without comments."
+function read_keys(keyfile)
+    keys = Set{String}()
+    for line in eachsplit(String(read_file(keyfile)), '\n')
+        words = split(line)
+        (isempty(words) || startswith(words[1], '#')) && continue
+        words[1] in keys && fail("HMM key ", words[1], " occurs more than once in file ", input_name(keyfile))
+        push!(keys, words[1])
+    end
+    return keys
+end
+
 """
-    hmmalign(hmmfile, seqfile; informat=nothing, outformat=nothing)
+    hmmalign(hmmfile, seqfile; options...)
 
 Align the sequences in `seqfile` to the profile HMM in `hmmfile`.
 
 Returns a named tuple `(; o)` with the path of the alignment.
 
 Keyword arguments mirror the command-line options of the `hmmalign` program:
+- `mapali`: file with the alignment that the model was built from, to include it in the result
+- `trim`: leave out residues that are not aligned at either end of the sequences
+- `amino`, `dna`, `rna`: assert the alphabet of the model and the sequences
 - `informat`: format of `seqfile`; by default it is detected
 - `outformat`: format of the alignment; Stockholm by default
 
 To get the alignment as a Julia object, see [`align`](@ref).
 """
-function hmmalign(hmmfile, seqfile; informat=nothing, outformat=nothing)
+function hmmalign(
+    hmmfile, seqfile; mapali=nothing, trim::Bool=false, amino::Bool=false, dna::Bool=false, rna::Bool=false,
+    informat=nothing, outformat=nothing,
+)
     check_standard_input(hmmfile, seqfile)
     format = format_symbol(MSA_FORMATS, something(outformat, "stockholm"))
     isnothing(format) && fail(outformat, " is not a recognized output MSA file format")
-    msa = align(read_hmm(hmmfile), seqfile; format=informat)
+    abc = asserted_alphabet(amino, dna, rna)
+    hmm = read_hmm(hmmfile)
+    isnothing(abc) || hmm.abc === abc ||
+        fail("HMM in ", input_name(hmmfile), " is not in the expected ", alphabet_name(abc), " alphabet")
+    msa = align(hmm, seqfile; format=informat, mapali, trim)
     o, = with_output_files((_, io) -> write_msa(io, msa, format), 1)
     return (; o)
+end
+
+"""
+    hmmemit(hmmfile; options...)
+
+Sample sequences from each profile HMM in `hmmfile`, or write their consensus sequences.
+
+Returns a named tuple `(; o)` with the path of the sequences, in FASTA format, or of the
+alignments, in Stockholm format, with the option `a`.
+
+Keyword arguments mirror the command-line options of the `hmmemit` program:
+- `N=1`: number of sequences to sample from each model
+- `a`: sample an alignment
+- `c`: write a consensus sequence, with the most probable residue at each position
+- `C`: write a consensus sequence where residues with a probability below `minl=0.0` are `x` (`n`
+  for nucleic acids), and those with a probability of at least `minu=0.0` are in upper case
+- `p`: sample from the profile used in searches, which includes unaligned residues, instead of the
+  core model
+- `L=400`: with `p`, length of sequence for which the profile is configured
+- `local`, `unilocal`, `glocal`, `uniglocal`: with `p`, mode of the profile; `local` by default.
+  Since `local` is a keyword of Julia, it is written `var"local"=true`.
+- `seed=0`: seed of the random numbers; 0 picks an arbitrary one
+
+To get the sequences as Julia objects, see [`emit`](@ref), [`emit_alignment`](@ref) and
+[`consensus`](@ref).
+"""
+function hmmemit(
+    hmmfile; N=nothing, a::Bool=false, c::Bool=false, C::Bool=false, p::Bool=false, L=nothing, minl=nothing, minu=nothing,
+    var"local"::Bool=false, unilocal::Bool=false, glocal::Bool=false, uniglocal::Bool=false, seed=0,
+)
+    exclusive(; a, c, C, p)
+    exclusive(; N=!isnothing(N), c, C)
+    exclusive(; var"local", unilocal, glocal, uniglocal)
+    requires(p || !(var"local" || unilocal || glocal || uniglocal) && isnothing(L), "the mode and length of the profile", :p)
+    requires(C || isnothing(minl) && isnothing(minu), "`minl` and `minu`", :C)
+    n = something(N, 1)
+    n > 0 || throw(ArgumentError("N must be positive"))
+    for (name, x) in (("minl", minl), ("minu", minu))
+        isnothing(x) || 0 <= x <= 1 || throw(ArgumentError("$name must be between 0 and 1"))
+    end
+    mode = unilocal ? :unilocal : glocal ? :glocal : uniglocal ? :uniglocal : :local
+    rng = KnuthRNG(seed)
+    o, = with_output_files(1) do _, io
+        for hmm in HMMReader(hmmfile)
+            if a
+                write_msa(io, emit_alignment(rng, hmm, n), "stockholm")
+            elseif c || C
+                sq = consensus(hmm; minl=something(minl, 0.0), minu=something(minu, 0.0))
+                c && map!(upperbyte, sq.residues, sq.residues)
+                write_fasta(io, sq)
+            else
+                write_buffered(write_fasta, io, emitted(rng, hmm, n; profile=p, mode, L=something(L, 400)))
+            end
+        end
+    end
+    return (; o)
+end
+
+"""
+    hmmconvert(hmmfile; options...)
+
+Convert profile HMMs to another format. `hmmfile` can be in any format of HMMER3, or in the ASCII
+format of HMMER2.
+
+Returns a named tuple `(; o)` with the path of the converted file.
+
+Keyword arguments mirror the command-line options of the `hmmconvert` program:
+- `a`: write the ASCII format of HMMER3 (the default)
+- `var"2"`: write the ASCII format of HMMER2, in its `ls` (glocal) mode. Written as `var"2"=true`.
+- `outfmt`: write an older version of the format of HMMER3, from `"3/a"` to `"3/f"`, the current one
+"""
+function hmmconvert(hmmfile; a::Bool=false, var"2"::Bool=false, outfmt=nothing)
+    exclusive(; a, var"2")
+    exclusive(; var"2", outfmt=!isnothing(outfmt))
+    format = var"2" ? "2" : something(outfmt, "3/f")
+    o, = with_output_files((_, io) -> write_hmm(io, HMMReader(hmmfile); format), 1)
+    return (; o)
+end
+
+"""
+    hmmstat(hmmfile)
+
+Summary statistics of each profile HMM in `hmmfile`.
+
+Returns a named tuple `(; o)` with the path of a table. Its columns are the number, name and
+accession of the model, the number of sequences and effective number of sequences it was built
+from, its length, and the statistics described in [`model_statistics`](@ref), which gives them as
+numbers.
+"""
+function hmmstat(hmmfile)
+    o, = with_output_files(1) do _, io
+        write_banner(io, "hmmstat", "display summary statistics for a profile file")
+        columns = ("idx", "name", "accession", "nseq", "eff_nseq", "M", "relent", "info", "p relE", "compKL")
+        widths = (-4, -20, -12, 8, 8, 6, 6, 6, 6, 6)
+        pad(s, w) = w < 0 ? rpad(s, -w) : lpad(s, w)
+        println(io, "#\n# ", join(map(pad, columns, widths), ' '))
+        println(io, "# ", join(("-"^abs(w) for w in widths), ' '))
+        for (i, hmm) in enumerate(HMMReader(hmmfile))
+            s = model_statistics(hmm)
+            @printf(io, "%-6d %s %s %8d %8.2f %6d %6.2f %6.2f %6.2f %6.2f\n", i, padright(hmm.name, 20),
+                padright(something(hmm.acc, "-"), 12), hmm.nseq, hmm.eff_nseq, hmm.M,
+                s.relent, s.info, s.position_relent, s.composition_kld)
+        end
+    end
+    return (; o)
+end
+
+"""
+    hmmlogo(hmmfile; options...)
+
+The data to draw a logo of the first profile HMM in `hmmfile`.
+
+Returns a named tuple `(; o)` with the path of a text file. It has the height of each residue at each
+position and, in parentheses, the relative entropy of the position; then, for each position, the
+probability of an insertion after it, the expected length of the insertion, and the probability that
+the position is not deleted.
+
+Keyword arguments mirror the command-line options of the `hmmlogo` program:
+- `height_relent_all`: the relative entropy of a position is divided among all residues (the default)
+- `height_relent_abovebg`: it is divided among the residues that are more probable than in the
+  background
+- `height_score`: the height of a residue is its score
+- `no_indel`: leave out the values about insertions and deletions
+
+To get the data as numbers, see [`logo`](@ref).
+"""
+function hmmlogo(
+    hmmfile; height_relent_all::Bool=false, height_relent_abovebg::Bool=false, height_score::Bool=false, no_indel::Bool=false,
+)
+    exclusive(; height_relent_all, height_relent_abovebg, height_score)
+    hmm = next_hmm!(HMMReader(hmmfile))
+    isnothing(hmm) && fail("no HMM found in ", input_name(hmmfile))
+    l = logo(hmm; height=height_score ? :score : height_relent_abovebg ? :relent_abovebg : :relent_all)
+    o, = with_output_files(1) do _, io
+        number(x) = isinf(x) ? "  -inf" : @sprintf("%6.3f", x)
+        height_score || @printf(io, "max expected height = %.2f\n", l.max_height)
+        println(io, "Residue heights")
+        for k in 1:(hmm.M)
+            print(io, k, ": ")
+            foreach(x -> print(io, number(x), ' '), view(l.heights, :, k))
+            height_score || print(io, " (", number(l.relent[k]), ')')
+            println(io)
+        end
+        if !no_indel
+            println(io, "Indel values")
+            for k in 1:(hmm.M)
+                @printf(io, "%d: %6.3f %6.3f %6.3f\n", k, l.insert_probability[k], l.insert_length[k], l.occupancy[k])
+            end
+        end
+    end
+    return (; o)
+end
+
+"Ranges from a string such as `10-20,30-40`; from and to can be separated by any text."
+function parse_ranges(s::AbstractString)
+    return map(eachsplit(s, ','; keepempty=false)) do range
+        m = match(r"^(\d+)\D+(\d*)$", range)
+        isnothing(m) && fail("Range flags take coords <from>..<to>; ", range, " not recognized")
+        from, to = parse(Int, m[1]), something(tryparse(Int, m[2]), 0)
+        from <= to || fail("In range (", range, ") <from> can not be larger than <to>")
+        from:to
+    end
+end
+parse_ranges(r::AbstractUnitRange{<:Integer}) = [r]
+parse_ranges(ranges) = ranges
+show_ranges(s::AbstractString) = s
+show_ranges(ranges) = join(("$(first(r))-$(last(r))" for r in parse_ranges(ranges)), ',')
+
+"""
+    alimask(msafile; modelrange, options...)
+    alimask(msafile; alirange, options...)
+    alimask(msafile; model2ali, options...)
+    alimask(msafile; ali2model, options...)
+
+Mask some columns of the alignment in `msafile`, so that models built from it ignore their residues.
+Instead of the alignment, with `model2ali` and `ali2model`, write the correspondence between
+positions of a model and columns of the alignment.
+
+Returns a named tuple with the paths of the output files:
+- `postmsafile`: the alignment with the mask, if there is one
+- `o`: summary, which includes the correspondence
+
+Keyword arguments mirror the command-line options of the `alimask` program. One of these is needed.
+Ranges are a string such as `"10-20,30-40"`, a range of integers, or a vector of them:
+- `modelrange`: mask these positions of the model
+- `alirange`: mask these columns of the alignment
+- `model2ali`: which columns correspond to these positions
+- `ali2model`: which positions correspond to these columns
+
+Others are:
+- `appendmask`: add to the mask of the alignment, instead of replacing it
+- `informat`, `outformat`: format of `msafile`, which is detected by default, and of the result,
+  Stockholm by default
+- `amino`, `dna`, `rna`, `fast`, `hand`, `symfrac`, `fragthresh`, `wpb`, `wgsc`, `wblosum`, `wid`, `wnone`,
+  `seed`: as in [`hmmbuild`](@ref). Use the same ones to build the model.
+
+To mask an alignment in memory, see [`mask`](@ref).
+"""
+function alimask(
+    msafile; modelrange=nothing, alirange=nothing, model2ali=nothing, ali2model=nothing, appendmask::Bool=false,
+    amino::Bool=false, dna::Bool=false, rna::Bool=false, fast::Bool=false, hand::Bool=false, symfrac=nothing, fragthresh=nothing,
+    wpb::Bool=false, wgsc::Bool=false, wblosum::Bool=false, wnone::Bool=false, wid=nothing,
+    informat=nothing, outformat=nothing, seed=nothing,
+)
+    given = filter(!isnothing ∘ last, pairs((; modelrange, alirange, model2ali, ali2model)))
+    length(given) == 1 ||
+        throw(ArgumentError("give one of `modelrange`, `alirange`, `model2ali` and `ali2model`"))
+    ranges = parse_ranges(only(values(given)))
+    options = build_options(; fast, hand, symfrac, fragthresh, wpb, wgsc, wblosum, wnone, wid, seed)
+    format = format_symbol(MSA_FORMATS, something(outformat, "stockholm"))
+    isnothing(format) && fail(outformat, " is not a recognized output MSA file format")
+    abc = asserted_alphabet(amino, dna, rna)
+    msafile == "-" && isnothing(informat) && fail("Must specify informat to read the alignment from stdin ('-')")
+    msa = read_msa(msafile; format=informat, abc=something(abc, :guess))
+    masks = !isnothing(modelrange) || !isnothing(alirange)
+    shown(r) = isnothing(r) ? nothing : show_ranges(r)
+    paths = with_output_files(masks ? 2 : 1) do paths, io, files...
+        write_banner(io, "alimask", "append modelmask line to a multiple sequence alignment")
+        write_settings(io, 36, (
+            "input alignment file" => input_name(msafile),
+            "output alignment file" => masks ? paths[2] : nothing,
+            "alignment range" => shown(alirange),
+            "model range" => shown(modelrange),
+            "add to existing mask" => appendmask ? "[on]" : nothing,
+        ))
+        write_settings(io, 35, ("ali ranges for model range" => shown(model2ali), "model ranges for ali range" => shown(ali2model)))
+        write_settings(io, 36, (
+            "output directed to file" => paths[1],
+            "input alignment is asserted as" => amino ? "protein" : dna ? "DNA" : rna ? "RNA" : nothing,
+            build_settings(options, nothing)...,
+        ))
+        print(io, RULE, "\n\n")
+        if masks
+            write_msa(only(files), mask!(msa, ranges, isnothing(modelrange) ? nothing : options, appendmask), format)
+        else
+            isnothing(ali2model) || check_ranges(ranges, msa.alen, "alignment length")
+            columns = match_columns!(msa, options)
+            isnothing(ali2model) && check_ranges(ranges, length(columns), "computed model length")
+            isnothing(ali2model) ? write_model2ali(io, ranges, columns) : write_ali2model(io, ranges, columns)
+        end
+    end
+    return masks ? (; postmsafile=paths[2], o=paths[1]) : (; o=paths[1])
+end
+
+function write_model2ali(io::IO, ranges, columns)
+    println(io, "model coordinates     alignment coordinates")
+    for r in ranges
+        @printf(io, "%8d..%-8d -> %8d..%-8d\n", first(r), last(r), columns[first(r)], columns[last(r)])
+    end
+end
+
+function write_ali2model(io::IO, ranges, columns)
+    println(io, "alignment coordinates     model coordinates")
+    for r in ranges
+        from = searchsortedfirst(columns, first(r))
+        to = searchsortedlast(columns, last(r))
+        if from > to
+            @printf(io, "   %8d..%-8d ->       -..-  (no map)\n", first(r), last(r))
+        else
+            @printf(io, "   %8d..%-8d -> %8d..%-8d\n", columns[from], columns[to], from, to)
+        end
+    end
+end
+
+"""
+    hmmsim(hmmfile; options...)
+
+Score random sequences with each profile HMM in `hmmfile`, and fit the distributions of their scores.
+
+Returns a named tuple with the paths of the output files:
+- `o`: table with a row for each model
+- `efile`: E-value of each sequence by rank
+- `ffile`: number and fraction of the sequences that have a P-value below `pthresh`
+- `pfile`: observed and fitted probabilities of scores above each value
+- `xfile`: scores, as binary 64-bit floating point numbers
+- `afile`: length and score of the best alignment of each sequence; only with the option `a`
+
+The columns of the table are the name of the model; the fraction of the scores used in the fit; the
+location and slope of the distribution, and the E-value of the 10th best score, which should be about
+10; the location for a slope of log 2, and the same E-value; the location for the slope that HMMER
+uses, and the same E-value (not for Forward scores); the location and slope that HMMER uses, and the
+same E-value; and with the option `a`, the mean and standard deviation of the length of alignments.
+
+Keyword arguments mirror the command-line options of the `hmmsim` program:
+- `a`: also obtain lengths of Viterbi alignments
+- `v`: write the scores before the table
+- `L=100`, `N=1000`: length and number of the random sequences
+- `fs`, `sw`, `ls`, `s`: multihit local (the default), unihit local, multihit glocal, or unihit
+  glocal alignment
+- `vit`, `fwd`, `hyb`, `msv`: score with the Viterbi algorithm (the default), or the Forward, Hybrid
+  or MSV algorithms
+- `fast`: use the algorithms of database searches, which are less precise
+- `tmin=0.02`, `tmax=0.02`, `tpoints=1`: range and number of the fractions of the best Forward scores
+  that are used for fits. They are evenly spaced in logarithmic scale, or linearly with `tlinear`.
+- `EmL`, `EmN`, `EvL`, `EvN`, `EfL`, `EfN`, `Eft`: as in [`hmmbuild`](@ref)
+- `seed=0`: seed of the random numbers; 0 picks an arbitrary one
+- `bgflat`: uniform background frequencies
+- `bgcomp`: background frequencies equal to the average composition of the model
+- `x_no_lengthmodel`: don't adjust the model to the length of the sequences
+- `nu=2.0`: with `msv`, expected number of alignments in each sequence
+- `pthresh=0.02`: threshold for `ffile`
+
+To get the scores as numbers, see [`simulate_scores`](@ref).
+"""
+function hmmsim(
+    hmmfile; a::Bool=false, v::Bool=false, L::Integer=100, N::Integer=1000,
+    fs::Bool=false, sw::Bool=false, ls::Bool=false, s::Bool=false,
+    vit::Bool=false, fwd::Bool=false, hyb::Bool=false, msv::Bool=false, fast::Bool=false,
+    tmin::Real=0.02, tmax::Real=0.02, tpoints::Integer=1, tlinear::Bool=false,
+    EmL::Integer=200, EmN::Integer=200, EvL::Integer=200, EvN::Integer=200, EfL::Integer=100, EfN::Integer=200, Eft::Real=0.04,
+    seed::Integer=0, bgflat::Bool=false, bgcomp::Bool=false, x_no_lengthmodel::Bool=false, nu=nothing, pthresh::Real=0.02,
+)
+    started = time()
+    exclusive(; fs, sw, ls, s)
+    exclusive(; vit, fwd, hyb, msv)
+    exclusive(; bgflat, bgcomp)
+    requires(msv || isnothing(nu), "`nu`", :msv)
+    a && exclusive(; a, fwd, hyb, msv, fast)
+    N >= 10 || throw(ArgumentError("`N` must be at least 10"))
+    options = SimulationOptions(;
+        n=N, L, fast, algorithm=fwd ? :forward : hyb ? :hybrid : msv ? :msv : :viterbi,
+        mode=sw ? :unilocal : ls ? :glocal : s ? :uniglocal : :local, nu=something(nu, 2.0),
+        length_model=!x_no_lengthmodel, background=bgflat ? :uniform : bgcomp ? :composition : :standard,
+    )
+    masses = tail_masses(tmin, tmax, tpoints, tlinear)
+    rng = MersenneRNG(seed)
+    names = (:o, :efile, :ffile, :pfile, :xfile, (a ? (:afile,) : ())...)
+    paths = with_output_files(length(names)) do _, io, efile, ffile, pfile, xfile, afile...
+        for hmm in HMMReader(hmmfile)
+            seed!(rng, seed) # so that the results for a model don't depend on others
+            bg = simulation_background(hmm, options)
+            lambda = calibrated_lambda(hmm, bg)
+            location = if hyb
+                0.0
+            else
+                p = SearchProfile(hmm, bg)
+                fwd ? calibrate_forward(rng, p, copy(bg), EfL, EfN, lambda, Eft) :
+                    msv ? calibrate_msv(rng, p, copy(bg), EmL, EmN, lambda) :
+                    calibrate_viterbi(rng, p, copy(bg), EvL, EvN, lambda)
+            end
+            scores, lengths = simulate_scores(rng, hmm, bg, options, Threads.nthreads(); lengths=a)
+            all(isfinite, scores) || fail("some sequences have no alignment to model ", hmm.name)
+            # the hybrid algorithm has no estimate of its location
+            surv = fwd || hyb ? exp_surv : gumbel_surv
+            passing = count(x -> surv(x, location, lambda) <= pthresh, scores)
+            @printf(ffile, "%s\t%d\t%.4f\n", hmm.name, passing, passing / N)
+            a && foreach((len, x) -> @printf(only(afile), "%d  %.3f\n", len, x), lengths, scores)
+            v && foreach(x -> @printf(io, "%.3f\n", x), scores)
+            write(xfile, scores)
+            (fwd ? write_tail_fits : write_gumbel_fits)(io, pfile, efile, hmm.name, scores, location, lambda, fwd ? masses : lengths)
+        end
+        elapsed = time() - started
+        @printf(io, "# CPU time: %.2fu 0.00s %s Elapsed: %s\n", elapsed, time_string(elapsed), time_string(elapsed))
+    end
+    return NamedTuple{names}(Tuple(paths))
+end
+
+"Fractions of the best scores to fit."
+function tail_masses(tmin::Real, tmax::Real, tpoints::Integer, linear::Bool)
+    0 < tmin <= tmax <= 1 || throw(ArgumentError("`tmin` and `tmax` must be between 0 and 1, in increasing order"))
+    tpoints > 0 || throw(ArgumentError("`tpoints` must be positive"))
+    masses = [Float64(tmin)]
+    tpoints == 1 && return masses
+    step = linear ? (tmax - tmin) / (tpoints - 1) : exp(log(tmax / tmin) / (tpoints - 1))
+    while true
+        mass = linear ? last(masses) + step : last(masses) * step
+        (mass <= tmax + 1e-7 && mass > last(masses)) || return masses
+        push!(masses, min(mass, 1.0))
+    end
+end
+
+# The constant that hmmsim has for log 2
+const HMMSIM_LOG2 = 0.693147
+
+"Fit a Gumbel distribution to the scores, and write the results."
+function write_gumbel_fits(io::IO, pfile::IO, efile::IO, name, scores, pmu, plambda, lengths)
+    n = length(scores)
+    sorted = sort(scores)
+    tenth = sorted[end - 9]
+    evalue(mu, lambda) = n * gumbel_surv(tenth, mu, lambda)
+    mu, lambda = gumbel_fit(scores)
+    fixed = gumbel_fit_mu(scores, HMMSIM_LOG2)
+    corrected = gumbel_fit_mu(scores, plambda)
+    print(io, padright(name, 20), ' ')
+    for x in (
+        1.0, mu, lambda, evalue(mu, lambda), fixed, evalue(fixed, HMMSIM_LOG2),
+        corrected, evalue(corrected, plambda), pmu, plambda, evalue(pmu, plambda),
+    )
+        @printf(io, " %8.4f", x)
+    end
+    if !isempty(lengths)
+        total, squares = Float64(sum(lengths)), Float64(sum(abs2, lengths))
+        @printf(io, " %8.4f %8.4f", total / n, sqrt(abs((squares - total * total / n) / (n - 1))))
+    end
+    println(io)
+    write_survival(pfile, sorted)
+    for (m, l) in ((mu, lambda), (fixed, HMMSIM_LOG2))
+        write_curve(x -> gumbel_surv(x, m, l), pfile, first(sorted) - 5, last(sorted) + 5)
+    end
+    write_evalues(x -> n * gumbel_surv(x, pmu, plambda), efile, name, sorted)
+end
+
+"Fit exponential distributions to fractions `masses` of the best scores, and write the results."
+function write_tail_fits(io::IO, pfile::IO, efile::IO, name, scores, ptau, plambda, masses)
+    n = length(scores)
+    sorted = sort(scores)
+    tenth = sorted[end - 9]
+    mu = lambda = 0.0
+    for mass in masses
+        tail = view(sorted, (n - trunc(Int, n * mass) + 1):n)
+        isempty(tail) && fail("there are no scores to fit in a fraction ", mass, " of ", n)
+        mu = first(tail)
+        lambda = 1 / (sum(x -> x - mu, tail) / length(tail))
+        print(io, padright(name, 20), ' ')
+        for x in (
+            mass, mu, lambda, n * mass * exp_surv(tenth, mu, lambda), mu, n * mass * exp_surv(tenth, mu, HMMSIM_LOG2),
+            ptau, plambda, n * exp_surv(tenth, ptau, plambda),
+        )
+            @printf(io, " %8.4f", x)
+        end
+        println(io)
+    end
+    write_survival(pfile, sorted)
+    for l in (lambda, HMMSIM_LOG2)
+        write_curve(x -> exp_surv(x, mu, l), pfile, mu, last(sorted) + 5)
+    end
+    write_evalues(x -> n * exp_surv(x, ptau, plambda), efile, name, sorted)
+end
+
+"Write the fraction of scores above each multiple of 0.2."
+function write_survival(io::IO, sorted::Vector{Float64})
+    n = length(sorted)
+    bin(x) = ceil(Int, (x + 50) / 0.2 - 1)
+    bins = map(bin, sorted)
+    bins[end - 1] == bins[end] && @printf(io, "%f\t%g\n", last(sorted), 1 / n)
+    for i in n:-1:1
+        i > 1 && bins[i - 1] == bins[i] && continue
+        @printf(io, "%f\t%g\n", 0.2 * bins[i] - 50, (n - i + 1) / n)
+    end
+    println(io, '&')
+end
+
+function write_curve(f, io::IO, from::Float64, to::Float64)
+    x = from
+    while x <= to
+        @printf(io, "%f\t%g\n", x, f(x))
+        x += 0.1
+    end
+    println(io, '&')
+end
+
+"Write the E-values of the best scores."
+function write_evalues(evalue, io::IO, name, sorted::Vector{Float64})
+    println(io, "# ", name)
+    for i in 1:min(1000, length(sorted))
+        @printf(io, "%d %g\n", i, evalue(sorted[end - i + 1]))
+    end
+    println(io, '&')
 end
