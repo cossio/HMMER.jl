@@ -41,13 +41,11 @@ function align_traces(sequences::AbstractVector{Vector{UInt8}}, names, traces::V
         alen += used[k] + inserted[k + 1]
     end
 
-    rows = map(traces) do _
-        row = fill(UInt8('.'), alen)
-        for k in 1:M
-            used[k] && (row[column[k + 1]] = UInt8('-'))
-        end
-        row
+    blank = fill(UInt8('.'), alen)
+    for k in 1:M
+        used[k] && (blank[column[k + 1]] = UInt8('-'))
     end
+    rows = [copy(blank) for _ in traces]
     upper(x) = upperbyte(symbol(abc, x))
     lower(x) = lowerbyte(symbol(abc, x))
     unavailable = UInt8('~')

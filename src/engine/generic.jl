@@ -41,15 +41,29 @@ function SpecialScores(L::Integer; islocal::Bool=true, multihit::Bool=true)
     return SpecialScores(log(Float64(1f0 - move)), log(Float64(move)), e_loop, e_move, islocal)
 end
 
+"Scores of a model with those of consecutive nodes together, `[node, transition or residue + 1]`."
+struct NodeScores
+    M::Int
+    abc::Alphabet
+    tsc::Matrix{Float32}
+    msc::Matrix{Float32}
+end
+NodeScores(lo::LogOdds) = NodeScores(lo.M, lo.abc, permutedims(lo.tsc), permutedims(lo.msc))
+
 generic_forward(lo::LogOdds, dsq, xsc::SpecialScores) =
-    fill_matrix!(fast_logsum, GenericMatrix(lo.M, length(dsq)), lo, dsq, xsc)
+    fill_matrix!(fast_logsum, GenericMatrix(lo.M, length(dsq)), NodeScores(lo), dsq, xsc)
+
+"Without the special cases of `max`, which make it slower."
+fast_max(a::Float32, b::Float32) = ifelse(a > b, a, b)
 
 """
 Fill the matrix of the Forward algorithm, if `plus` is a sum of probabilities, or of the Viterbi
-algorithm, if it is `max`.
+algorithm, if it is `fast_max`.
 """
-function fill_matrix!(plus::F, f::GenericMatrix, lo::LogOdds, dsq, xsc::SpecialScores) where {F}
-    M, L, t = lo.M, length(dsq), lo.tsc
+function fill_matrix!(plus::F, f::GenericMatrix, scores::NodeScores, dsq, xsc::SpecialScores) where {F}
+    M, L = scores.M, length(dsq)
+    column(s) = view(scores.tsc, :, s + 1)
+    bm, mm, im, dm, md, dd, mi, ii = map(column, (T_BM, T_MM, T_IM, T_DM, T_MD, T_DD, T_MI, T_II))
     loop, move = xsc.loop, xsc.move
     exit = xsc.islocal ? 0f0 : -Inf32
     f.x[X_N, 1] = 0f0
@@ -58,21 +72,23 @@ function fill_matrix!(plus::F, f::GenericMatrix, lo::LogOdds, dsq, xsc::SpecialS
     @inbounds for i in 1:L
         x = dsq[i]
         r, c = i, i + 1 # previous and current column
-        isc = insertable(lo.abc, x)
-        xE = -Inf32
+        isc = insertable(scores.abc, x)
         xB = f.x[X_B, r]
-        for k in 1:M
-            f.M[k + 1, c] = plus(
-                plus(f.M[k, r] + t[T_MM + 1, k], f.I[k, r] + t[T_IM + 1, k]),
-                plus(xB + t[T_BM + 1, k], f.D[k, r] + t[T_DM + 1, k]),
-            ) + lo.msc[x + 1, k]
-            f.D[k + 1, c] = plus(f.M[k, c] + t[T_MD + 1, k], f.D[k, c] + t[T_DD + 1, k])
-            if k < M
-                f.I[k + 1, c] = plus(f.M[k + 1, r] + t[T_MI + 1, k + 1], f.I[k + 1, r] + t[T_II + 1, k + 1]) + isc
-                xE = plus(plus(f.M[k + 1, c] + exit, f.D[k + 1, c] + exit), xE)
-            end
+        msc = view(scores.msc, :, x + 1)
+        m0, i0, d0 = view(f.M, :, r), view(f.I, :, r), view(f.D, :, r)
+        m, ins, d = view(f.M, :, c), view(f.I, :, c), view(f.D, :, c)
+        @simd ivdep for k in 1:M
+            m[k + 1] = plus(plus(m0[k] + mm[k], i0[k] + im[k]), plus(xB + bm[k], d0[k] + dm[k])) + msc[k]
         end
-        xE = plus(plus(f.M[M + 1, c], f.D[M + 1, c]), xE)
+        @simd ivdep for k in 2:M
+            ins[k] = plus(m0[k] + mi[k], i0[k] + ii[k]) + isc
+        end
+        xE, mk, dk = -Inf32, m[1], d[1]
+        for k in 1:M
+            dk = d[k + 1] = plus(mk + md[k], dk + dd[k])
+            mk = m[k + 1]
+            xE = k < M ? plus(plus(mk + exit, dk + exit), xE) : plus(plus(mk, dk), xE)
+        end
         f.x[X_E, c] = xE
         f.x[X_J, c] = plus(f.x[X_J, r] + loop, xE + xsc.e_loop)
         f.x[X_C, c] = plus(f.x[X_C, r] + loop, xE + xsc.e_move)

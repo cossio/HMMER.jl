@@ -3,12 +3,23 @@
 "Write a score, or `*` for a probability of zero. `null` is the probability it is relative to."
 function write_hmmer2_score(io::IO, p::Real, null::Real=1)
     p, null = Float32(p), Float32(null)
-    score = p == 0 ? "*" : null == 1 && p == 1 ? "0" : string(floor(Int, 0.5 + 1442.695 * log(Float64(p / null))))
-    print(io, ' ', lpad(score, 6))
+    p == 0 && return write(io, "      *")
+    score = null == 1 && p == 1 ? 0 : floor(Int, 0.5 + 1442.695 * log(Float64(p / null)))
+    digits = abs(score)
+    width = ndigits(digits) + (score < 0)
+    foreach(_ -> write(io, UInt8(' ')), 1:max(1, 7 - width))
+    score < 0 && write(io, UInt8('-'))
+    unit = 10^(ndigits(digits) - 1)
+    while unit > 0
+        digit, digits = divrem(digits, unit)
+        write(io, UInt8('0') + digit % UInt8)
+        unit ÷= 10
+    end
     return nothing
 end
 
-function write_hmmer2(io::IO, hmm::ProfileHMM)
+function write_hmmer2(file::IO, hmm::ProfileHMM)
+    io = IOBuffer()
     abc, M, t = hmm.abc, hmm.M, hmm.transitions
     K = abc.K
     f = Background(abc).f
@@ -47,17 +58,24 @@ function write_hmmer2(io::IO, hmm::ProfileHMM)
     for k in 1:M
         last = k == M
         print(io, ' ', lpad(k, 5), ' ')
-        foreach(x -> score(hmm.match[x, k + 1], f[x]), 1:K)
+        for x in 1:K
+            write_hmmer2_score(io, hmm.match[x, k + 1], f[x])
+        end
         isnothing(hmm.map) || print(io, ' ', lpad(hmm.map[k], 5))
         print(io, "\n     ", isnothing(hmm.rf) ? '-' : Char(hmm.rf[k]), ' ')
-        foreach(x -> score(last ? 0 : hmm.insert[x, k + 1], f[x]), 1:K)
+        for x in 1:K
+            write_hmmer2_score(io, last ? 0f0 : hmm.insert[x, k + 1], f[x])
+        end
         print(io, "\n     ", isnothing(hmm.cs) ? '-' : Char(hmm.cs[k]), ' ')
-        foreach(row -> score(last ? 0 : t[row, k + 1]), 1:7)
+        for row in 1:7
+            write_hmmer2_score(io, last ? 0f0 : t[row, k + 1])
+        end
         score(k == 1 ? t[MM, 1] : 0)
         score(last ? 1 : 0)
         println(io)
     end
     println(io, "//")
+    write(file, take!(io))
     return nothing
 end
 

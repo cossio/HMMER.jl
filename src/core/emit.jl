@@ -8,8 +8,8 @@ function choose(rng::EaselRNG, p::AbstractVector{Float32})
         norm += x
     end
     total = 0.0
-    for (i, x) in enumerate(p)
-        total += x
+    @inbounds for i in eachindex(p)
+        total += p[i]
         roll < total / norm && return i
     end
     return fail("can't sample from probabilities that add up to ", norm)
@@ -20,13 +20,14 @@ function next_state(rng::EaselRNG, hmm::ProfileHMM, st::UInt8, k::Int)
     t = view(hmm.transitions, :, k + 1)
     st == State.I && return choose(rng, view(t, IM:II)) == 1 ? State.M : State.I
     st == State.D && return choose(rng, view(t, DM:DD)) == 1 ? State.M : State.D
-    return (State.M, State.I, State.D)[choose(rng, view(t, MM:MD))]
+    x = choose(rng, view(t, MM:MD))
+    return x == 1 ? State.M : x == 2 ? State.I : State.D
 end
 
-"Sample a path through the whole model. Returns the residues and the trace."
-function emit_core(rng::EaselRNG, hmm::ProfileHMM)
-    dsq = UInt8[]
-    tr = append_state!(Trace(), State.B, 0, 0)
+"Sample a path through the whole model. Returns the residues, and adds the path to `tr`, if given."
+function emit_core(rng::EaselRNG, hmm::ProfileHMM, tr::Union{Trace,Nothing}=nothing)
+    dsq = sizehint!(UInt8[], hmm.M)
+    isnothing(tr) || append_state!(tr, State.B, 0, 0)
     st, k = State.B, 0
     while true
         st = next_state(rng, hmm, st, k)
@@ -34,10 +35,10 @@ function emit_core(rng::EaselRNG, hmm::ProfileHMM)
         k > hmm.M && break
         st == State.M && push!(dsq, choose(rng, view(hmm.match, :, k + 1)) - 1)
         st == State.I && push!(dsq, choose(rng, view(hmm.insert, :, k + 1)) - 1)
-        append_state!(tr, st, k, length(dsq))
+        isnothing(tr) || append_state!(tr, st, k, length(dsq))
     end
-    append_state!(tr, State.E, 0, 0)
-    return dsq, tr
+    isnothing(tr) || append_state!(tr, State.E, 0, 0)
+    return dsq
 end
 
 "How a search profile is aligned to sequences."
@@ -106,9 +107,12 @@ or `:uniglocal`, and `L` is the length of sequence for which the profile is conf
 `seed` makes the result reproducible; 0 picks an arbitrary one.
 """
 emit(hmm::ProfileHMM, n::Integer=1; seed::Integer=0, kws...) = emit(KnuthRNG(seed), hmm, n; kws...)
-function emit(rng::EaselRNG, hmm::ProfileHMM, n::Integer; profile::Bool=false, mode::Symbol=:local, L::Integer=400)
-    sample = profile ? profile_emitter(hmm, mode, L) : rng -> first(emit_core(rng, hmm))
-    return [Sequence(sample_name(hmm, i), sample(rng), hmm.abc) for i in 1:n]
+emit(rng::EaselRNG, hmm::ProfileHMM, n::Integer; kws...) = collect(Sequence, emitted(rng, hmm, n; kws...))
+
+"The sequences of [`emit`](@ref), sampled one by one."
+function emitted(rng::EaselRNG, hmm::ProfileHMM, n::Integer; profile::Bool=false, mode::Symbol=:local, L::Integer=400)
+    sample = profile ? profile_emitter(hmm, mode, L) : rng -> emit_core(rng, hmm)
+    return (Sequence(sample_name(hmm, i), sample(rng), hmm.abc) for i in 1:n)
 end
 
 """
@@ -118,9 +122,10 @@ Sample `n` sequences from a profile HMM, aligned to it. See also [`emit`](@ref).
 """
 emit_alignment(hmm::ProfileHMM, n::Integer; seed::Integer=0) = emit_alignment(KnuthRNG(seed), hmm, n)
 function emit_alignment(rng::EaselRNG, hmm::ProfileHMM, n::Integer)
-    samples = [emit_core(rng, hmm) for _ in 1:n]
+    traces = [sizehint!(Trace(), hmm.M + 2) for _ in 1:n]
+    sequences = [emit_core(rng, hmm, tr) for tr in traces]
     names = [sample_name(hmm, i) for i in 1:n]
-    msa = align_traces(first.(samples), names, last.(samples), hmm.M, hmm.abc; all_consensus=true)
+    msa = align_traces(sequences, names, traces, hmm.M, hmm.abc; all_consensus=true)
     return annotate_mask!(msa, hmm)
 end
 

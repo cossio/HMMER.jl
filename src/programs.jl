@@ -407,7 +407,7 @@ function hmmemit(
                 c && map!(upperbyte, sq.residues, sq.residues)
                 write_fasta(io, sq)
             else
-                foreach(sq -> write_fasta(io, sq), emit(rng, hmm, n; profile=p, mode, L=something(L, 400)))
+                write_buffered(write_fasta, io, emitted(rng, hmm, n; profile=p, mode, L=something(L, 400)))
             end
         end
     end

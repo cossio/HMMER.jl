@@ -4,9 +4,10 @@ const LOGSUM_TABLE = Float32[log(1.0 + exp(-i / 1000.0)) for i in 0:15999]
 
 "`log(exp(a) + exp(b))`, from HMMER's lookup table."
 function fast_logsum(a::Float32, b::Float32)
-    hi, lo = max(a, b), min(a, b)
-    (lo == -Inf32 || hi - lo >= 15.7f0) && return hi
-    return hi + LOGSUM_TABLE[unsafe_trunc(Int, (hi - lo) * 1000f0) + 1]
+    hi, lo = a > b ? (a, b) : (b, a)
+    # not true either if both are -Inf, as the difference is NaN
+    hi - lo < 15.7f0 || return hi
+    return hi + @inbounds LOGSUM_TABLE[unsafe_trunc(Int, (hi - lo) * 1000f0) + 1]
 end
 
 "Thresholds of a search. E-values are for `Z` targets, or as many as there are if `nothing`."

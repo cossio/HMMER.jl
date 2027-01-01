@@ -16,6 +16,7 @@ struct Trace
 end
 Trace() = Trace(UInt8[], Int32[], Int32[], Float32[])
 Base.length(tr::Trace) = length(tr.st)
+Base.sizehint!(tr::Trace, n::Integer) = (foreach(x -> sizehint!(x, n), (tr.st, tr.k, tr.i, tr.pp)); tr)
 Base.empty!(tr::Trace) = (foreach(empty!, (tr.st, tr.k, tr.i, tr.pp)); tr)
 
 function append_state!(tr::Trace, st::UInt8, k::Integer, i::Integer, pp::Float32=0f0)

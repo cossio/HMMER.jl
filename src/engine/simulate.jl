@@ -92,14 +92,24 @@ function simulate_scores(rng::EaselRNG, hmm::ProfileHMM, bg::Background, options
     return scores, alignment_lengths
 end
 
+"The same as `maximum`, for matrices without NaN, but faster."
+function highest(x::Matrix{Float32})
+    m = -Inf32
+    @inbounds @simd for i in eachindex(x)
+        m = fast_max(m, x[i])
+    end
+    return m
+end
+
 "A function that scores a sequence, in nats, with the algorithms in log space."
 function exact_scorer(lo::LogOdds, options::SimulationOptions, xsc::SpecialScores)
     (; algorithm, nu) = options
+    nodes = NodeScores(lo)
     return function (_, matrix::GenericMatrix, dsq::Vector{UInt8})
         algorithm === :msv && return generic_msv_score(lo, dsq, nu)
-        algorithm === :viterbi && return generic_score(fill_matrix!(max, matrix, lo, dsq, xsc), xsc)
-        fill_matrix!(fast_logsum, matrix, lo, dsq, xsc)
-        return algorithm === :forward ? generic_score(matrix, xsc) : maximum(view(matrix.M, 2:(lo.M + 1), 2:(length(dsq) + 1)))
+        algorithm === :viterbi && return generic_score(fill_matrix!(fast_max, matrix, nodes, dsq, xsc), xsc)
+        fill_matrix!(fast_logsum, matrix, nodes, dsq, xsc)
+        return algorithm === :forward ? generic_score(matrix, xsc) : highest(matrix.M)
     end
 end
 
