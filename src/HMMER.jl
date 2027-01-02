@@ -9,16 +9,18 @@ public hmmbuild, hmmsearch, hmmpress, hmmscan, phmmer, jackhmmer, hmmfetch, hmma
 public hmmconvert, hmmstat, hmmlogo, hmmsim, alimask, esl_reformat
 public nhmmer, nhmmscan
 # profile HMMs
-public ProfileHMM, build, read_hmm, read_hmms, fetch_hmm, write_hmm, HMMReader
-public emit, emit_alignment, consensus, model_statistics, logo, simulate_scores
+public ProfileHMM, build, BuildResult, read_hmm, read_hmms, fetch_hmm, fetch_hmms, index_hmms, write_hmm, HMMReader
+public emit, emit_alignment, consensus, model_statistics, logo
+public simulate_scores, SimulatedScores, fit_scores, read_score_matrix
 # searches
 public search, search_iteratively, SearchRound, scan, SearchResult, Hit, Domain, Alignment
+public press, PressedDatabase
 public write_results, write_target_table, write_domain_table, write_pfam_table
 public search_dna, scan_dna, DNASearchResult, write_dfam_table, write_alignment_scores, alignment_scores
 # sequences and alignments
 public align, Sequence, MSA, Alphabet, AMINO, DNA, RNA, HMMERError
 public read_sequences, write_fasta, SequenceReader, read_msa, read_msas, write_msa, MSAReader
-public mask, match_columns
+public mask, match_columns, unaligned_sequences
 
 import Dates
 import Mmap
@@ -52,9 +54,9 @@ include("core/background.jl")
 include("core/trace.jl")
 include("core/cluster.jl")
 include("core/weights.jl")
+include("core/scorematrix.jl")
 include("core/build.jl")
 include("core/mask.jl")
-include("core/scorematrix.jl")
 include("core/tracealign.jl")
 
 include("engine/parallel.jl")

@@ -183,12 +183,15 @@ function reverse_complement!(out::Vector{UInt8}, dsq::AbstractVector{UInt8}, abc
 end
 
 """
-    search_dna(hmm, sequences; kws...)
+    search_dna(query, sequences; kws...)
 
-Search nucleic `sequences`, of any length, for matches to a nucleic profile HMM, as `nhmmer`
-does. Returns a [`DNASearchResult`](@ref): a vector of the [`Hit`](@ref)s, best first. With a
-vector of models, returns a vector of results, and `search_dna(f, hmms, sequences; kws...)`
-calls `f(result)` for each model in turn.
+Search nucleic `sequences`, of any length, for matches to a nucleic [`ProfileHMM`](@ref), as
+`nhmmer` does. Returns a [`DNASearchResult`](@ref): a vector of the [`Hit`](@ref)s, best first. With
+a vector of queries, returns a vector of results, and `search_dna(f, queries, sequences; kws...)`
+calls `f(result)` for each query in turn, where `queries` can be any iterator.
+
+A query can also be an [`MSA`](@ref) or a [`Sequence`](@ref), from which [`build`](@ref) makes a
+model: the field `query` of the result.
 
 `sequences` is a vector of [`Sequence`](@ref)s, or a file or `IO`.
 
@@ -207,25 +210,48 @@ The options are those of `nhmmer`:
 - `watson`, `crick`: search only the given strand of the sequences, or only the reverse one.
 - `w_length`: upper bound on the length of hits. With `w_beta`, it is such that the model emits
   longer sequences with this probability. By default it is taken from the model.
+- `popen=0.03125`, `pextend=0.75`, `mx="DNA1"`, `mxfile`: gap probabilities and score matrix for the
+  models of queries that are sequences, as in [`build`](@ref).
 - `seed=42`: seeds the sampling that separates overlapping hits; 0 picks an arbitrary seed.
 - `threads`: number of threads to use.
 """
-function search_dna(hmms::AbstractVector{ProfileHMM}, sequences; kws...)
+function search_dna(queries::AbstractVector, sequences; kws...)
     results = DNASearchResult[]
-    search_dna(r -> push!(results, r), hmms, sequences; kws...)
+    search_dna(r -> push!(results, r), queries, sequences; kws...)
     return results
 end
-search_dna(hmm::ProfileHMM, sequences; kws...) = only(search_dna([hmm], sequences; kws...))
+search_dna(query::Union{ProfileHMM, MSA, Sequence}, sequences; kws...) = only(search_dna([query], sequences; kws...))
 
-function search_dna(f, hmms, sequences; threads::Integer = Threads.nthreads(), kws...)
-    options = DNAOptions(; kws...)
+function search_dna(f, queries, sequences; threads::Integer = Threads.nthreads(), kws...)
+    scoring, others = take_options(kws, SCORE_SYSTEM_OPTIONS)
+    options = DNAOptions(; others...)
+    window = filter(!isnothing ∘ last, pairs((; options.w_beta, options.w_length)))
     targets = dna_targets(sequences)
-    for batch in Iterators.partition(hmms, 64)
-        prepared = [nucleic_model(hmm, options) for hmm in batch]
+    systems = Dict{Alphabet, ScoreSystem}()
+    for batch in Iterators.partition(queries, 64)
+        prepared = [nucleic_model(dna_query_model(query, systems, scoring, window), options) for query in batch]
         foreach(f, search_dna_batch(prepared, targets, options, max(1, Int(threads))))
     end
     return nothing
 end
+
+"""
+The model of a query. `systems` has the scores to make those of sequences, by alphabet, and they are
+added as they are needed, from the options `scoring`. `window` has the options about the length of hits.
+"""
+dna_query_model(hmm::ProfileHMM, systems, scoring, window) = hmm
+function dna_query_model(msa::MSA, systems, scoring, window)
+    abc = alignment_alphabet(msa)
+    check_nucleic(abc)
+    return build(msa; abc, window...)
+end
+function dna_query_model(sq::Sequence, systems, scoring, window)
+    abc = something(sq.abc, DNA)
+    check_nucleic(abc)
+    system = get!(() -> ScoreSystem(abc; popen = DNA_GAP_OPEN, pextend = DNA_GAP_EXTEND, scoring...), systems, abc)
+    return build(sq, system)
+end
+check_nucleic(abc::Alphabet) = isnucleic(abc) || fail("Invalid alphabet type in query for nhmmer. Expect DNA or RNA.")
 
 "Check that `hmm` can be used to search DNA, and set the maximum length of hits."
 function nucleic_model(hmm::ProfileHMM, options::DNAOptions)

@@ -51,8 +51,9 @@ Search a collection of models for those that match a sequence, as `hmmscan` does
 [`SearchResult`](@ref): a vector of the [`Hit`](@ref)s, best first. With a vector of sequences,
 the path of a file of sequences, or an `IO`, returns a vector of results.
 
-`hmms` is a vector of [`ProfileHMM`](@ref)s or the path of a file. A large file is best prepared
-with [`hmmpress`](@ref) once: then its models are not read whole, but only what is needed of each.
+`hmms` is a vector of [`ProfileHMM`](@ref)s, the path of a file, or a [`PressedDatabase`](@ref). Many
+models are best prepared once, with [`press`](@ref) or [`hmmpress`](@ref): then they are not read whole,
+but only what is needed of each.
 
 The options are those of [`search`](@ref). Targets are models here, so that `E` and `Z` are
 about the number of models.

@@ -1,5 +1,9 @@
 # The HMMER programs: functions that read files and write files. An input can also be a stream,
 # and `-` is the standard input.
+#
+# They are layers over the functions that work with Julia objects, which do all the computation: a
+# program translates its options, reads its input files, calls one of these functions, and writes
+# what it returns. Anything else that a program can do belongs in them.
 
 """
 Call `f(files, paths)` with temporary files open for writing, and return their paths. All of these are
@@ -174,10 +178,10 @@ function finish_reports(files, program, query, target, options...)
 end
 
 """
-The options to build models, from keyword arguments named like the flags of the programs. Flags
-that are not given are `false` or `nothing`.
+The keyword arguments of [`build`](@ref) for options named like the flags of the programs. Flags that
+are not given are `false` or `nothing`, and left out of the result.
 """
-function build_options(;
+function build_keywords(;
         fast::Bool = false, hand::Bool = false, symfrac = nothing, fragthresh = nothing,
         wpb::Bool = false, wgsc::Bool = false, wblosum::Bool = false, wnone::Bool = false, wid = nothing,
         eent::Bool = false, eclust::Bool = false, enone::Bool = false, eset = nothing, ere = nothing, esigma = nothing, eid = nothing,
@@ -190,15 +194,17 @@ function build_options(;
     requires(!hand || isnothing(symfrac), "`symfrac`", :fast)
     requires(wblosum || isnothing(wid), "`wid`", :wblosum)
     requires(eclust || isnothing(eid), "`eid`", :eclust)
-    given = filter(!isnothing ∘ last, pairs((; symfrac, fragthresh, wid, ere, esigma, eid, values...)))
-    return BuildOptions(;
-        columns = hand ? :hand : :fast,
-        weights = wgsc ? :gsc : wblosum ? :blosum : wnone ? :none : :pb,
-        neff = eclust ? :clusters : enone ? :none : something(eset, :entropy),
-        prior = pnone ? :none : plaplace ? :laplace : :dirichlet,
-        given...,
+    return given_options(;
+        columns = hand ? :hand : nothing,
+        weights = wgsc ? :gsc : wblosum ? :blosum : wnone ? :none : nothing,
+        neff = eclust ? :clusters : enone ? :none : eset,
+        prior = pnone ? :none : plaplace ? :laplace : nothing,
+        symfrac, fragthresh, wid, ere, esigma, eid, values...,
     )
 end
+
+"The options that are not `nothing`."
+given_options(; options...) = NamedTuple(name => value for (name, value) in options if !isnothing(value))
 
 "The alphabet asserted by flags, or `nothing`."
 function asserted_alphabet(amino::Bool, dna::Bool, rna::Bool)
@@ -316,7 +322,8 @@ function hmmbuild(
         singlemx::Bool = false, mx = nothing, mxfile = nothing, flags...
     )
     started = time()
-    options = build_options(; flags...)
+    keywords = build_keywords(; flags...)
+    options = BuildOptions(; keywords...)
     exclusive(; mx, mxfile)
     abc = something(asserted_alphabet(amino, dna, rna), :guess)
     msas = MSAReader(msafile; format = informat, abc)
@@ -339,24 +346,15 @@ function hmmbuild(
         write_build_header(io, msas.abc)
         count = 0
         bg = Background(msas.abc)
-        system = nothing
-        if singlemx
-            popen = something(options.popen, isnucleic(msas.abc) ? 0.03125 : 0.02)
-            pextend = something(options.pextend, isnucleic(msas.abc) ? 0.75 : 0.4)
-            system = ScoreSystem(msas.abc; popen, pextend, mx, mxfile)
-            options = build_options(; flags..., popen, pextend)
+        named = Iterators.map(enumerate(msas)) do (i, msa)
+            msa.name = build_name(msa, n, msafile, i, i == 1 && isempty(msas))
+            return msa
         end
-        for batch in Iterators.partition(msas, 4 * threads)
-            names = [build_name(msa, n, msafile, count + i, length(batch)) for (i, msa) in enumerate(batch)]
-            built = parallel_map(collect(zip(batch, names)), threads) do (msa, name)
-                singlemx && nseq(msa) == 1 ? build_single(msa, name, system, options) : build_with_traces(msa, name, options)
-            end
-            for (msa, b) in zip(batch, built)
-                count += 1
-                write_build_row(io, count, msa, b, bg)
-                write_hmm(files.hmmout, b.hmm)
-                isempty(b.traces) || write_msa(files.O, processed_alignment(b), "stockholm")
-            end
+        build(named; threads, singlemx, mx, mxfile, keywords...) do result
+            count += 1
+            write_build_row(io, count, result, bg)
+            write_hmm(files.hmmout, result.hmm)
+            maybe(msa -> write_msa(files.O, msa, "stockholm"), MSA(result))
         end
         count == 0 && fail("Alignment input appears empty?")
         println(io)
@@ -364,20 +362,9 @@ function hmmbuild(
     end
 end
 
-"The model of an alignment that has only one sequence, from a score matrix."
-function build_single(msa::MSA, name, system::ScoreSystem, options::BuildOptions)
-    hmm = sequence_model(Sequence(msa, 1), system)
-    hmm.eff_nseq = 1
-    calibrate!(hmm, Background(hmm.abc); options.calibration...)
-    set_max_length!(hmm, options)
-    msa = copy_for_editing(msa)
-    msa.name = name
-    return BuildResult(hmm, msa, Trace[])
-end
-
-"Name for the model of alignment `idx` of a file, read in a batch of `nbatch`."
-function build_name(msa::MSA, n, msafile, idx::Int, nbatch::Int)
-    if idx > 1 || nbatch > 1
+"Name for the model of alignment `idx` of a file, and `single` if it has no others."
+function build_name(msa::MSA, n, msafile, idx::Int, single::Bool)
+    if !single
         isnothing(n) || fail("Oops. Wait. You can't use -n with an alignment database.")
         isnothing(msa.name) && fail("Oops. Wait. I need name annotation on each alignment in a multi MSA file; failed on #", idx)
     end
@@ -396,9 +383,8 @@ function write_build_header(io::IO, abc::Alphabet)
     )
 end
 
-function write_build_row(io::IO, idx::Int, msa::MSA, b::BuildResult, bg::Background)
-    hmm = b.hmm
-    @printf(io, "%-5d %s %5d %5d %5d ", idx, padright(b.msa.name, 20), nseq(msa), msa.alen, hmm.M)
+function write_build_row(io::IO, idx::Int, (; hmm, msa)::BuildResult, bg::Background)
+    @printf(io, "%-5d %s %5d %5d %5d ", idx, padright(msa.name, 20), nseq(msa), msa.alen, hmm.M)
     isnucleic(hmm.abc) && @printf(io, "%5d ", hmm.max_length)
     return @printf(io, "%8.2f %6.3f %s\n", hmm.eff_nseq, mean_match_relative_entropy(hmm, bg), something(msa.desc, ""))
 end
@@ -431,7 +417,7 @@ To get the hits as Julia objects, see [`search`](@ref).
 """
 function hmmsearch(hmmfile, seqdb; cpu = nothing, tformat = nothing, acc::Bool = false, noali::Bool = false, notextw::Bool = false, textw = nothing, options...)
     text = text_options(; acc, noali, notextw, textw)
-    search_options = SearchOptions(; options...)
+    SearchOptions(; options...) # throws if they are not valid
     check_standard_input(hmmfile, seqdb)
     hmms = HMMReader(hmmfile)
     if seqdb == "-"
@@ -458,7 +444,7 @@ function hmmsearch(hmmfile, seqdb; cpu = nothing, tformat = nothing, acc::Bool =
         write_search_settings(io, "sequence", text, options)
         write_settings(io, 35, ("targ <seqfile> format asserted" => tformat, "number of worker threads" => cpu))
         print(io, RULE, "\n\n")
-        write_reports(f -> search(f, hmms, database, search_options, thread_count(cpu)), files, paths, text)
+        write_reports(f -> search(f, hmms, database; threads = thread_count(cpu), options...), files, paths, text)
         finish_reports(files, "hmmsearch", query, target, paths, (; acc, noali, notextw, textw), options, (; tformat, cpu))
     end
 end
@@ -477,6 +463,8 @@ report `o`:
 The names of the models must be different. Keyword arguments mirror the command-line options of
 the `hmmpress` program:
 - `f`: if `true`, replace the files if they exist; otherwise that is an error
+
+To prepare models that are Julia objects, see [`press`](@ref).
 """
 function hmmpress(hmmfile; f::Bool = false)
     hmmfile == "-" && fail("Can't use - for <hmmfile> argument: can't index standard input")
@@ -522,7 +510,7 @@ To get the hits as Julia objects, see [`scan`](@ref).
 """
 function hmmscan(hmmdb, seqfile; cpu = nothing, qformat = nothing, acc::Bool = false, noali::Bool = false, notextw::Bool = false, textw = nothing, options...)
     text = text_options(; acc, noali, notextw, textw)
-    search_options = SearchOptions(; options...)
+    SearchOptions(; options...) # throws if they are not valid
     hmmdb == "-" && fail("hmmscan cannot read <hmm database> from stdin stream, because it must have hmmpress'ed auxfiles")
     isfile(hmmdb) || fail("HMM file ", hmmdb, " not found")
     db = PressedDatabase(hmmdb)
@@ -550,7 +538,7 @@ function hmmscan(hmmdb, seqfile; cpu = nothing, qformat = nothing, acc::Bool = f
             )
         )
         print(io, RULE, "\n\n")
-        write_reports(f -> scan(f, sequences, db, search_options, thread_count(cpu)), files, paths, text)
+        write_reports(f -> scan(f, sequences, db; threads = thread_count(cpu), options...), files, paths, text)
         finish_reports(files, "hmmscan", query, hmmdb, paths, (; acc, noali, notextw, textw), options, (; qformat, cpu))
     end
 end
@@ -574,7 +562,7 @@ With `index=true`, make an index that lets later calls find models quickly. It i
 index, from here or from [`hmmpress`](@ref), all the keys must be in `hmmfile`, and models are
 written in the order of the keys. An index older than `hmmfile` is ignored.
 
-To get a model as a Julia object, see [`fetch_hmm`](@ref).
+To get models as Julia objects, see [`fetch_hmm`](@ref) and [`fetch_hmms`](@ref).
 """
 function hmmfetch(hmmfile, key = nothing; f::Bool = false, O::Bool = false, index::Bool = false)
     exclusive(; f, O, index)
@@ -636,7 +624,8 @@ function hmmalign(
     hmm = read_hmm(hmmfile)
     isnothing(abc) || hmm.abc === abc ||
         fail("HMM in ", input_name(hmmfile), " is not in the expected ", alphabet_name(abc), " alphabet")
-    msa = align(hmm, seqfile; format = informat, mapali, trim)
+    sequences = read_sequences(seqfile; format = informat, hmm.abc)
+    msa = align(hmm, sequences; mapali = maybe(file -> read_msa(file; hmm.abc), mapali), trim)
     return with_output_files((files, _) -> write_msa(files.o, msa, format), :o)
 end
 
@@ -847,7 +836,8 @@ function alimask(
     length(given) == 1 ||
         throw(ArgumentError("give one of `modelrange`, `alirange`, `model2ali` and `ali2model`"))
     ranges = parse_ranges(only(values(given)))
-    options = build_options(; fast, hand, symfrac, fragthresh, wpb, wgsc, wblosum, wnone, wid, seed)
+    options = build_keywords(; fast, hand, symfrac, fragthresh, wpb, wgsc, wblosum, wnone, wid, seed)
+    settings = build_settings(BuildOptions(; options...), nothing)
     format = known_format(MSA_FORMATS, something(outformat, "stockholm"), "output MSA file")
     abc = asserted_alphabet(amino, dna, rna)
     msafile == "-" && isnothing(informat) && fail("Must specify informat to read the alignment from stdin ('-')")
@@ -870,15 +860,15 @@ function alimask(
             io, 36, (
                 "output directed to file" => paths.o,
                 "input alignment is asserted as" => asserted_name(abc),
-                build_settings(options, nothing)...,
+                settings...,
             )
         )
         print(io, RULE, "\n\n")
         if masks
-            write_msa(files.postmsafile, mask!(msa, ranges, isnothing(modelrange) ? nothing : options, appendmask), format)
+            write_msa(files.postmsafile, mask(msa, ranges; model = !isnothing(modelrange), append = appendmask, options...), format)
         else
             isnothing(ali2model) || check_ranges(ranges, msa.alen, "alignment length")
-            columns = match_columns!(msa, options)
+            columns = match_columns(msa; options...)
             isnothing(ali2model) && check_ranges(ranges, length(columns), "computed model length")
             isnothing(ali2model) ? write_model2ali(io, ranges, columns) : write_ali2model(io, ranges, columns)
         end
@@ -963,38 +953,27 @@ function hmmsim(
     requires(msv || isnothing(nu), "`nu`", :msv)
     a && exclusive(; a, fwd, hyb, msv, fast)
     check_option(N >= 10, :N, "at least 10")
-    options = SimulationOptions(;
-        n = N, L, fast, algorithm = fwd ? :forward : hyb ? :hybrid : msv ? :msv : :viterbi,
+    options = (;
+        n = N, L, fast, lengths = a, seed, EmL, EmN, EvL, EvN, EfL, EfN, Eft, algorithm = fwd ? :forward : hyb ? :hybrid : msv ? :msv : :viterbi,
         mode = sw ? :unilocal : ls ? :glocal : s ? :uniglocal : :local, nu = something(nu, 2.0),
         length_model = !x_no_lengthmodel, background = bgflat ? :uniform : bgcomp ? :composition : :standard,
     )
     masses = tail_masses(tmin, tmax, tpoints, tlinear)
-    rng = MersenneRNG(seed)
     return with_output_files(:o, :efile, :ffile, :pfile, :xfile, (a ? (:afile,) : ())...) do files, _
         for hmm in HMMReader(hmmfile)
-            seed!(rng, seed) # so that the results for a model don't depend on others
-            bg = simulation_background(hmm, options)
-            lambda = calibrated_lambda(hmm, bg)
-            location = if hyb
-                0.0
-            else
-                p = SearchProfile(hmm, bg)
-                fwd ? calibrate_forward(rng, p, copy(bg), EfL, EfN, lambda, Eft) :
-                    msv ? calibrate_msv(rng, p, copy(bg), EmL, EmN, lambda) :
-                    calibrate_viterbi(rng, p, copy(bg), EvL, EvN, lambda)
-            end
-            scores, lengths = simulate_scores(rng, hmm, bg, options, Threads.nthreads(); lengths = a)
+            scores = simulate_scores(hmm; options...)
             all(isfinite, scores) || fail("some sequences have no alignment to model ", hmm.name)
+            # the Hybrid algorithm has no estimate of its location
+            location, lambda = something(scores.location, 0.0), scores.slope
             if !fwd
-                # the hybrid algorithm has no estimate of its location
                 surv = hyb ? exp_surv : gumbel_surv
                 passing = count(x -> surv(x, location, lambda) <= pthresh, scores)
                 @printf(files.ffile, "%s\t%d\t%.4f\n", hmm.name, passing, passing / N)
             end
-            a && foreach((len, x) -> @printf(files.afile, "%d  %.3f\n", len, x), lengths, scores)
+            a && foreach((len, x) -> @printf(files.afile, "%d  %.3f\n", len, x), scores.lengths, scores)
             v && foreach(x -> @printf(files.o, "%.3f\n", x), scores)
-            write(files.xfile, scores)
-            (fwd ? write_tail_fits : write_gumbel_fits)(files.o, files.pfile, files.efile, hmm.name, scores, location, lambda, fwd ? masses : lengths)
+            write(files.xfile, scores.scores)
+            fwd ? write_tail_fits(files.o, files.pfile, files.efile, scores, masses) : write_gumbel_fits(files.o, files.pfile, files.efile, scores)
         end
         write_times(files.o, time() - started)
     end
@@ -1025,15 +1004,17 @@ end
 const HMMSIM_LOG2 = 0.693147
 
 "Fit a Gumbel distribution to the scores, and write the results."
-function write_gumbel_fits(io::IO, pfile::IO, efile::IO, name, scores, pmu, plambda, lengths)
+function write_gumbel_fits(io::IO, pfile::IO, efile::IO, scores::SimulatedScores)
+    pmu, plambda = something(scores.location, 0.0), scores.slope
+    (; lengths, hmm) = scores
     n = length(scores)
     sorted = sort(scores)
     tenth = sorted[end - 9]
     evalue(mu, lambda) = n * gumbel_surv(tenth, mu, lambda)
-    mu, lambda = gumbel_fit(scores)
-    fixed = gumbel_fit_mu(scores, HMMSIM_LOG2)
-    corrected = gumbel_fit_mu(scores, plambda)
-    print(io, padright(name, 20), ' ')
+    mu, lambda = fit_scores(scores)
+    fixed = fit_scores(scores; slope = HMMSIM_LOG2).location
+    corrected = fit_scores(scores; slope = plambda).location
+    print(io, padright(hmm.name, 20), ' ')
     for x in (
             1.0, mu, lambda, evalue(mu, lambda), fixed, evalue(fixed, HMMSIM_LOG2),
             corrected, evalue(corrected, plambda), pmu, plambda, evalue(pmu, plambda),
@@ -1049,21 +1030,20 @@ function write_gumbel_fits(io::IO, pfile::IO, efile::IO, name, scores, pmu, plam
     for (m, l) in ((mu, lambda), (fixed, HMMSIM_LOG2))
         write_curve(x -> gumbel_surv(x, m, l), pfile, first(sorted) - 5, last(sorted) + 5)
     end
-    return write_evalues(x -> n * gumbel_surv(x, pmu, plambda), efile, name, sorted)
+    return write_evalues(x -> n * gumbel_surv(x, pmu, plambda), efile, hmm.name, sorted)
 end
 
 "Fit exponential distributions to fractions `masses` of the best scores, and write the results."
-function write_tail_fits(io::IO, pfile::IO, efile::IO, name, scores, ptau, plambda, masses)
+function write_tail_fits(io::IO, pfile::IO, efile::IO, scores::SimulatedScores, masses)
+    ptau, plambda = scores.location, scores.slope
+    (; hmm) = scores
     n = length(scores)
     sorted = sort(scores)
     tenth = sorted[end - 9]
     mu = lambda = 0.0
     for mass in masses
-        tail = view(sorted, (n - trunc(Int, n * mass) + 1):n)
-        isempty(tail) && fail("there are no scores to fit in a fraction ", mass, " of ", n)
-        mu = first(tail)
-        lambda = 1 / (sum(x -> x - mu, tail) / length(tail))
-        print(io, padright(name, 20), ' ')
+        mu, lambda = fit_scores(scores; tail = mass)
+        print(io, padright(hmm.name, 20), ' ')
         for x in (
                 mass, mu, lambda, n * mass * exp_surv(tenth, mu, lambda), mu, n * mass * exp_surv(tenth, mu, HMMSIM_LOG2),
                 ptau, plambda, n * exp_surv(tenth, ptau, plambda),
@@ -1076,7 +1056,7 @@ function write_tail_fits(io::IO, pfile::IO, efile::IO, name, scores, ptau, plamb
     for l in (lambda, HMMSIM_LOG2)
         write_curve(x -> exp_surv(x, mu, l), pfile, mu, last(sorted) + 5)
     end
-    return write_evalues(x -> n * exp_surv(x, ptau, plambda), efile, name, sorted)
+    return write_evalues(x -> n * exp_surv(x, ptau, plambda), efile, hmm.name, sorted)
 end
 
 "Write the fraction of scores above each multiple of 0.2."

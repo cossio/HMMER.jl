@@ -42,10 +42,14 @@ esl_reformat
 ```@docs
 ProfileHMM
 build
+BuildResult
+read_score_matrix
 read_hmm
 read_hmms
-fetch_hmm
 HMMReader
+fetch_hmm
+fetch_hmms
+index_hmms
 write_hmm
 emit
 emit_alignment
@@ -53,6 +57,8 @@ consensus
 model_statistics
 logo
 simulate_scores
+SimulatedScores
+fit_scores
 ```
 
 ## Searches
@@ -62,6 +68,8 @@ search
 search_iteratively
 SearchRound
 scan
+press
+PressedDatabase
 SearchResult
 Hit
 Domain
@@ -99,6 +107,7 @@ MSAReader
 write_msa
 mask
 match_columns
+unaligned_sequences
 ```
 
 ## Errors

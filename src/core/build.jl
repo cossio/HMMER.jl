@@ -55,7 +55,7 @@ function BuildOptions(;
     end
     check_option(0 < Eft < 1, :Eft, "between 0 and 1")
     return BuildOptions(
-        columns, symfrac, Float32(fragthresh), weights, wid, neff, ere, esigma, eid, prior, popen, pextend,
+        columns, symfrac, Float32(fragthresh), weights, wid, neff isa Symbol ? neff : Float64(neff), ere, esigma, eid, prior, popen, pextend,
         maxinsertlen, w_beta, w_length, (; seed, EmL, EmN, EvL, EvN, EfL, EfN, Eft),
     )
 end
@@ -149,11 +149,24 @@ function effective_sequence_number(hmm::ProfileHMM, bg::Background, prior, optio
     return excess(Float64(hmm.nseq)) > 0 ? bisect(excess, 0.0, Float64(hmm.nseq), 0.01) : Float64(hmm.nseq)
 end
 
+"""
+    BuildResult
+
+A profile HMM and where it comes from: what [`build`](@ref)`(f, msas)` passes to `f`. It has these fields:
+- `hmm`: the [`ProfileHMM`](@ref)
+- `msa`: the [`MSA`](@ref) that it was built from as the model sees it, with the relative weights
+  of the sequences, the terminal gaps of fragments as missing data, and masked residues as unknown
+
+`MSA(result)` is the same alignment with the match states of the model marked in `rf`, and insertions
+in lower case, as `hmmbuild -O` saves it. It is `nothing` if the model was made from a score matrix.
+"""
 struct BuildResult
     hmm::ProfileHMM
-    msa::MSA                    # with fragments marked and residues masked
-    traces::Vector{Trace}
+    msa::MSA
+    traces::Vector{Trace}       # none if the model was made from a score matrix
 end
+Base.show(io::IO, r::BuildResult) = print(io, "BuildResult(", r.hmm, ", from ", r.msa, ")")
+MSA(r::BuildResult) = isempty(r.traces) ? nothing : processed_alignment(r)
 
 "Set the relative weights of the sequences."
 function relative_weights!(msa::MSA, options::BuildOptions)
@@ -212,12 +225,15 @@ function set_max_length!(hmm::ProfileHMM, options::BuildOptions)
     return hmm
 end
 
-function build_with_traces(input::MSA, name, options::BuildOptions)
-    nseq(input) >= 1 || fail("the alignment has no sequences")
-    abc = guess_alphabet(input)
-    isnothing(abc) && fail("couldn't guess the alphabet of the alignment")
+"The alphabet of an alignment: `abc`, if it is given, or the one of its residues."
+function alignment_alphabet(msa::MSA, abc::Union{Alphabet, Nothing} = nothing)
+    nseq(msa) >= 1 || fail("the alignment has no sequences")
+    return @something abc guess_alphabet(msa) fail("couldn't guess the alphabet of the alignment")
+end
+
+"Build a model from an alignment. Keeps its annotated alignment too."
+function build_with_traces(input::MSA, options::BuildOptions, abc::Alphabet = alignment_alphabet(input))
     msa = digitize!(copy_for_editing(input), abc)
-    isnothing(name) || (msa.name = String(name))
     isnothing(msa.name) && fail("unable to name the HMM: the alignment has no name")
     check_missing_data(msa)
     chksum = checksum(msa)
@@ -298,10 +314,34 @@ function c_time(t::DateTime = now())
     )
 end
 
+"The model of an alignment that has only one sequence, from a score matrix."
+function build_single(input::MSA, options::BuildOptions, abc::Alphabet, system::ScoreSystem)
+    msa = digitize!(copy_for_editing(input), abc)
+    isnothing(msa.name) && (msa.name = first(msa.names))
+    hmm = sequence_model(Sequence(msa, 1), system)
+    hmm.eff_nseq = 1
+    calibrate!(hmm, Background(hmm.abc); options.calibration...)
+    set_max_length!(hmm, options)
+    return BuildResult(hmm, msa, Trace[])
+end
+
+"""
+The options to build models of alphabet `abc` and, with `singlemx`, the scores for alignments of a
+single sequence. Then the probabilities of gaps are fixed for all alignments, as in HMMER.
+"""
+function build_recipe(abc::Alphabet; singlemx::Bool = false, mx = nothing, mxfile = nothing, popen = nothing, pextend = nothing, options...)
+    exclusive(; mx, mxfile)
+    singlemx || return BuildOptions(; popen, pextend, options...), nothing
+    popen = something(popen, isnucleic(abc) ? DNA_GAP_OPEN : 0.02)
+    pextend = something(pextend, isnucleic(abc) ? DNA_GAP_EXTEND : 0.4)
+    return BuildOptions(; popen, pextend, options...), ScoreSystem(abc; popen, pextend, mx, mxfile)
+end
+
 """
     build(msa; name=msa.name, abc=nothing, options...) -> ProfileHMM
 
-Build a profile HMM from a multiple sequence alignment ([`MSA`](@ref)), as `hmmbuild` does.
+Build a profile HMM from a multiple sequence alignment ([`MSA`](@ref)), as `hmmbuild` does. With a
+vector of alignments, returns a vector of models.
 
 `name` is the name of the model, required if the alignment has none. The alphabet of a text
 alignment is guessed, unless `abc` is given: `AMINO`, `DNA` or `RNA`.
@@ -328,9 +368,37 @@ The defaults of the other options are those of `hmmbuild`:
   random sequences used to calibrate the E-values of MSV, Viterbi and Forward scores. `Eft=0.04`
   is the mass of the tail fitted for Forward scores.
 - `seed=42`: seeds those random sequences; 0 picks an arbitrary seed.
+- `singlemx`: if `true`, make the models of alignments of a single sequence from a score matrix, `mx`
+  or `mxfile`, as for a [`Sequence`](@ref). Then `popen` and `pextend` are 0.02 and 0.4 by default or,
+  for nucleic acids, 0.03125 and 0.75; for all alignments, as in `hmmbuild`.
 """
-function build(msa::MSA; name = msa.name, abc::Union{Alphabet, Nothing} = nothing, options...)
-    options = BuildOptions(; options...)
-    isnothing(abc) || msa.abc === abc || (msa = digitize!(copy_for_editing(msa), abc))
-    return build_with_traces(msa, name, options).hmm
+function build(msa::MSA; name = msa.name, options...)
+    return only(build([isnothing(name) || name == msa.name ? msa : with_fields(msa; name = String(name))]; options...))
+end
+function build(msas::AbstractVector{MSA}; options...)
+    hmms = ProfileHMM[]
+    build(r -> push!(hmms, r.hmm), msas; options...)
+    return hmms
+end
+
+"""
+    build(f, msas; threads=Threads.nthreads(), options...)
+
+Call `f(result)` with the [`BuildResult`](@ref) of each alignment in turn. This does not keep all of
+them in memory, and `msas` can be any iterator, such as an [`MSAReader`](@ref).
+"""
+function build(f, msas; threads::Integer = Threads.nthreads(), abc::Union{Alphabet, Nothing} = nothing, options...)
+    build_recipe(something(abc, AMINO); options..., singlemx = false) # throws if they are not valid
+    threads = max(1, Int(threads))
+    settings = Dict{Alphabet, Any}()
+    for batch in Iterators.partition(msas, 4 * threads)
+        alphabets = [alignment_alphabet(msa, abc) for msa in batch]
+        foreach(a -> get!(() -> build_recipe(a; options...), settings, a), alphabets)
+        built = parallel_map(collect(zip(batch, alphabets)), threads) do (msa, a)
+            build_options, system = settings[a]
+            isnothing(system) || nseq(msa) > 1 ? build_with_traces(msa, build_options, a) : build_single(msa, build_options, a, system)
+        end
+        foreach(f, built)
+    end
+    return nothing
 end

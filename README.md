@@ -8,8 +8,10 @@ A Julia port of [HMMER](http://hmmer.org) 3.4, software to search and align biol
 
 There are two ways to use it:
 
-- Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmalign` and [others](https://cossio.github.io/HMMER.jl/dev/reference/)) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
-- `build`, `search`, `search_iteratively`, `scan`, `search_dna`, `scan_dna` and `align` work with Julia objects, without files.
+- With Julia objects: `build`, `search`, `search_iteratively`, `scan`, `search_dna`, `scan_dna`, `align` and [others](https://cossio.github.io/HMMER.jl/dev/reference/) take and return alignments, profiles, sequences and hits, without files.
+- With files, like the original programs: functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmalign` and [others](https://cossio.github.io/HMMER.jl/dev/programs/)) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
+
+The second are a layer over the first: they read the files, call the function for Julia objects, and write what it returns in the formats of HMMER. So both give the same results.
 
 ## Installation
 

@@ -90,7 +90,7 @@ function search_iteratively(
         converged = new_targets == 0 && nseq(msa) <= nprevious
         f(SearchRound(iteration, hmm, result, msa, length(targets), new_targets, converged))
         (converged || iteration == N) && break
-        hmm = build_with_traces(msa, msa.name, model_options).hmm
+        hmm = build_with_traces(msa, model_options).hmm
         previous, nprevious = targets, nseq(msa)
     end
     return nothing

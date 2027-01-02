@@ -223,13 +223,16 @@ end
 """
     ScoreSystem(abc; popen=0.02, pextend=0.4, mx=nothing, mxfile=nothing)
 
-Use the built-in score matrix called `mx` or the one in `mxfile`. The default is BLOSUM62 or,
-for nucleic acids, DNA1.
+Use the score matrix `mx`, which is the name of a built-in one or a matrix, or the one in `mxfile`. The
+default is BLOSUM62 or, for nucleic acids, DNA1.
 """
 function ScoreSystem(abc::Alphabet; popen::Real = 0.02, pextend::Real = 0.4, mx = nothing, mxfile = nothing)
     check_gap_probabilities(popen, pextend)
     exclusive(; mx, mxfile)
-    scores = if isnothing(mxfile)
+    scores = if mx isa AbstractMatrix
+        size(mx) == (abc.K, abc.K) || throw(ArgumentError("`mx` must have a row and a column for each of the $(abc.K) residues"))
+        Matrix{Int}(mx)
+    elseif isnothing(mxfile)
         name = something(mx, isnucleic(abc) ? "DNA1" : "BLOSUM62")
         matrix = get(SCORE_MATRICES, name, nothing)
         (isnothing(matrix) || size(matrix, 1) != abc.K) && fail("no matrix named ", name, " is available as a built-in")
@@ -240,7 +243,17 @@ function ScoreSystem(abc::Alphabet; popen::Real = 0.02, pextend::Real = 0.4, mx 
     return ScoreSystem(abc, conditional_probabilities(scores, abc), popen, pextend)
 end
 
-"Read the scores of the canonical residues from a file in the format of NCBI BLAST."
+# Default gap probabilities of the models of single nucleic sequences
+const DNA_GAP_OPEN = 0.03125
+const DNA_GAP_EXTEND = 0.75
+
+"""
+    read_score_matrix(path, abc) -> Matrix{Int}
+
+Read a score matrix from a file in the format of NCBI BLAST, to use as the option `mx` of
+[`build`](@ref) and the searches with sequences. It has the scores of the canonical residues, in the
+order of the alphabet `abc`: `AMINO`, `DNA` or `RNA`.
+"""
 function read_score_matrix(path, abc::Alphabet)
     isfile(path) || fail("Failed to find or open matrix file ", path)
     invalid(msg...) = fail("Failed to read matrix from ", path, ": ", msg...)
@@ -358,7 +371,8 @@ Build a profile HMM from a single [`Sequence`](@ref), as `phmmer` does with its 
 
 The probabilities of residues come from a score matrix: `mx` is the name of a built-in one
 (PAM30, PAM70, PAM120, PAM240, BLOSUM45, BLOSUM50, BLOSUM62, BLOSUM80, BLOSUM90 or, for nucleic
-acids, DNA1), and `mxfile` is the path of a file with another. `popen` and `pextend` are the
+acids, DNA1), or a matrix of integers with the residues in alphabetical order, and `mxfile` is the path
+of a file with another, as for [`read_score_matrix`](@ref). `popen` and `pextend` are the
 probabilities of opening and of extending a gap. `abc` is the alphabet of `sequence`, if it is
 text. `seed`, `EmL`, `EmN`, `EvL`, `EvN`, `EfL`, `EfN` and `Eft` control the calibration of
 E-values, as when building from an alignment.

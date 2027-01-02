@@ -98,9 +98,10 @@ function sequence_queries(sequences, system::ScoreSystem, calibration, threads::
     )
 end
 
-"The alphabet of queries. Text is taken as protein."
+"The alphabet of queries. Text is taken as protein, and so are the queries of other iterators, which can't be looked at in advance."
 query_alphabet(sequences::AbstractVector{Sequence}) = isempty(sequences) ? AMINO : something(first(sequences).abc, AMINO)
 query_alphabet(r::SequenceReader) = something(r.abc, AMINO)
+query_alphabet(_) = AMINO
 
 "What one thread found in one block for one query."
 struct BlockResult
@@ -168,7 +169,7 @@ function search(queries::AbstractVector{Sequence}, sequences; kws...)
 end
 search(query::Sequence, sequences; kws...) = only(search([query], sequences; kws...))
 
-function search(f, queries::Union{AbstractVector{Sequence}, SequenceReader}, sequences; threads::Integer = Threads.nthreads(), kws...)
+function search_with_sequences(f, queries, sequences; threads::Integer = Threads.nthreads(), kws...)
     forscores, others = take_options(kws, SCORE_SYSTEM_OPTIONS)
     calibration, others = take_options(others, CALIBRATION_OPTIONS)
     calibration = BuildOptions(; calibration...).calibration
@@ -181,10 +182,13 @@ end
     search(f, hmms, sequences; kws...)
 
 Call `f(result)` for each model in turn. This does not keep the results of all models in
-memory, and `hmms` can be any iterator, such as an [`HMMReader`](@ref).
+memory, and `hmms` can be any iterator, such as an [`HMMReader`](@ref). It can also be an iterator of
+[`Sequence`](@ref)s, such as a [`SequenceReader`](@ref), if that is its `eltype`.
 """
-search(f, hmms, sequences; threads::Integer = Threads.nthreads(), options...) =
-    search(f, hmms, sequences, SearchOptions(; options...), threads)
+function search(f, queries, sequences; threads::Integer = Threads.nthreads(), options...)
+    eltype(queries) <: Sequence && return search_with_sequences(f, queries, sequences; threads, options...)
+    return search(f, queries, sequences, SearchOptions(; options...), threads)
+end
 
 function search(f, hmms, sequences, options::SearchOptions, threads::Integer)
     database, abc = nothing, nothing

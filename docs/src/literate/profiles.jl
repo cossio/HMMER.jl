@@ -71,8 +71,13 @@ scores = HMMER.simulate_scores(fn3; algorithm = :forward, n = 10_000, seed = 1)
 threshold = τ - log(0.001) / λ
 count(>(threshold), scores) / length(scores)
 
-# About 0.001 of the random sequences should have P-values below 0.001, and this is so. [`HMMER.hmmsim`](@ref) does this for a file of profiles, and fits
-# the distributions.
+# About 0.001 of the random sequences should have P-values below 0.001, and this is so. [`HMMER.fit_scores`](@ref) fits
+# the best 2% of these scores. Their distribution starts at another location, so convert it to compare the parameters with ``\tau`` and ``\lambda``:
+
+fit = HMMER.fit_scores(scores; tail = 0.02)
+(fit.location + log(0.02) / fit.slope, fit.slope), (τ, λ)
+
+# [`HMMER.hmmsim`](@ref) does this for a file of profiles.
 #
 # ## Mask positions
 #

@@ -42,7 +42,7 @@ function esl_reformat(format, records; id_map = nothing)
             if haskey(MSA_FORMATS, fmt)
                 write_alignments(io, fmt, records)
             elseif fmt === :fasta
-                write_buffered(write_fasta, io, unaligned(records))
+                write_fasta(io, unaligned(records))
             else
                 write_hmmpgmd(io, unaligned(records), id_map)
             end
@@ -61,10 +61,23 @@ function output_format(format)
     return fmt
 end
 
+"""
+    unaligned_sequences(msa) -> Vector{Sequence}
+
+The sequences of an alignment without its gaps. `Sequence(msa, i)` is the one of row `i`.
+"""
+unaligned_sequences(msa::MSA) = [Sequence(msa, i) for i in 1:nseq(msa)]
+
 "Iterate over the sequences in `records`, which may be alignments."
-unaligned(records) = Iterators.flatten(sequences_of(x) for x in records)
-sequences_of(sq::Sequence) = (sq,)
-sequences_of(msa::MSA) = (Sequence(msa, i) for i in 1:nseq(msa))
+unaligned(records) = Iterators.flatten(x isa MSA ? unaligned_sequences(x) : (x,) for x in records)
+
+"""
+    write_fasta(output, sequences)
+
+Write any iterable of sequences to a file or `IO`.
+"""
+write_fasta(path::AbstractString, sequences) = open(io -> write_fasta(io, sequences), path, "w")
+write_fasta(io::IO, sequences) = write_buffered(write_fasta, io, sequences)
 
 function write_alignments(io::IO, format::Symbol, records)
     for (i, msa) in enumerate(records)
