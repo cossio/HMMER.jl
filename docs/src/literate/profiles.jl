@@ -72,9 +72,10 @@ threshold = τ - log(0.001) / λ
 count(>(threshold), scores) / length(scores)
 
 # About 0.001 of the random sequences should have P-values below 0.001, and this is so. [`HMMER.fit_scores`](@ref) fits
-# the same distribution to these scores, to compare its parameters:
+# the best 2% of these scores. Their distribution starts at another location, so convert it to compare the parameters with ``\tau`` and ``\lambda``:
 
-HMMER.fit_scores(scores)
+fit = HMMER.fit_scores(scores; tail = 0.02)
+(fit.location + log(0.02) / fit.slope, fit.slope), (τ, λ)
 
 # [`HMMER.hmmsim`](@ref) does this for a file of profiles.
 #

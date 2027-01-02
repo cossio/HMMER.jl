@@ -147,6 +147,7 @@ end
     @test HMMER.fit_scores(scores; slope = scores.slope).location ≈ scores.location atol = 1
     forward = HMMER.simulate_scores(hmm; n = 2000, seed = 5, algorithm = :forward)
     @test HMMER.fit_scores(forward; slope = 1).slope == 1
+    @test HMMER.fit_scores(forward; slope = forward.slope).location + log(0.02) / forward.slope ≈ forward.location atol = 1
     @test_throws HMMER.HMMERError HMMER.fit_scores(forward; tail = 1.0e-5)
     @test_throws ArgumentError HMMER.fit_scores(forward; tail = 2)
     @test_throws ArgumentError HMMER.simulate_scores(hmm; algorithm = :msv, lengths = true)

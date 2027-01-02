@@ -68,8 +68,11 @@ Base.IndexStyle(::Type{SimulatedScores}) = IndexLinear()
 
 Fit a distribution to simulated scores, by maximum likelihood: an exponential one to the best scores,
 a fraction `tail` of them, for the Forward algorithm; and for the others a Gumbel one to all of them.
-With `slope`, only the location is fitted. In both distributions, the probability of a score above `x`
-decreases as `exp(-slope * (x - location))` for large `x`.
+With `slope`, only the location is fitted.
+
+For large `x`, the probability of a score above `x` is `exp(-slope * (x - location))` in a Gumbel
+distribution. For Forward scores it is `tail * exp(-slope * (x - location))`, as the location is where
+the tail starts: compare `location + log(tail) / slope` with the location of a calibration.
 """
 function fit_scores(s::SimulatedScores; slope::Union{Real, Nothing} = nothing, tail::Real = 0.02)
     if s.algorithm !== :forward
