@@ -1,6 +1,6 @@
 # State paths ("traces") of a sequence through a model.
 
-"The states of a path: `State.M`, `State.D`, ..."
+# The states of a path: `State.M`, `State.D`, ...
 module State
     @enum Kind::UInt8 M D I S N B E C T J X
 end
