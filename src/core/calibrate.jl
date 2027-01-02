@@ -5,7 +5,8 @@ function random_sequence!(dsq::Vector{UInt8}, rng::EaselRNG, f::Vector{Float32})
     cumulative = accumulate(+, Float64.(f)) # unlike `cumsum`, it adds in order, as C does
     cumulative ./= last(cumulative)
     for i in eachindex(dsq)
-        dsq[i] = searchsortedlast(cumulative, rand_uniform(rng))
+        roll = rand_uniform(rng)
+        dsq[i] = findfirst(>(roll), cumulative)::Int - 1
     end
     return dsq
 end
