@@ -1,7 +1,8 @@
 # State paths ("traces") of a sequence through a model.
 
+# The states of a path: `State.M`, `State.D`, ...
 module State
-    const M, D, I, S, N, B, E, C, T, J, X = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b
+    @enum Kind::UInt8 M D I S N B E C T J X
 end
 
 """
@@ -9,17 +10,17 @@ A state path. Step `z` is in state `st[z]`, at model node `k[z]` (0 outside the 
 emitting residue `i[z]` (0 if none) with posterior probability `pp[z]`.
 """
 struct Trace
-    st::Vector{UInt8}
+    st::Vector{State.Kind}
     k::Vector{Int32}
     i::Vector{Int32}
     pp::Vector{Float32}
 end
-Trace() = Trace(UInt8[], Int32[], Int32[], Float32[])
+Trace() = Trace(State.Kind[], Int32[], Int32[], Float32[])
 Base.length(tr::Trace) = length(tr.st)
 Base.sizehint!(tr::Trace, n::Integer) = (foreach(v -> sizehint!(v, n), (tr.st, tr.k, tr.i, tr.pp)); tr)
 Base.empty!(tr::Trace) = (foreach(empty!, (tr.st, tr.k, tr.i, tr.pp)); tr)
 
-function append_state!(tr::Trace, st::UInt8, k::Integer, i::Integer, pp::Float32 = 0.0f0)
+function append_state!(tr::Trace, st::State.Kind, k::Integer, i::Integer, pp::Float32 = 0.0f0)
     if st == State.N || st == State.C || st == State.J # these emit on transition
         k = 0
         (isempty(tr.st) || tr.st[end] != st) && (i = 0; pp = 0.0f0)
@@ -80,7 +81,7 @@ function repair_trace!(tr::Trace)
     from, to = 1, 1
     while from <= n
         st = tr.st[from]
-        next = from < n ? tr.st[from + 1] : 0x00
+        next = from < n ? tr.st[from + 1] : nothing
         k, i = tr.k[from], tr.i[from]
         if st == State.D && next == State.I
             st = State.M
@@ -95,7 +96,7 @@ function repair_trace!(tr::Trace)
         from += 1
         to += 1
     end
-    foreach(v -> resize!(v, to - 1), (tr.st, tr.k, tr.i, tr.pp))
+    foreach(Base.Fix2(resize!, to - 1), (tr.st, tr.k, tr.i, tr.pp))
     return tr
 end
 

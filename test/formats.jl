@@ -343,3 +343,25 @@ end
         end
     end
 end
+
+@testset "damaged models" begin
+    hmm = HMMER.build(HMMER.MSA(["ACDEF", "ACDEF"], ["a", "b"]; name = "tiny"); abc = HMMER.AMINO)
+    ascii = sprint(HMMER.write_hmm, hmm)
+    binary = sprint(io -> HMMER.write_hmm(io, hmm; binary = true))
+    read_error(text) = try
+        HMMER.read_hmms(IOBuffer(text))
+    catch e
+        e isa HMMER.HMMERError ? e.msg : rethrow()
+    end
+    number = match(r"\d\.\d{5}", ascii, findfirst("COMPO", ascii)[end]).match
+    with_number(x) = replace(ascii, number => x; count = 1)
+    @test only(HMMER.read_hmms(IOBuffer(with_number("1e0")))).composition[1] ≈ exp(-1)
+    for x in (".", "1.2.3", "4.5~1357")
+        @test endswith(read_error(with_number(x)), "invalid probability field: $x")
+    end
+    @test contains(read_error(replace(ascii, r"COMPO.*" => "COMPO 1.0")), "too few probability fields")
+    @test endswith(read_error(replace(ascii, "//" => "")), "premature end of file")
+    @test endswith(read_error(chop(binary)), "premature end of file")
+    # bytes that are not text, and would end a character that started in the model
+    @test contains(read_error(codeunits(binary * "\x84\n")), "format tag is '\x84'")
+end

@@ -72,6 +72,8 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString = "3/f", bina
     format in ("3/a", "3/b", "3/c", "3/d", "3/e", "3/f") || fail("No such 3.x output format code ", format, ".")
     version = last(format)
     binary && return write_binary_hmm(io, hmm; version)
+    (; consensus, rf, mm, cs, comlog, evparam, composition) = hmm
+    columns = hmm.map
     K = hmm.abc.K
     println(io, "HMMER", format, " [", HMMER_VERSION, " | ", HMMER_DATE, version == 'f' ? "]" : "; reverse compatibility mode]")
     write_header(
@@ -80,24 +82,23 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString = "3/f", bina
         "ALPH" => alphabet_name(hmm.abc), "RF" => yesno(hmm.rf), "MM" => version >= 'f' ? yesno(hmm.mm) : nothing,
         "CONS" => version >= 'e' ? yesno(hmm.consensus) : nothing, "CS" => yesno(hmm.cs), "MAP" => yesno(hmm.map), "DATE" => hmm.date,
     )
-    commands = isnothing(hmm.comlog) ? () : eachsplit(hmm.comlog, '\n')
+    commands = isnothing(comlog) ? () : eachsplit(comlog, '\n')
     write_header(io, ("COM" => "[$i] $line" for (i, line) in enumerate(commands))...)
     cutoff(x) = maybe(c -> isnucleic(hmm.abc) ? @sprintf("%.2f", c[1]) : @sprintf("%.2f %.2f", c...), x)
     write_header(
         io, "NSEQ" => hmm.nseq > 0 ? hmm.nseq : nothing, "EFFN" => hmm.eff_nseq >= 0 ? six_decimals(hmm.eff_nseq) : nothing,
         "CKSUM" => maybe(Int, hmm.checksum), "GA" => cutoff(hmm.ga), "TC" => cutoff(hmm.tc), "NC" => cutoff(hmm.nc),
     )
-    if !isnothing(hmm.evparam)
-        ev = hmm.evparam
+    if !isnothing(evparam)
         location(x) = isfinite(x) ? @sprintf("%8.4f", x) : lpad(general_format(x, 4), 8) # as in C
         if version == 'a'
-            @printf(io, "STATS LOCAL     VLAMBDA %f\n", ev[2])
-            @printf(io, "STATS LOCAL         VMU %f\n", ev[1])
-            @printf(io, "STATS LOCAL        FTAU %f\n", ev[5])
+            @printf(io, "STATS LOCAL     VLAMBDA %f\n", evparam[2])
+            @printf(io, "STATS LOCAL         VMU %f\n", evparam[1])
+            @printf(io, "STATS LOCAL        FTAU %f\n", evparam[5])
         else
-            @printf(io, "STATS LOCAL MSV      %s %8.5f\n", location(ev[1]), ev[2])
-            @printf(io, "STATS LOCAL VITERBI  %s %8.5f\n", location(ev[3]), ev[4])
-            @printf(io, "STATS LOCAL FORWARD  %s %8.5f\n", location(ev[5]), ev[6])
+            @printf(io, "STATS LOCAL MSV      %s %8.5f\n", location(evparam[1]), evparam[2])
+            @printf(io, "STATS LOCAL VITERBI  %s %8.5f\n", location(evparam[3]), evparam[4])
+            @printf(io, "STATS LOCAL FORWARD  %s %8.5f\n", location(evparam[5]), evparam[6])
         end
     end
     print(io, "HMM     ")
@@ -107,25 +108,24 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString = "3/f", bina
     print(io, "\n            m->m     m->i     m->d     i->m     i->i     d->m     d->d\n")
 
     buf = Vector{UInt8}(undef, 10 * max(K, 7))
-    if !isnothing(hmm.composition)
+    if !isnothing(composition)
         print(io, "  COMPO ")
-        write_probabilities(io, buf, hmm.composition)
+        write_probabilities(io, buf, composition)
         println(io)
     end
     unknown = lowerbyte(symbol(hmm.abc, unknowncode(hmm.abc)))
-    annotation(a, k) = isnothing(a) ? UInt8('-') : a[k]
     for k in 0:(hmm.M)
         if k > 0
             print(io, ' ', lpad(k, 6), ' ')
             write_probabilities(io, buf, view(hmm.match, :, k + 1))
-            print(io, ' ', lpad(isnothing(hmm.map) ? "-" : string(hmm.map[k]), 6))
+            print(io, ' ', lpad(isnothing(columns) ? "-" : columns[k], 6))
             if version >= 'e'
                 masked = version >= 'f' && ismasked(hmm, k)
-                write(io, ' ', masked ? unknown : annotation(hmm.consensus, k))
+                write(io, ' ', masked ? unknown : annotation(consensus, k))
             end
-            write(io, ' ', annotation(hmm.rf, k))
-            version >= 'f' && write(io, ' ', annotation(hmm.mm, k))
-            write(io, ' ', annotation(hmm.cs, k), '\n')
+            write(io, ' ', annotation(rf, k))
+            version >= 'f' && write(io, ' ', annotation(mm, k))
+            write(io, ' ', annotation(cs, k), '\n')
         end
         print(io, "        ")
         write_probabilities(io, buf, view(hmm.insert, :, k + 1))
@@ -141,6 +141,7 @@ end
 write_header(io::IO, lines::Pair...) = foreach(lines) do (tag, value)
     isnothing(value) || println(io, rpad(tag, 6), value)
 end
+annotation(a, k) = isnothing(a) ? UInt8('-') : a[k]
 yesno(x) = isnothing(x) ? "no" : "yes"
 
 # --- reading --------------------------------------------------------------------------
@@ -153,12 +154,9 @@ formats of HMMER3 (`HMMER3/a` to `HMMER3/f`), its binary formats (`.h3m`) and th
 HMMER2, optionally gzip-compressed (`.gz`).
 """
 mutable struct HMMReader <: RecordReader{ProfileHMM}
-    bytes::Vector{UInt8}
-    path::String
-    pos::Int              # start of the next line
-    tokpos::Int           # next unread byte of the current line
-    lineend::Int          # last byte of the current line
-    lineno::Int
+    const lines::LineReader
+    const path::String
+    rest::Text            # what is left to read of the current line
     abc::Union{Alphabet, Nothing}
 end
 
@@ -168,10 +166,9 @@ function HMMReader(path::AbstractString)
 end
 HMMReader(io::IO) = HMMReader(maybe_gunzip(read(io)), "-")
 
-function HMMReader(bytes::Vector{UInt8}, path::AbstractString)
-    r = HMMReader(bytes, String(path), 1, 1, 0, 0, nothing)
-    isempty(r.bytes) && fail("HMM file ", path, " is empty")
-    return r
+function HMMReader(data::Vector{UInt8}, path::AbstractString, pos::Int = 1)
+    isempty(data) && fail("HMM file ", path, " is empty")
+    return HMMReader(LineReader(data, pos), path, SubString(StringView(data), 1, 0), nothing)
 end
 
 """
@@ -194,53 +191,29 @@ function read_hmm(path::Input)
     return hmm
 end
 
-format_error(r::HMMReader, msg...) = fail("bad format in HMM file ", r.path, ", line ", r.lineno, ": ", msg...)
+format_error(r::HMMReader, msg...) =
+    fail("bad format in HMM file ", r.path, ", line ", r.lines.lineno, ": ", msg...)
 
-isblank(c::UInt8) = c == UInt8(' ') || c == UInt8('\t') || c == UInt8('\r')
+isseparator(c::AbstractChar) = isblank(c) || c == '\r'
 
 "Advance to the next line that has data; `false` at end of file."
 function next_line!(r::HMMReader)
-    bytes = r.bytes
-    n = length(bytes)
-    while r.pos <= n
-        nl = findnext(==(UInt8('\n')), bytes, r.pos)
-        r.lineend = isnothing(nl) ? n : nl - 1
-        r.tokpos = r.pos
-        r.pos = isnothing(nl) ? n + 1 : nl + 1
-        r.lineno += 1
-        while r.tokpos <= r.lineend && isblank(bytes[r.tokpos])
-            r.tokpos += 1
-        end
-        r.tokpos <= r.lineend && bytes[r.tokpos] != UInt8('#') && return true
+    for line in r.lines
+        r.rest = lstrip(isseparator, line)
+        isempty(r.rest) || startswith(r.rest, '#') || return true
     end
     return false
 end
 require_line!(r::HMMReader) = next_line!(r) || format_error(r, "premature end of file")
 
-"Byte range of the next token on the line, or an empty range."
-function next_range!(r::HMMReader)
-    bytes = r.bytes
-    p = r.tokpos
-    @inbounds while p <= r.lineend && isblank(bytes[p])
-        p += 1
-    end
-    first = p
-    @inbounds while p <= r.lineend && !isblank(bytes[p])
-        p += 1
-    end
-    r.tokpos = p
-    return first:(p - 1)
-end
-next_token!(r::HMMReader) = String(r.bytes[next_range!(r)])
-function require_token!(r::HMMReader, what)
-    tok = next_token!(r)
-    isempty(tok) && format_error(r, "missing ", what)
+"The next token on the line, which must exist."
+function require_token!(r::HMMReader, what...)
+    t = token(r.rest, isseparator)
+    isnothing(t) && format_error(r, "missing ", what...)
+    tok, r.rest = t
     return tok
 end
-function rest_of_line!(r::HMMReader)
-    line = lstrip(String(r.bytes[(r.tokpos):(r.lineend)]))
-    return String(chopsuffix(line, "\r"))
-end
+rest_of_line(r::HMMReader) = String(lstrip(r.rest))
 
 function require_number!(::Type{T}, r::HMMReader, what) where {T}
     tok = require_token!(r, what)
@@ -249,69 +222,65 @@ function require_number!(::Type{T}, r::HMMReader, what) where {T}
     return x
 end
 
-"Read one probability, saved as a negative natural log, or `*` for zero."
-function read_probability!(r::HMMReader)
-    range = next_range!(r)
-    isempty(range) && format_error(r, "too few probability fields")
-    bytes = r.bytes
-    @inbounds bytes[first(range)] == UInt8('*') && return 0.0f0
-    mantissa = 0
-    decimals = -1
-    simple = length(range) <= 15
-    @inbounds for p in range
-        c = bytes[p]
-        if UInt8('0') <= c <= UInt8('9')
-            mantissa = 10mantissa + (c - UInt8('0'))
-            decimals >= 0 && (decimals += 1)
-        elseif c == UInt8('.') && decimals < 0
-            decimals = 0
-        else
-            simple = false
-            break
-        end
-    end
-    if simple # both operands are exact, so the quotient is correctly rounded
-        x = mantissa / exp10_table[max(decimals, 0) + 1]
-    else
-        tok = String(bytes[range])
-        parsed = tryparse(Float64, tok)
-        isnothing(parsed) && format_error(r, "invalid probability field: ", tok)
-        x = parsed
-    end
-    return exp32(Float32(-1.0 * x))
-end
-const exp10_table = Tuple(10.0^i for i in 0:15)
-
+"Read probabilities, saved as negative natural logs, or `*` for zero."
 function read_probabilities!(r::HMMReader, p::AbstractVector{Float32})
+    bytes = codeunits(r.rest)
+    separates(c) = isblankbyte(c) || c == 0x0d
+    stop = 1
     for i in eachindex(p)
-        p[i] = read_probability!(r)
+        start = skip_while(separates, bytes, stop)
+        stop = skip_while(!separates, bytes, start)
+        start < stop || format_error(r, "too few probability fields")
+        tok = view(bytes, start:(stop - 1))
+        x = first(tok) == UInt8('*') ? Inf : parse_number(tok)
+        isnothing(x) && format_error(r, "invalid probability field: ", StringView(tok))
+        p[i] = exp32(Float32(-1.0 * x))
     end
+    r.rest = SubString(r.rest, stop)
     return p
 end
 
-has_next(r::HMMReader) = !isnothing(binary_hmm_version(r.bytes, r.pos)) ||
-    next_line!(HMMReader(r.bytes, r.path, r.pos, r.tokpos, r.lineend, r.lineno, r.abc))
+"Parse a number, or return `nothing`. Most of the time to read a model goes here, so short decimal numbers have a fast path."
+function parse_number(digits::AbstractVector{UInt8})
+    mantissa, decimals, point = 0, 0, false
+    length(digits) <= 15 || return tryparse(Float64, StringView(digits))
+    for c in digits
+        if UInt8('0') <= c <= UInt8('9')
+            mantissa = 10mantissa + (c - UInt8('0'))
+            decimals += point
+        elseif c == UInt8('.') && !point && length(digits) > 1
+            point = true
+        else
+            return tryparse(Float64, StringView(digits))
+        end
+    end
+    return mantissa / exp10_table[decimals + 1] # both are exact, so the quotient is correctly rounded
+end
+const exp10_table = Tuple(10.0^i for i in 0:15)
+
+has_next(r::HMMReader) = !isnothing(binary_hmm_version(r)) || lookahead(() -> next_line!(r), r.lines)
+binary_hmm_version(r::HMMReader) = binary_hmm_version(r.lines.data, r.lines.pos)
 
 function read_next(r::HMMReader)
-    isnothing(binary_hmm_version(r.bytes, r.pos)) || return next_binary_hmm!(r)
+    isnothing(binary_hmm_version(r)) || return next_binary_hmm!(r)
     next_line!(r) || return nothing
-    tag = next_token!(r)
-    m = match(r"^HMMER3/([a-f])$", tag)
+    tag = require_token!(r, "format tag")
     tag == "HMMER2.0" && return read_hmmer2!(r)
+    m = match(r"^HMMER3/([a-f])$", tag)
     isnothing(m) && format_error(r, "format tag is '", tag, "', expected HMMER2.0 or one of HMMER3/a to HMMER3/f")
     version = only(m[1])
     hmm, _ = read_header!(r, version)
     (; M, abc) = hmm
+    columns = hmm.map
     hmm.match[1, 1] = 1 # node 0 is not used, but is still a distribution
 
     require_line!(r) # column headings of the transitions
     require_line!(r)
-    start = r.tokpos
-    if next_token!(r) == "COMPO"
+    tag, rest = token(r.rest, isseparator)
+    if tag == "COMPO"
+        r.rest = rest
         hmm.composition = read_probabilities!(r, Vector{Float32}(undef, abc.K))
         require_line!(r)
-    else
-        r.tokpos = start
     end
     for k in 0:M
         if k > 0
@@ -320,10 +289,10 @@ function read_next(r::HMMReader)
             tok == string(k) || format_error(r, "expected match line to start with $k (of $M); saw ", tok)
             read_probabilities!(r, view(hmm.match, :, k + 1))
             maptok = require_token!(r, "MAP field")
-            if !isnothing(hmm.map)
+            if !isnothing(columns)
                 col = tryparse(Int, maptok)
                 isnothing(col) && format_error(r, "invalid MAP field: ", maptok)
-                hmm.map[k] = col
+                columns[k] = col
             end
             version >= 'e' && read_annotation!(r, hmm.consensus, k, "CONS")
             read_annotation!(r, hmm.rf, k, "RF")
@@ -336,7 +305,7 @@ function read_next(r::HMMReader)
         read_probabilities!(r, view(hmm.transitions, :, k + 1))
     end
     require_line!(r)
-    next_token!(r) == "//" || format_error(r, "missing trailing //")
+    require_token!(r, "//") == "//" || format_error(r, "missing trailing //")
     version < 'e' && set_consensus!(hmm)
     return hmm
 end
@@ -355,13 +324,13 @@ function read_header!(r::HMMReader, version::Char)
     score_threshold() = require_number!(Float64, r, "score threshold")
     while true
         require_line!(r)
-        tag = next_token!(r)
+        tag = require_token!(r, "tag")
         if tag == "NAME"
-            fields[:name] = require_token!(r, "name")
+            fields[:name] = String(require_token!(r, "name"))
         elseif tag == "ACC"
-            fields[:acc] = require_token!(r, "accession")
+            fields[:acc] = String(require_token!(r, "accession"))
         elseif tag == "DESC"
-            desc = rest_of_line!(r)
+            desc = rest_of_line(r)
             fields[:desc] = hmmer2 ? desc : String(rstrip(desc))
         elseif tag == "LENG"
             M = require_number!(Int, r, "model length")
@@ -377,10 +346,10 @@ function read_header!(r::HMMReader, version::Char)
             field, since = ANNOTATION_TAGS[tag]
             read_flag!(r, tag) && version >= since && push!(annotated, field)
         elseif tag == "DATE"
-            fields[:date] = rest_of_line!(r)
+            fields[:date] = rest_of_line(r)
         elseif tag == "COM"
             hmmer2 || require_token!(r, "command number")
-            line = rest_of_line!(r)
+            line = rest_of_line(r)
             fields[:comlog] = haskey(fields, :comlog) ? string(fields[:comlog], '\n', line) : line
         elseif tag == "NSEQ"
             fields[:nseq] = require_number!(Int, r, "number of sequences")
@@ -392,12 +361,14 @@ function read_header!(r::HMMReader, version::Char)
         elseif tag == "STATS" && !hmmer2
             read_stats!(ev, r, version)
         elseif tag in ("GA", "TC", "NC")
-            isnothing(abc) && !hmmer2 && format_error(r, tag, " line precedes ALPH line")
+            # models of DNA and RNA have a single threshold
+            single = !hmmer2 && (isnothing(abc) ? format_error(r, tag, " line precedes ALPH line") : isnucleic(abc))
             c = score_threshold()
-            fields[Symbol(lowercase(tag))] = (c, !hmmer2 && isnucleic(abc) ? c : score_threshold())
+            fields[Symbol(lowercase(tag))] = (c, single ? c : score_threshold())
         elseif tag == "NULE" && hmmer2
             isnothing(abc) && format_error(r, "ALPH must precede NULE in HMMER2 save files")
-            null = [read_hmmer2_score!(r, Float32(1 / abc.K)) for _ in 1:(abc.K)]
+            K = abc.K
+            null = [read_hmmer2_score!(r, Float32(1 / K)) for _ in 1:K]
         elseif tag == "HMM"
             break
         end # unknown tags are ignored, as in HMMER
@@ -433,18 +404,15 @@ function read_flag!(r::HMMReader, tag)
 end
 
 function next_binary_hmm!(r::HMMReader)
-    c = ByteCursor(r.bytes, r.pos, r.path)
-    hmm = read_binary_hmm!(c)
+    hmm, r.lines.pos = read_binary(io -> (read_binary_hmm(io, r.path), position(io) + 1), r.lines.data, r.lines.pos, r.path)
     isnothing(r.abc) && (r.abc = hmm.abc)
     hmm.abc === r.abc || fail("HMM file ", r.path, " contains different alphabets")
-    r.pos = c.pos
     return hmm
 end
 
 function read_annotation!(r::HMMReader, annotation, k, what)
-    range = next_range!(r)
-    isempty(range) && format_error(r, "missing ", what, " field on match line for node ", k)
-    isnothing(annotation) || (annotation[k] = r.bytes[first(range)])
+    c = first(codeunits(require_token!(r, what, " field on match line for node ", k)))
+    isnothing(annotation) || (annotation[k] = c)
     return nothing
 end
 
@@ -497,8 +465,9 @@ function fetch_hmms(path::Input, keys)
 end
 
 "An index of an HMM file and a reader of the file that it is for; or `nothing`."
-function open_index(path::Input)
-    path isa AbstractString && isfile(path) || return nothing
+open_index(::IO) = nothing
+function open_index(path::AbstractString)
+    isfile(path) || return nothing
     for (index, file) in ((path * ".h3i", path * ".h3m"), (path * ".ssi", path))
         isfile(index) && isfile(file) && mtime(index) >= mtime(path) || continue
         return SSIIndex(index), HMMReader(Mmap.mmap(file), file)
@@ -509,8 +478,8 @@ end
 function fetch_indexed(index::SSIIndex, r::HMMReader, key)
     record = find_record(index, key)
     isnothing(record) && fail("HMM ", key, " not found in SSI index for file ", r.path)
-    0 <= record.offset < length(r.bytes) || fail("SSI index ", index.path, " is not for this version of ", r.path)
-    hmm = read_next(HMMReader(r.bytes, r.path, record.offset + 1, record.offset + 1, 0, 0, nothing))
+    0 <= record.offset < length(r.lines.data) || fail("SSI index ", index.path, " is not for this version of ", r.path)
+    hmm = read_next(HMMReader(r.lines.data, r.path, record.offset + 1))
     !isnothing(hmm) && has_key(hmm, key) || fail("SSI index ", index.path, " is not for this version of ", r.path)
     return hmm
 end
@@ -524,7 +493,7 @@ function index_hmms(path::AbstractString)
     records, aliases = IndexedRecord[], Pair{String, String}[]
     while true
         # where the next model starts
-        offset = something(findnext(!isspace ∘ Char, r.bytes, r.pos), r.pos) - 1
+        offset = something(findnext(!isspace ∘ Char, r.lines.data, r.lines.pos), r.lines.pos) - 1
         hmm = read_next(r)
         isnothing(hmm) && break
         push!(records, IndexedRecord(hmm.name, 1, offset))

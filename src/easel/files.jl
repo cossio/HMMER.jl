@@ -8,37 +8,26 @@ function gunzip(bytes::Vector{UInt8})
     end
 end
 
-"A position in the contents of a binary file, whose path is for the messages of errors."
-mutable struct ByteCursor
-    bytes::Vector{UInt8}
-    pos::Int
-    path::String
+"""
+Return `f(io)`, where `io` has the contents of a binary file and is at byte `pos` (from 1). The `path` of the
+file is for the messages of errors, like that for a file that ends too early.
+"""
+function read_binary(f, bytes::Vector{UInt8}, pos::Int, path::AbstractString)
+    io = seek(IOBuffer(bytes), pos - 1)
+    try
+        return f(io)
+    catch e
+        e isa EOFError || rethrow()
+        return fail("bad format in binary file ", path, ": premature end of file")
+    end
 end
 
-"Move `n` bytes forward; returns where they start."
-function advance!(c::ByteCursor, n::Int)
-    at = c.pos
-    0 <= n <= length(c.bytes) - at + 1 || fail("bad format in binary file ", c.path, ": premature end of file")
-    c.pos += n
-    return at
-end
-
-"Read a number, or a tuple of them."
-function read_value!(c::ByteCursor, ::Type{T}) where {T}
-    at = advance!(c, sizeof(T))
-    return GC.@preserve c unsafe_load(Ptr{T}(pointer(c.bytes, at)))
-end
-
-"Fill an array."
-function read_values!(c::ByteCursor, out::Array{T}) where {T}
-    at = advance!(c, sizeof(out))
-    GC.@preserve c out unsafe_copyto!(Ptr{UInt8}(pointer(out)), pointer(c.bytes, at), sizeof(out))
-    return out
-end
+read_numbers(io::IO, ::Type{T}, n::Int) where {T} = ntuple(_ -> read(io, T), n)
 
 "Read a string of `n` bytes, which a zero follows."
-function read_string!(c::ByteCursor, n::Int)
-    at = advance!(c, n + 1)
-    c.bytes[at + n] == 0x00 || fail("bad format in binary file ", c.path)
-    return String(c.bytes[at:(at + n - 1)])
+function read_string(io::IO, n::Integer, path)
+    n in 0:bytesavailable(io) || throw(EOFError())
+    s = String(read(io, n))
+    read(io, UInt8) == 0x00 || fail("bad format in binary file ", path)
+    return s
 end

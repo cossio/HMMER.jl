@@ -3,10 +3,7 @@
 "Index from 1 to `length(p)`, sampled with probability proportional to `p`."
 function choose(rng::EaselRNG, p::AbstractVector{Float32})
     roll = rand_uniform(rng)
-    norm = 0.0
-    for x in p
-        norm += x
-    end
+    norm = foldl(+, p; init = 0.0) # in order, as C does
     total = 0.0
     @inbounds for i in eachindex(p)
         total += p[i]
@@ -16,7 +13,7 @@ function choose(rng::EaselRNG, p::AbstractVector{Float32})
 end
 
 "The state after `st` at node `k`."
-function next_state(rng::EaselRNG, hmm::ProfileHMM, st::UInt8, k::Int)
+function next_state(rng::EaselRNG, hmm::ProfileHMM, st::State.Kind, k::Int)
     t = view(hmm.transitions, :, k + 1)
     st == State.I && return choose(rng, view(t, IM:II)) == 1 ? State.M : State.I
     st == State.D && return choose(rng, view(t, DM:DD)) == 1 ? State.M : State.D
