@@ -87,13 +87,12 @@ sequence_fail_at(r::SequenceReader, pos::Int, msg...) =
 function guess_sequence_format(data::Vector{UInt8}, source::AbstractString)
     endswith(source, ".fa") && return :fasta
     endswith(source, ".gb") && return :genbank
-    lines = LineReader(data)
-    while (line = nextline!(lines)) !== nothing
-        all(i -> isspacebyte(data[i]), line) && continue
-        hasprefix(data, line, ">") && return :fasta
-        hasprefix(data, line, "ID   ") && return :embl
-        hasprefix(data, line, "LOCUS   ") && return :genbank
-        contains_bytes(data, line, "Genetic Sequence Data Bank") && return :genbank
+    for line in LineReader(data)
+        all(iswhitespace, line) && continue
+        startswith(line, ">") && return :fasta
+        startswith(line, "ID   ") && return :embl
+        startswith(line, "LOCUS   ") && return :genbank
+        contains(line, "Genetic Sequence Data Bank") && return :genbank
         break
     end
     return nothing
@@ -117,14 +116,11 @@ end
 
 "The first line of the next sequence, or `nothing` if there are no more. Not for alignments."
 function first_line!(r::SequenceReader)
-    data = r.lines.data
-    isfirst(line) = r.format in (:genbank, :ddbj) ? hasprefix(data, line, "LOCUS   ") :
-        !all(i -> isspacebyte(data[i]), line)
-    line = nextline!(r.lines)
-    while !isnothing(line) && !isfirst(line)
-        line = nextline!(r.lines)
+    isfirst(line) = r.format in (:genbank, :ddbj) ? startswith(line, "LOCUS   ") : !all(iswhitespace, line)
+    for line in r.lines
+        isfirst(line) && return line
     end
-    return line
+    return nothing
 end
 
 function has_next(r::SequenceReader)
@@ -157,7 +153,7 @@ function read_residues!(r::SequenceReader, terminator::UInt8)
     start = r.lines.pos
     stop = something(findnext(==(terminator), data, start), length(data) + 1) - 1
     residues = UInt8[]
-    append_symbols!(residues, r.inmap, data, start:stop) || illegal_character(r, start:stop)
+    append_symbols!(residues, r.inmap, view(data, start:stop)) || illegal_character(r, start:stop)
     r.lines.pos = stop + 1
     return residues
 end
@@ -172,9 +168,6 @@ end
 # ---------------------------------------------------------------------------------------
 # FASTA, and the variants of it used by HMMER's daemons
 
-substring(data::Vector{UInt8}, start::Int, stop::Int) =
-    stop < start ? "" : GC.@preserve data unsafe_string(pointer(data, start), stop - start + 1)
-
 function read_fasta(r::SequenceReader)
     header = fasta_header!(r)
     isnothing(header) && return nothing
@@ -188,40 +181,19 @@ end
 "Read `>name description`, leaving the reader at the start of the residues."
 function fasta_header!(r::SequenceReader)
     data = r.lines.data
-    n = length(data)
-    i = r.lines.pos
-    @inbounds begin
-        while i <= n && isspacebyte(data[i])
-            i += 1
-        end
-        i > n && return nothing
-        data[i] == UInt8('>') ||
-            sequence_fail_at(r, i, "unexpected char ", Char(data[i]), "; expected FASTA to start with >")
-        i += 1
-        while i <= n && isblankbyte(data[i])
-            i += 1
-        end
-        start = i
-        while i <= n && !isspacebyte(data[i])
-            i += 1
-        end
-        i == start && sequence_fail_at(r, i, "no FASTA name found")
-        name = substring(data, start, i - 1)
-        while i <= n && isblankbyte(data[i])
-            i += 1
-        end
-        start = i
-        # Ctrl-A separates the descriptions of identical sequences in NCBI files: keep the first
-        while i <= n && data[i] != 0x0a && data[i] != 0x0d && data[i] != 0x01
-            i += 1
-        end
-        desc = substring(data, start, i - 1)
-        while i <= n && data[i] != 0x0a && data[i] != 0x0d
-            i += 1
-        end
-    end
-    r.lines.pos = i
-    return name, desc
+    at = skip_while(isspacebyte, data, r.lines.pos)
+    at > length(data) && return nothing
+    data[at] == UInt8('>') ||
+        sequence_fail_at(r, at, "unexpected char ", Char(data[at]), "; expected FASTA to start with >")
+    start = skip_while(isblankbyte, data, at + 1)
+    stop = skip_while(!isspacebyte, data, start)
+    start == stop && sequence_fail_at(r, start, "no FASTA name found")
+    name = String(view(data, start:(stop - 1)))
+    start = skip_while(isblankbyte, data, stop)
+    r.lines.pos = skip_while(!in((0x0a, 0x0d)), data, start)
+    # Ctrl-A separates the descriptions of identical sequences in NCBI files: keep the first
+    desc = view(data, start:(r.lines.pos - 1))
+    return name, String(view(desc, 1:(something(findfirst(==(0x01), desc), length(desc) + 1) - 1)))
 end
 
 "Skip the `#` line at the start of a hmmpgmd file."
@@ -242,7 +214,7 @@ function end_daemon_record!(r::SequenceReader)
     i > length(data) && sequence_fail(r, "Unexpected EOF; file truncated?")
     i < length(data) && data[i + 1] == UInt8('/') ||
         sequence_fail_at(r, i, "did not find // terminator at end of seq record")
-    nextline!(r.lines)
+    read_next(r.lines)
     more = findnext(!isspacebyte, data, r.lines.pos)
     isnothing(more) || sequence_fail_at(r, more, "expected only one sequence in daemon format")
     return nothing
@@ -252,58 +224,50 @@ end
 # EMBL, UniProt, GenBank and DDBJ
 
 "First field of a line, delimited by any of the characters in `delimiters`; `nothing` if empty."
-function field(data, line, delimiters::String)
-    isdelimiter(i) = data[i] in codeunits(delimiters)
-    i = findfirst(!isdelimiter, line)
-    isnothing(i) && return nothing
-    rest = line[i:end]
-    j = findfirst(isdelimiter, rest)
-    return bytestring(data, isnothing(j) ? rest : rest[1:(j - 1)])
-end
-append_desc(desc, data, line) =
-    string(desc, isempty(desc) ? "" : " ", bytestring(data, trimright(isspacebyte, data, line)))
+field(line, delimiters) = maybe(t -> String(first(t)), token(line, in(delimiters)))
+append_desc(desc, text) = string(desc, isempty(desc) ? "" : " ", rstrip(iswhitespace, text))
 
 "The next line of a header, which must exist."
 function header_line!(r::SequenceReader, what)
-    line = nextline!(r.lines)
+    line = read_next(r.lines)
     isnothing(line) && sequence_fail_at(r, length(r.lines.data), "failed to find ", what, " line")
     return line
 end
 
 function embl_header(r::SequenceReader)
-    data = r.lines.data
     line = first_line!(r)
     isnothing(line) && return nothing
-    hasprefix(data, line, "ID   ") || sequence_fail_at(r, first(line), "failed to find ID line")
-    name = field(data, line[6:end], " ;")
-    isnothing(name) && sequence_fail_at(r, first(line), "failed to parse name on ID line")
+    startswith(line, "ID   ") || sequence_fail_at(r, r.lines.start, "failed to find ID line")
+    name = field(chopprefix(line, "ID   "), " ;")
+    isnothing(name) && sequence_fail_at(r, r.lines.start, "failed to parse name on ID line")
     acc = desc = ""
-    while !hasprefix(data, line, "SQ   ")
+    while !startswith(line, "SQ   ")
         line = header_line!(r, "SQ")
-        if hasprefix(data, line, "AC   ") && isempty(acc)
-            acc = field(data, line[6:end], ";")
-            isnothing(acc) && sequence_fail_at(r, first(line), "failed to parse accession on AC line")
-        elseif hasprefix(data, line, "DE   ")
-            desc = append_desc(desc, data, line[6:end])
+        if startswith(line, "AC   ") && isempty(acc)
+            acc = field(chopprefix(line, "AC   "), ";")
+            isnothing(acc) && sequence_fail_at(r, r.lines.start, "failed to parse accession on AC line")
+        elseif startswith(line, "DE   ")
+            desc = append_desc(desc, chopprefix(line, "DE   "))
         end
     end
     return name, acc, desc
 end
 
+genbank_value(line) = chop(line; head = 12, tail = 0)
+
 function genbank_header(r::SequenceReader)
-    data = r.lines.data
     line = first_line!(r)
     isnothing(line) && return nothing
-    name = field(data, line[13:end], " ")
-    isnothing(name) && sequence_fail_at(r, first(line), "failed to parse name on LOCUS line")
+    name = field(genbank_value(line), " ")
+    isnothing(name) && sequence_fail_at(r, r.lines.start, "failed to parse name on LOCUS line")
     acc = desc = ""
-    while !hasprefix(data, line, "ORIGIN")
+    while !startswith(line, "ORIGIN")
         line = header_line!(r, "ORIGIN")
-        if hasprefix(data, line, "VERSION   ")
-            acc = field(data, line[13:end], " \t")
-            isnothing(acc) && sequence_fail_at(r, first(line), "failed to parse VERSION line")
-        elseif hasprefix(data, line, "DEFINITION ")
-            desc = append_desc(desc, data, line[13:end])
+        if startswith(line, "VERSION   ")
+            acc = field(genbank_value(line), " \t")
+            isnothing(acc) && sequence_fail_at(r, r.lines.start, "failed to parse VERSION line")
+        elseif startswith(line, "DEFINITION ")
+            desc = append_desc(desc, genbank_value(line))
         end
     end
     return name, acc, desc
@@ -316,7 +280,7 @@ function end_record!(r::SequenceReader)
     i > length(data) && sequence_fail(r, "Unexpected EOF; file truncated?")
     data[i - 1] == 0x0a && i < length(data) && data[i + 1] == UInt8('/') ||
         sequence_fail_at(r, i, "did not find // terminator at end of seq record")
-    nextline!(r.lines)
+    read_next(r.lines)
     return nothing
 end
 
@@ -359,8 +323,7 @@ end
 # Guessing the alphabet
 
 "Guess from the first (up to) 4000 residues of the first sequence, without advancing the reader."
-function guess_first_alphabet(r::SequenceReader)
-    pos, lineno = r.lines.pos, r.lines.lineno
+guess_first_alphabet(r::SequenceReader) = lookahead(r.lines) do
     header = r.format in (:embl, :uniprot) ? embl_header(r) :
         r.format in (:genbank, :ddbj) ? genbank_header(r) : fasta_header!(r)
     isnothing(header) && return nothing
@@ -376,7 +339,6 @@ function guess_first_alphabet(r::SequenceReader)
         nres += 1
         isalphabyte(c) && (ct[upperbyte(c) - UInt8('A') + 1] += 1)
     end
-    r.lines.pos, r.lines.lineno = pos, lineno
     return guess_alphabet(ct)
 end
 

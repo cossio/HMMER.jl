@@ -281,6 +281,8 @@ end
 
 # HMMER sorts by score if that is how hits are included, and by P-value otherwise
 sort_key(x::Union{Hit, Domain}, o::SearchOptions) = isnothing(o.incT) && o.cutoffs === :none ? -x.log_pvalue : Float64(x.score)
+"For `sort!`, which puts the lowest first. Subtracting, unlike a minus sign, makes -0.0 and 0.0 the same."
+descending(x::Float64) = 0.0 - x
 
 function SearchResult(query, hits::Vector{Hit}, counts::SearchCounts, options::SearchOptions, cpu_seconds, elapsed_seconds; scan::Bool = false, previous = nothing)
     Z = something(options.Z, Float64(scan ? counts.models : counts.sequences))
@@ -288,14 +290,7 @@ function SearchResult(query, hits::Vector{Hit}, counts::SearchCounts, options::S
     name_width = maximum(h -> ncodeunits(h.name), hits; init = 0)
     acc_width = maximum(h -> ncodeunits(something(h.acc, "")), hits; init = 0)
     shown_width = maximum(h -> ncodeunits(shown_name(h, true)), hits; init = 0)
-    function before(a, b)
-        x, y = sort_key(a, options), sort_key(b, options)
-        x == y || return x > y
-        a.name == b.name || return a.name < b.name
-        x, y = first(a.domains).alignment.seq_from, first(b.domains).alignment.seq_from
-        return x == y ? a.index < b.index : x < y
-    end
-    sort!(hits; lt = before)
+    sort!(hits; by = h -> (descending(sort_key(h, options)), h.name, first(h.domains).alignment.seq_from, h.index))
     for h in hits
         h.evalue = evalue(h.log_pvalue, Z)
         options.cutoffs === :none || continue

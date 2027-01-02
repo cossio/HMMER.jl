@@ -82,8 +82,11 @@ end
 
 function SSIIndex(path::AbstractString)
     bytes = Mmap.mmap(path)
-    c = ByteCursor(bytes, 1, String(path))
-    number(T) = ntoh(read_value!(c, T))
+    return read_binary(io -> SSIIndex(io, path, bytes), bytes, 1, path)
+end
+
+function SSIIndex(io::IO, path::AbstractString, bytes::Vector{UInt8})
+    number(T) = ntoh(read(io, T))
     number(UInt32) == SSI_MAGIC || fail(path, " is not an SSI index")
     number(UInt32)
     offset_size = Int(number(UInt32))
@@ -122,10 +125,10 @@ function find_record(index::SSIIndex, name::AbstractString)
         at = find_sorted(index.bytes, index.records_at, index.nrecords, index.record_size, index.record_width, name)
         isnothing(at) && fail("bad format in SSI index ", index.path)
     end
-    c = ByteCursor(index.bytes, at + index.record_width + 1, index.path)
-    offset() = index.offset_size == 4 ? Int(ntoh(read_value!(c, UInt32))) : Int(ntoh(read_value!(c, Int64)))
-    file = Int(ntoh(read_value!(c, UInt16))) + 1
-    return IndexedRecord(name, file, offset(), offset(), Int(ntoh(read_value!(c, Int64))))
+    io = seek(IOBuffer(index.bytes), at + index.record_width)
+    number(T) = Int(ntoh(read(io, T)))
+    offset() = number(index.offset_size == 4 ? UInt32 : Int64)
+    return IndexedRecord(name, number(UInt16) + 1, offset(), offset(), number(Int64))
 end
 
 function find_sorted(bytes, start::Int, n::Int, size::Int, width::Int, name::AbstractString)

@@ -30,6 +30,7 @@ using CodecZlib: GzipDecompressor
 using PrecompileTools: @compile_workload, @setup_workload
 using Printf: @printf, @sprintf
 using SIMD: Vec, shufflevector, vifelse, vload, vstore
+using StringViews: StringView
 
 include("utils.jl")
 

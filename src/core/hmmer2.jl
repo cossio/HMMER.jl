@@ -5,19 +5,9 @@ const HMMER2_ALPHABETS = Dict("nucleic" => DNA, "amino" => AMINO)
 "Write a score, or `*` for a probability of zero. `null` is the probability it is relative to."
 function write_hmmer2_score(io::IO, p::Real, null::Real = 1)
     p, null = Float32(p), Float32(null)
-    p == 0 && return write(io, "      *")
+    p == 0 && return print(io, "      *")
     score = null == 1 && p == 1 ? 0 : floor(Int, 0.5 + 1442.695 * log(Float64(p / null)))
-    digits = abs(score)
-    width = ndigits(digits) + (score < 0)
-    foreach(_ -> write(io, UInt8(' ')), 1:max(1, 7 - width))
-    score < 0 && write(io, UInt8('-'))
-    unit = 10^(ndigits(digits) - 1)
-    while unit > 0
-        digit, digits = divrem(digits, unit)
-        write(io, UInt8('0') + digit % UInt8)
-        unit ÷= 10
-    end
-    return nothing
+    return print(io, ' ', lpad(score, 6))
 end
 
 function write_hmmer2(file::IO, hmm::ProfileHMM)
@@ -119,7 +109,7 @@ function read_hmmer2!(r::HMMReader)
     end
     t[:, M + 1] = [1, 0, 0, 1, 0, 1, 0]
     require_line!(r)
-    next_token!(r) == "//" || format_error(r, "missing trailing //")
+    require_token!(r, "//") == "//" || format_error(r, "missing trailing //")
     for k in 1:(M + 1)
         foreach(normalize!, (view(hmm.match, :, k), view(hmm.insert, :, k), view(t, MM:MD, k), view(t, IM:II, k), view(t, DM:DD, k)))
     end

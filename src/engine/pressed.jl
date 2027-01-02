@@ -140,20 +140,23 @@ Base.length(db::PressedDatabase) = length(db.offsets)
 function PressedDatabase(path::AbstractString)
     ispressed(path) || fail("Failed to open binary auxfiles for ", path, ": use hmmpress first")
     hmms, msv, profiles = map(suffix -> Mmap.mmap(path * suffix, Vector{UInt8}), (".h3m", ".h3f", ".h3p"))
-    c = ByteCursor(msv, 1, path * ".h3f")
     abc = nothing
     lengths, offsets = Int[], Int[]
-    while c.pos <= length(msv)
-        M, code, n = read_header!(c, MSV_MAGIC)
-        this = alphabet_from_code(code, c.path)
-        isnothing(abc) && (abc = this)
-        abc === this || fail("HMM file ", path, " contains different alphabets")
-        read_string!(c, n)
-        advance!(c, 4) # `max_length`
-        Q = nsegments(M, PRESSED_LANES)
-        push!(lengths, M)
-        push!(offsets, advance!(c, MSV_HEADER_SIZE + PRESSED_LANES * abc.Kp * (2Q + EXTRA_SSV_VECTORS) + MSV_FOOTER_SIZE))
-        read_value!(c, UInt32) == MSV_MAGIC || fail("bad sentinel magic; ", c.path, " file corrupted?")
+    msvpath = path * ".h3f"
+    read_binary(msv, 1, msvpath) do io
+        while !eof(io)
+            M, code, n = read_header(io, MSV_MAGIC, msvpath)
+            this = alphabet_from_code(code, msvpath)
+            isnothing(abc) && (abc = this)
+            abc === this || fail("HMM file ", path, " contains different alphabets")
+            read_string(io, n, msvpath)
+            skip(io, 4) # `max_length`
+            push!(lengths, M)
+            push!(offsets, position(io) + 1)
+            Q = nsegments(M, PRESSED_LANES)
+            skip(io, MSV_HEADER_SIZE + PRESSED_LANES * abc.Kp * (2Q + EXTRA_SSV_VECTORS) + MSV_FOOTER_SIZE)
+            read(io, UInt32) == MSV_MAGIC || fail("bad sentinel magic; ", msvpath, " file corrupted?")
+        end
     end
     isnothing(abc) && fail("bad format, binary auxfiles, ", path, ": no models")
     return PressedDatabase(path, abc, hmms, msv, profiles, lengths, offsets)
@@ -164,16 +167,16 @@ const MSV_HEADER_SIZE = 3 + 4 + 2
 const MSV_FOOTER_SIZE = 6 * 4 + 24 + 20 * 4
 
 "Check the magic number of a record; returns the length of the model, its alphabet, and the length of its name."
-function read_header!(c::ByteCursor, expected::UInt32)
-    magic = read_value!(c, UInt32)
+function read_header(io::IO, expected::UInt32, path::AbstractString)
+    magic = read(io, UInt32)
     if magic != expected
         # the upper half is the version, here those from 3/a to 3/e
         magic % UInt16 == expected % UInt16 && magic >> 16 in (0xe8b3, 0xb3e2, 0xb3e3, 0xb3e4, 0xb3e5) ||
-            fail("bad format, binary auxfiles, ", c.path, ": bad magic; not an HMM database?")
-        fail("bad format, binary auxfiles, ", c.path, ": they are in an outdated HMMER format; please hmmpress your HMM file again")
+            fail("bad format, binary auxfiles, ", path, ": bad magic; not an HMM database?")
+        fail("bad format, binary auxfiles, ", path, ": they are in an outdated HMMER format; please hmmpress your HMM file again")
     end
-    M, code, n = read_value!(c, NTuple{3, Int32})
-    M > 0 || fail("bad format, binary auxfiles, ", c.path, ": invalid model length ", M)
+    M, code, n = read_numbers(io, Int32, 3)
+    M > 0 || fail("bad format, binary auxfiles, ", path, ": invalid model length ", M)
     return Int(M), code, Int(n)
 end
 
@@ -211,33 +214,40 @@ max_length(db::PressedDatabase, i::Int) = GC.@preserve db Int(unsafe_load(Ptr{In
 
 "The whole model, from the file `.h3m`."
 read_model(db::PressedDatabase, i::Int) = GC.@preserve db read_model(db, PressedModel(db, i))
-read_model(db::PressedDatabase, m::PressedModel) = with_defaults(read_binary_hmm!(ByteCursor(db.hmms, m.offsets[1] + 1, db.path * ".h3m")))
+function read_model(db::PressedDatabase, m::PressedModel)
+    path = db.path * ".h3m"
+    return with_defaults(read_binary(io -> read_binary_hmm(io, path), db.hmms, m.offsets[1] + 1, path))
+end
 
 "Everything about a model that searches need after the MSV filter."
 function SearchProfile(db::PressedDatabase, m::PressedModel)
+    path = db.path * ".h3p"
+    return read_binary(io -> SearchProfile(io, path, db, m), db.profiles, m.offsets[3] + 1, path)
+end
+
+function SearchProfile(io::IO, path::AbstractString, db::PressedDatabase, m::PressedModel)
     M, abc = m.M, db.abc
     hmm = read_model(db, m)
-    c = ByteCursor(db.profiles, m.offsets[3] + 1, db.path * ".h3p")
-    length_, _, n = read_header!(c, PROFILE_MAGIC)
-    read_string!(c, n) == hmm.name && M == length_ == hmm.M && hmm.abc === abc ||
+    length_, _, n = read_header(io, PROFILE_MAGIC, path)
+    read_string(io, n, path) == hmm.name && M == length_ == hmm.M && hmm.abc === abc ||
         fail("bad format, binary auxfiles, ", db.path, ": files have different models")
     for _ in (:acc, :desc)
-        n = Int(read_value!(c, Int32))
-        n > 0 && read_string!(c, n)
+        n = read(io, Int32)
+        n > 0 && read_string(io, n, path)
     end
-    advance!(c, 4 * (M + 2)) # annotation, which is in `hmm` too
+    skip(io, 4 * (M + 2)) # annotation, which is in `hmm` too
     W = PRESSED_LANES ÷ 2
     Q = nsegments(M, W)
-    vit_transitions = read_values!(c, Vector{Int16}(undef, 8W * Q))
-    vit_scores = read_values!(c, Vector{Int16}(undef, W * Q * abc.Kp))
-    advance!(c, 16 + 4 + 2) # special states and units
-    ddbound_w = Int(read_value!(c, Int16))
-    advance!(c, 4)
+    vit_transitions = read!(io, Vector{Int16}(undef, 8W * Q))
+    vit_scores = read!(io, Vector{Int16}(undef, W * Q * abc.Kp))
+    skip(io, 16 + 4 + 2) # special states and units
+    ddbound_w = Int(read(io, Int16))
+    skip(io, 4)
     Q = nsegments(M, 4)
-    fwd_transitions = read_values!(c, Vector{Float32}(undef, 32Q))
-    fwd_odds = read_values!(c, Vector{Float32}(undef, 4Q * abc.Kp))
-    advance!(c, 4 * (8 + 6 + 3))
-    read_value!(c, UInt32) == PROFILE_MAGIC || fail("bad sentinel magic; ", c.path, " file corrupted?")
+    fwd_transitions = read!(io, Vector{Float32}(undef, 32Q))
+    fwd_odds = read!(io, Vector{Float32}(undef, 4Q * abc.Kp))
+    skip(io, 4 * (8 + 6 + 3))
+    read(io, UInt32) == PROFILE_MAGIC || fail("bad sentinel magic; ", path, " file corrupted?")
     return SearchProfile(;
         hmm, m.evparam, m.bias_b, m.tbm_b, m.tec_b,
         vit_scores = restripe_emissions(vit_scores, M), vit_transitions = restripe_transitions(vit_transitions, M),
