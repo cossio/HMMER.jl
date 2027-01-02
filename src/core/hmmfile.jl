@@ -72,6 +72,8 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString = "3/f", bina
     format in ("3/a", "3/b", "3/c", "3/d", "3/e", "3/f") || fail("No such 3.x output format code ", format, ".")
     version = last(format)
     binary && return write_binary_hmm(io, hmm; version)
+    (; consensus, rf, mm, cs, comlog, evparam, composition) = hmm
+    columns = hmm.map
     K = hmm.abc.K
     println(io, "HMMER", format, " [", HMMER_VERSION, " | ", HMMER_DATE, version == 'f' ? "]" : "; reverse compatibility mode]")
     write_header(
@@ -80,24 +82,23 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString = "3/f", bina
         "ALPH" => alphabet_name(hmm.abc), "RF" => yesno(hmm.rf), "MM" => version >= 'f' ? yesno(hmm.mm) : nothing,
         "CONS" => version >= 'e' ? yesno(hmm.consensus) : nothing, "CS" => yesno(hmm.cs), "MAP" => yesno(hmm.map), "DATE" => hmm.date,
     )
-    commands = isnothing(hmm.comlog) ? () : eachsplit(hmm.comlog, '\n')
+    commands = isnothing(comlog) ? () : eachsplit(comlog, '\n')
     write_header(io, ("COM" => "[$i] $line" for (i, line) in enumerate(commands))...)
     cutoff(x) = maybe(c -> isnucleic(hmm.abc) ? @sprintf("%.2f", c[1]) : @sprintf("%.2f %.2f", c...), x)
     write_header(
         io, "NSEQ" => hmm.nseq > 0 ? hmm.nseq : nothing, "EFFN" => hmm.eff_nseq >= 0 ? six_decimals(hmm.eff_nseq) : nothing,
         "CKSUM" => maybe(Int, hmm.checksum), "GA" => cutoff(hmm.ga), "TC" => cutoff(hmm.tc), "NC" => cutoff(hmm.nc),
     )
-    if !isnothing(hmm.evparam)
-        ev = hmm.evparam
+    if !isnothing(evparam)
         location(x) = isfinite(x) ? @sprintf("%8.4f", x) : lpad(general_format(x, 4), 8) # as in C
         if version == 'a'
-            @printf(io, "STATS LOCAL     VLAMBDA %f\n", ev[2])
-            @printf(io, "STATS LOCAL         VMU %f\n", ev[1])
-            @printf(io, "STATS LOCAL        FTAU %f\n", ev[5])
+            @printf(io, "STATS LOCAL     VLAMBDA %f\n", evparam[2])
+            @printf(io, "STATS LOCAL         VMU %f\n", evparam[1])
+            @printf(io, "STATS LOCAL        FTAU %f\n", evparam[5])
         else
-            @printf(io, "STATS LOCAL MSV      %s %8.5f\n", location(ev[1]), ev[2])
-            @printf(io, "STATS LOCAL VITERBI  %s %8.5f\n", location(ev[3]), ev[4])
-            @printf(io, "STATS LOCAL FORWARD  %s %8.5f\n", location(ev[5]), ev[6])
+            @printf(io, "STATS LOCAL MSV      %s %8.5f\n", location(evparam[1]), evparam[2])
+            @printf(io, "STATS LOCAL VITERBI  %s %8.5f\n", location(evparam[3]), evparam[4])
+            @printf(io, "STATS LOCAL FORWARD  %s %8.5f\n", location(evparam[5]), evparam[6])
         end
     end
     print(io, "HMM     ")
@@ -107,25 +108,24 @@ function write_hmm(io::IO, hmm::ProfileHMM; format::AbstractString = "3/f", bina
     print(io, "\n            m->m     m->i     m->d     i->m     i->i     d->m     d->d\n")
 
     buf = Vector{UInt8}(undef, 10 * max(K, 7))
-    if !isnothing(hmm.composition)
+    if !isnothing(composition)
         print(io, "  COMPO ")
-        write_probabilities(io, buf, hmm.composition)
+        write_probabilities(io, buf, composition)
         println(io)
     end
     unknown = lowerbyte(symbol(hmm.abc, unknowncode(hmm.abc)))
-    annotation(a, k) = isnothing(a) ? UInt8('-') : a[k]
     for k in 0:(hmm.M)
         if k > 0
             print(io, ' ', lpad(k, 6), ' ')
             write_probabilities(io, buf, view(hmm.match, :, k + 1))
-            print(io, ' ', lpad(isnothing(hmm.map) ? "-" : string(hmm.map[k]), 6))
+            print(io, ' ', lpad(isnothing(columns) ? "-" : columns[k], 6))
             if version >= 'e'
                 masked = version >= 'f' && ismasked(hmm, k)
-                write(io, ' ', masked ? unknown : annotation(hmm.consensus, k))
+                write(io, ' ', masked ? unknown : annotation(consensus, k))
             end
-            write(io, ' ', annotation(hmm.rf, k))
-            version >= 'f' && write(io, ' ', annotation(hmm.mm, k))
-            write(io, ' ', annotation(hmm.cs, k), '\n')
+            write(io, ' ', annotation(rf, k))
+            version >= 'f' && write(io, ' ', annotation(mm, k))
+            write(io, ' ', annotation(cs, k), '\n')
         end
         print(io, "        ")
         write_probabilities(io, buf, view(hmm.insert, :, k + 1))
@@ -141,6 +141,7 @@ end
 write_header(io::IO, lines::Pair...) = foreach(lines) do (tag, value)
     isnothing(value) || println(io, rpad(tag, 6), value)
 end
+annotation(a, k) = isnothing(a) ? UInt8('-') : a[k]
 yesno(x) = isnothing(x) ? "no" : "yes"
 
 # --- reading --------------------------------------------------------------------------
@@ -270,6 +271,7 @@ function read_next(r::HMMReader)
     version = only(m[1])
     hmm, _ = read_header!(r, version)
     (; M, abc) = hmm
+    columns = hmm.map
     hmm.match[1, 1] = 1 # node 0 is not used, but is still a distribution
 
     require_line!(r) # column headings of the transitions
@@ -287,10 +289,10 @@ function read_next(r::HMMReader)
             tok == string(k) || format_error(r, "expected match line to start with $k (of $M); saw ", tok)
             read_probabilities!(r, view(hmm.match, :, k + 1))
             maptok = require_token!(r, "MAP field")
-            if !isnothing(hmm.map)
+            if !isnothing(columns)
                 col = tryparse(Int, maptok)
                 isnothing(col) && format_error(r, "invalid MAP field: ", maptok)
-                hmm.map[k] = col
+                columns[k] = col
             end
             version >= 'e' && read_annotation!(r, hmm.consensus, k, "CONS")
             read_annotation!(r, hmm.rf, k, "RF")
@@ -359,12 +361,14 @@ function read_header!(r::HMMReader, version::Char)
         elseif tag == "STATS" && !hmmer2
             read_stats!(ev, r, version)
         elseif tag in ("GA", "TC", "NC")
-            isnothing(abc) && !hmmer2 && format_error(r, tag, " line precedes ALPH line")
+            # models of DNA and RNA have a single threshold
+            single = !hmmer2 && (isnothing(abc) ? format_error(r, tag, " line precedes ALPH line") : isnucleic(abc))
             c = score_threshold()
-            fields[Symbol(lowercase(tag))] = (c, !hmmer2 && isnucleic(abc) ? c : score_threshold())
+            fields[Symbol(lowercase(tag))] = (c, single ? c : score_threshold())
         elseif tag == "NULE" && hmmer2
             isnothing(abc) && format_error(r, "ALPH must precede NULE in HMMER2 save files")
-            null = [read_hmmer2_score!(r, Float32(1 / abc.K)) for _ in 1:(abc.K)]
+            K = abc.K
+            null = [read_hmmer2_score!(r, Float32(1 / K)) for _ in 1:K]
         elseif tag == "HMM"
             break
         end # unknown tags are ignored, as in HMMER
@@ -461,8 +465,9 @@ function fetch_hmms(path::Input, keys)
 end
 
 "An index of an HMM file and a reader of the file that it is for; or `nothing`."
-function open_index(path::Input)
-    path isa AbstractString && isfile(path) || return nothing
+open_index(::IO) = nothing
+function open_index(path::AbstractString)
+    isfile(path) || return nothing
     for (index, file) in ((path * ".h3i", path * ".h3m"), (path * ".ssi", path))
         isfile(index) && isfile(file) && mtime(index) >= mtime(path) || continue
         return SSIIndex(index), HMMReader(Mmap.mmap(file), file)

@@ -100,11 +100,10 @@ end
 
 "The input map of a sequence format: from byte `c` (at `c + 1`) to a residue code or character."
 function sequence_inmap(format::Symbol, abc::Union{Alphabet, Nothing})
+    inmap = isnothing(abc) ? fill(DSQ_ILLEGAL, 256) : copy(abc.inmap)
     if isnothing(abc)
-        inmap = fill(DSQ_ILLEGAL, 256)
         foreach(c -> inmap[UInt8(c) + 1] = UInt8(c), ['A':'Z'; 'a':'z'; '*'])
     else
-        inmap = copy(abc.inmap)
         inmap[UInt8('-') + 1] = DSQ_ILLEGAL
     end
     foreach(c -> inmap[UInt8(c) + 1] = DSQ_IGNORED, " \t\r\n")
@@ -124,10 +123,11 @@ function first_line!(r::SequenceReader)
 end
 
 function has_next(r::SequenceReader)
-    isnothing(r.msas) && return lookahead(() -> !isnothing(first_line!(r)), r.lines)
+    (; msas) = r
+    isnothing(msas) && return lookahead(() -> !isnothing(first_line!(r)), r.lines)
     pos, lineno = r.lines.pos, r.lines.lineno
     try
-        return next_alignment!(r)
+        return !isnothing(next_alignment!(r, msas))
     catch e
         # go back, for `read_next` to fail in the same way
         r.lines.pos, r.lines.lineno = pos, lineno
@@ -138,7 +138,8 @@ end
 "Read a sequence; `nothing` at the end of the input."
 function read_next(r::SequenceReader)
     r.format in (:fasta, :hmmpgmd, :daemon) && return read_fasta(r)
-    isnothing(r.msas) || return read_from_msa(r)
+    (; msas) = r
+    isnothing(msas) || return read_from_msa(r, msas)
     header = r.format in (:embl, :uniprot) ? embl_header(r) : genbank_header(r)
     isnothing(header) && return nothing
     name, acc, desc = header
@@ -287,20 +288,22 @@ end
 # ---------------------------------------------------------------------------------------
 # Unaligned sequences from alignments
 
-"Unless the current alignment has sequences left, go to the next one that has any; `false` if there is none."
-function next_alignment!(r::SequenceReader)
-    while isnothing(r.msa) || r.row >= nseq(r.msa)
-        r.msa = read_next(r.msas)
+"The current alignment, or if it has no sequences left the next one that has any; `nothing` if there is none."
+function next_alignment!(r::SequenceReader, msas::MSAReader)
+    msa = r.msa
+    while isnothing(msa) || r.row >= nseq(msa)
+        msa = r.msa = read_next(msas)
         r.row = 0
-        isnothing(r.msa) && return false
+        isnothing(msa) && return nothing
     end
-    return true
+    return msa
 end
 
-function read_from_msa(r::SequenceReader)
-    next_alignment!(r) || return nothing
+function read_from_msa(r::SequenceReader, msas::MSAReader)
+    msa = next_alignment!(r, msas)
+    isnothing(msa) && return nothing
     r.row += 1
-    return Sequence(r.msa, r.row)
+    return Sequence(msa, r.row)
 end
 
 """
@@ -355,5 +358,6 @@ function write_fasta(io::IO, sq::Sequence)
     isnothing(sq.acc) || print(io, ' ', sq.acc)
     isnothing(sq.desc) || print(io, ' ', sq.desc)
     print(io, '\n')
-    return write_wrapped(io, isnothing(sq.abc) ? sq.residues : textize(sq.abc, sq.residues))
+    (; abc, residues) = sq
+    return write_wrapped(io, isnothing(abc) ? residues : textize(abc, residues))
 end

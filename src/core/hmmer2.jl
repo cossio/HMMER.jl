@@ -12,16 +12,17 @@ end
 
 function write_hmmer2(file::IO, hmm::ProfileHMM)
     io = IOBuffer()
-    abc, M, t = hmm.abc, hmm.M, hmm.transitions
+    (; abc, M, rf, cs, comlog) = hmm
+    t, columns = hmm.transitions, hmm.map
     K = abc.K
     f = Background(abc).f
-    score(p, null = 1) = write_hmmer2_score(io, p, null)
+    score(p) = write_hmmer2_score(io, p)
     println(io, "HMMER2.0  [converted from ", HMMER_VERSION, "]")
     write_header(
         io, "NAME" => hmm.name, "ACC" => hmm.acc, "DESC" => hmm.desc, "LENG" => M, "ALPH" => isnucleic(abc) ? "Nucleic" : "Amino",
         "RF" => yesno(hmm.rf), "CS" => yesno(hmm.cs), "MAP" => yesno(hmm.map),
     )
-    commands = isnothing(hmm.comlog) ? () : eachsplit(hmm.comlog, '\n')
+    commands = isnothing(comlog) ? () : eachsplit(comlog, '\n')
     write_header(io, ("COM" => " $line" for line in commands)...)
     cutoff(x) = maybe(c -> @sprintf("%.1f %.1f", c...), x)
     write_header(
@@ -35,7 +36,7 @@ function write_hmmer2(file::IO, hmm::ProfileHMM)
     print(io, "\nNULT   ")
     foreach(score, (loop, move))
     print(io, "\nNULE   ")
-    foreach(p -> score(p, 1 / K), f)
+    foreach(p -> write_hmmer2_score(io, p, 1 / K), f)
     print(io, "\nHMM      ")
     foreach(x -> print(io, "  ", Char(symbol(abc, x)), "    "), 0:(K - 1))
     print(io, "\n         m->m   m->i   m->d   i->m   i->i   d->m   d->d   b->m   m->e\n      ")
@@ -49,12 +50,12 @@ function write_hmmer2(file::IO, hmm::ProfileHMM)
         for x in 1:K
             write_hmmer2_score(io, hmm.match[x, k + 1], f[x])
         end
-        isnothing(hmm.map) || print(io, ' ', lpad(hmm.map[k], 5))
-        print(io, "\n     ", isnothing(hmm.rf) ? '-' : Char(hmm.rf[k]), ' ')
+        isnothing(columns) || print(io, ' ', lpad(columns[k], 5))
+        print(io, "\n     ", Char(annotation(rf, k)), ' ')
         for x in 1:K
             write_hmmer2_score(io, last ? 0.0f0 : hmm.insert[x, k + 1], f[x])
         end
-        print(io, "\n     ", isnothing(hmm.cs) ? '-' : Char(hmm.cs[k]), ' ')
+        print(io, "\n     ", Char(annotation(cs, k)), ' ')
         for row in 1:7
             write_hmmer2_score(io, last ? 0.0f0 : t[row, k + 1])
         end
@@ -84,7 +85,7 @@ function read_hmmer2!(r::HMMReader)
     hmm, null = read_header!(r, '2')
     (; M, abc) = hmm
     bg = Background(abc)
-    t = hmm.transitions
+    t, columns = hmm.transitions, hmm.map
     hmm.insert .= bg.f
     require_line!(r) # column headings of the transitions
     require_line!(r)
@@ -97,7 +98,7 @@ function read_hmmer2!(r::HMMReader)
         for x in 1:(abc.K)
             hmm.match[x, k + 1] = read_hmmer2_score!(r, null[x])
         end
-        isnothing(hmm.map) || (hmm.map[k] = require_number!(Int, r, "MAP field"))
+        isnothing(columns) || (columns[k] = require_number!(Int, r, "MAP field"))
         require_line!(r)
         read_annotation!(r, hmm.rf, k, "RF")
         require_line!(r)

@@ -96,7 +96,7 @@ function repair_trace!(tr::Trace)
         from += 1
         to += 1
     end
-    foreach(v -> resize!(v, to - 1), (tr.st, tr.k, tr.i, tr.pp))
+    foreach(Base.Fix2(resize!, to - 1), (tr.st, tr.k, tr.i, tr.pp))
     return tr
 end
 
