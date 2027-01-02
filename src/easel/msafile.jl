@@ -88,7 +88,8 @@ has_next(r::LineReader) = r.pos <= length(r.data)
     r.pos = stop + 2
     r.lineno += 1
     text = StringView(r.data)
-    line = SubString(text, r.start, thisind(text, stop))
+    # `thisind`, because the bytes around the line may not be text
+    line = SubString(text, thisind(text, r.start), thisind(text, stop))
     return isnothing(newline) ? line : chopsuffix(line, "\r")
 end
 
