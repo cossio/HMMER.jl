@@ -203,7 +203,8 @@ Write what each column of the alignments contributes to the score, as `nhmmer --
 function write_alignment_scores(io::IO, r::DNASearchResult)
     r.scan && throw(ArgumentError("the models are needed to score their alignments"))
     isempty(r) && return
-    p = SearchProfile(r.query, Background(r.query.abc))
+    hmm = r.query::ProfileHMM
+    p = SearchProfile(hmm, Background(hmm.abc))
     return foreach(h -> write_alignment_scores(io, r, h, p), r)
 end
 function write_alignment_scores(io::IO, r::DNASearchResult, h::Hit, p::SearchProfile)

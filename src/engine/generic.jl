@@ -14,7 +14,7 @@ GenericMatrix(M::Int, L::Int) = GenericMatrix((fill(-Inf32, M + 1, L + 1) for _ 
 
 "Aligned to the model as a single domain; see [`align`](@ref)."
 function generic_trace(p::SearchProfile, dsq::Vector{UInt8})
-    logodds = p.logodds
+    logodds = p.logodds::LogOdds
     xsc = SpecialScores(length(dsq); multihit = false)
     loop, move = xsc.loop, xsc.move
     fwd = generic_forward(logodds, dsq, xsc)
@@ -292,8 +292,9 @@ function viterbi_path_length(f::GenericMatrix, lo::LogOdds, dsq, xsc::SpecialSco
                 st = State.E
             end
         elseif st == State.E
-            k = xsc.islocal ? something(findlast(k -> same(f.x[X_E, c], f.M[k + 1, c]), 1:M)) : M
-            st = same(f.x[X_E, c], f.M[k + 1, c]) ? State.M : State.D
+            xE = f.x[X_E, c]
+            k = xsc.islocal ? something(findlast(sc -> same(xE, sc), view(f.M, 2:(M + 1), c))) : M
+            st = same(xE, f.M[k + 1, c]) ? State.M : State.D
         elseif st == State.B
             st = same(f.x[X_B, c], f.x[X_N, c] + xsc.move) ? State.N : State.J
         else

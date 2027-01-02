@@ -41,7 +41,8 @@ end
 
 function mask!(msa::MSA, ranges, options::Union{BuildOptions, Nothing}, append::Bool)
     isnothing(options) && check_ranges(ranges, msa.alen, "alignment length")
-    mm = append && !isnothing(msa.mm) ? copy(msa.mm) : fill(UInt8('.'), msa.alen)
+    old = append ? msa.mm : nothing
+    mm = isnothing(old) ? fill(UInt8('.'), msa.alen) : copy(old)
     if !isnothing(options)
         columns = match_columns!(msa, options)
         check_ranges(ranges, length(columns), "computed model length")

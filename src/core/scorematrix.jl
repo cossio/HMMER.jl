@@ -279,13 +279,13 @@ function conditional_probabilities(scores::Matrix{Int}, abc::Alphabet)
     K = abc.K
     f = Float64.(Background(abc).f)
     function excess(lambda) # and its derivative
-        fx = dfx = 0.0
+        total = slope = 0.0 # not `fx` and `dfx`, which would be the variables below
         for i in 1:K, j in 1:K
             p = f[i] * f[j] * exp(lambda * scores[i, j])
-            fx += p
-            dfx += p * scores[i, j]
+            total += p
+            slope += p * scores[i, j]
         end
-        return fx - 1.0, dfx
+        return total - 1.0, slope
     end
     # start above the root, because 0 is a root too
     best = maximum(scores)

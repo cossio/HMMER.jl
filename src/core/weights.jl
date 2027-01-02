@@ -42,7 +42,7 @@ Set position-based weights, which sum to the number of sequences. Consensus colu
 of the reference annotation if `use_rf`, and are otherwise determined from the residues.
 """
 function position_based_weights!(msa::MSA; use_rf::Bool = false)
-    abc = msa.abc
+    abc = msa.abc::Alphabet
     n = nseq(msa)
     n == 1 && (msa.weights[1] = 1.0; return msa)
     minspan = ceil(Int, 0.5f0 * Float32(msa.alen))
@@ -89,7 +89,10 @@ function position_based_weights!(msa::MSA; use_rf::Bool = false)
 end
 
 "Columns marked as consensus in the reference annotation."
-reference_columns(msa::MSA) = findall(c -> msa.abc.inmap[c + 1] != gapcode(msa.abc), msa.rf)
+function reference_columns(msa::MSA)
+    abc = msa.abc::Alphabet
+    return findall(c -> abc.inmap[c + 1] != gapcode(abc), msa.rf::Annotation)
+end
 
 # --- other weighting schemes ---
 
@@ -97,9 +100,10 @@ reference_columns(msa::MSA) = findall(c -> msa.abc.inmap[c + 1] != gapcode(msa.a
 function tree_weights!(msa::MSA)
     n = nseq(msa)
     n == 1 && (msa.weights[1] = 1.0; return msa)
+    abc = msa.abc::Alphabet
     D = zeros(n, n)
     for i in 1:n, j in (i + 1):n
-        D[j, i] = D[i, j] = 1.0 - pairwise_identity(msa.abc, msa.rows[i], msa.rows[j])
+        D[j, i] = D[i, j] = 1.0 - pairwise_identity(abc, msa.rows[i], msa.rows[j])
     end
     tree = upgma!(D)
     size_of = zeros(Int, n - 1)

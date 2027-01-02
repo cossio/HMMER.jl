@@ -187,13 +187,14 @@ search(f, hmms, sequences; threads::Integer = Threads.nthreads(), options...) =
     search(f, hmms, sequences, SearchOptions(; options...), threads)
 
 function search(f, hmms, sequences, options::SearchOptions, threads::Integer)
-    database, abc = nothing, nothing
+    opened = nothing # the database and its alphabet, which is that of the first model
     # several models go through the database together, to parse it fewer times
     for batch in Iterators.partition(hmms, 64)
-        if isnothing(abc)
+        if isnothing(opened)
             abc = model(first(batch)).abc
-            database = open_database(sequences, abc)
+            opened = (open_database(sequences, abc), abc)
         end
+        database, abc = opened
         for hmm in map(model, batch)
             check_searchable(hmm, abc)
             options.cutoffs === :none || model_cutoffs(hmm, options)

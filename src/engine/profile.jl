@@ -129,7 +129,7 @@ Base.@kwdef struct SearchProfile
     M::Int = hmm.M
     abc::Alphabet = hmm.abc
     evparam::NTuple{6, Float32}
-    composition::Vector{Float32} = hmm.composition
+    composition::Vector{Float32} = hmm.composition::Vector{Float32}
     logodds::Union{LogOdds, Nothing} = nothing # not known if the model is from a pressed database, nor the tables of SSV and MSV
     # SSV: one diagonal per lane; see `filters.jl`
     ssv_bands::Int = 0

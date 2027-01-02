@@ -122,17 +122,18 @@ function scan_model!(found, j::Int, ws::Workspace, bg::Background, windows::Vect
                 st = LongTargetState(long_target_profile(db, i))
                 options.cutoffs === :none || model_cutoffs(st.model.p.hmm, options) # fails if it does not have them
             end
+            state = st # a variable that does not change, for the closures
             origin = Origin(i, sq.name, sq.acc, sq.desc, complement ? L : 1, complement, L)
             from = length(hits)
-            with_flush_to_zero(() -> search_windows!(hits, ws, st, windows, dsq, origin, options, counts))
-            foreach(h -> name_hit!(h, st.model.p.hmm), view(hits, (from + 1):length(hits)))
+            with_flush_to_zero(() -> search_windows!(hits, ws, state, windows, dsq, origin, options, counts))
+            foreach(h -> name_hit!(h, state.model.p.hmm), view(hits, (from + 1):length(hits)))
         end
         found[q][j] = (hits, counts, (time_ns() - started) / 1.0e9)
     end
     return
 end
 
-function dna_scan_result(sq::Sequence, hits::Vector{Hit}, counts::SearchCounts, db::DNAModelDatabase, dna_options::DNAOptions, times...)
+function dna_scan_result(sq::Sequence, hits::Vector{Hit}, counts::SearchCounts, db::DNAModelDatabase, dna_options::DNAOptions, cpu_seconds, elapsed_seconds)
     options = dna_options.search
     searched = length(sq) * (dna_options.strand === :both ? 2 : 1)
     for h in hits
@@ -145,7 +146,7 @@ function dna_scan_result(sq::Sequence, hits::Vector{Hit}, counts::SearchCounts, 
     end
     cutoffs(h) = (x = get(thresholds, h.index, nothing); isnothing(x) ? (options.T, options.incT) : (x, x))
     sort!(hits; by = h -> (h.name, position_key(h)...), alg = Base.Sort.MergeSort)
-    return DNASearchResult(sq, true, hits, counts, counts.residues, options, h -> -h.log_pvalue, cutoffs, times...)
+    return DNASearchResult(sq, true, hits, counts, counts.residues, options, h -> -h.log_pvalue, cutoffs, cpu_seconds, elapsed_seconds)
 end
 
 """
