@@ -154,7 +154,7 @@ function PressedDatabase(path::AbstractString)
             push!(lengths, M)
             push!(offsets, position(io) + 1)
             Q = nsegments(M, PRESSED_LANES)
-            skip(io, MSV_HEADER_SIZE + PRESSED_LANES * abc.Kp * (2Q + EXTRA_SSV_VECTORS) + MSV_FOOTER_SIZE)
+            skip(io, MSV_HEADER_SIZE + PRESSED_LANES * this.Kp * (2Q + EXTRA_SSV_VECTORS) + MSV_FOOTER_SIZE)
             read(io, UInt32) == MSV_MAGIC || fail("bad sentinel magic; ", msvpath, " file corrupted?")
         end
     end
