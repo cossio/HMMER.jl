@@ -59,33 +59,30 @@ function write_binary_hmm(io::IO, hmm::ProfileHMM; version::Char = 'f')
     return nothing
 end
 
-"Version of the format, `a` to `f`, of the binary HMM at `pos`; `nothing` if there isn't one."
-function binary_hmm_version(bytes::Vector{UInt8}, pos::Int)
-    length(bytes) - pos >= 3 || return nothing
-    magic = read_value!(ByteCursor(bytes, pos, ""), UInt32)
-    i = findfirst(==(magic), BINARY_HMM_MAGIC)
-    return maybe(i -> 'a' + (i - 1), i)
-end
+"Version of the format, `a` to `f`, for a magic number; `nothing` if it isn't one."
+binary_hmm_version(magic::UInt32) = maybe(i -> 'a' + (i - 1), findfirst(==(magic), BINARY_HMM_MAGIC))
+"Likewise, of the binary HMM at `pos`; `nothing` if there isn't one."
+binary_hmm_version(bytes::Vector{UInt8}, pos::Int) =
+    length(bytes) - pos >= 3 ? binary_hmm_version(only(reinterpret(UInt32, view(bytes, pos:(pos + 3))))) : nothing
 
-"Read the model at the position of `c`, in any of the HMMER3 binary formats."
-function read_binary_hmm!(c::ByteCursor)
-    version = binary_hmm_version(c.bytes, c.pos)
-    isnothing(version) && fail("bad format in binary HMM file ", c.path, ": bad magic number at start of HMM")
-    advance!(c, 4)
-    flags, M, code = read_value!(c, NTuple{3, Int32})
-    abc = alphabet_from_code(code, c.path)
-    1 <= M <= length(c.bytes) ÷ (8 * abc.K) || fail("bad format in binary HMM file ", c.path, ": invalid model length ", M)
+"Read a model in any of the HMMER3 binary formats, from the file `path`."
+function read_binary_hmm(io::IO, path::AbstractString)
+    version = binary_hmm_version(read(io, UInt32))
+    isnothing(version) && fail("bad format in binary HMM file ", path, ": bad magic number at start of HMM")
+    flags, M, code = read_numbers(io, Int32, 3)
+    abc = alphabet_from_code(code, path)
+    1 <= M <= (position(io) + bytesavailable(io)) ÷ (8 * abc.K) || fail("bad format in binary HMM file ", path, ": invalid model length ", M)
     has(bit) = flags & bit != 0
     hmm = ProfileHMM(M, abc)
-    hmm.match[:, 2:end] = read_values!(c, Matrix{Float32}(undef, abc.K, M))
+    hmm.match[:, 2:end] = read!(io, Matrix{Float32}(undef, abc.K, M))
     hmm.match[1, 1] = 1
-    read_values!(c, hmm.insert)
-    read_values!(c, hmm.transitions)
+    read!(io, hmm.insert)
+    read!(io, hmm.transitions)
     function string!()
-        n = Int(read_value!(c, Int32))
-        return n == 0 ? nothing : read_string!(c, n - 1)
+        n = read(io, Int32)
+        return n == 0 ? nothing : read_string(io, n - 1, path)
     end
-    annotation!(bit) = has(bit) ? read_values!(c, Vector{UInt8}(undef, M + 2))[2:(M + 1)] : nothing
+    annotation!(bit) = has(bit) ? read!(io, Vector{UInt8}(undef, M + 2))[2:(M + 1)] : nothing
     hmm.name = something(string!(), "")
     has(HAS_ACC) && (hmm.acc = string!())
     has(HAS_DESC) && (hmm.desc = string!())
@@ -95,25 +92,25 @@ function read_binary_hmm!(c::ByteCursor)
     hmm.cs = annotation!(HAS_CS)
     annotation!(HAS_SURFACE)
     hmm.comlog = string!()
-    hmm.nseq = read_value!(c, Int32)
-    hmm.eff_nseq = read_value!(c, Float32)
-    version >= 'c' && (hmm.max_length = read_value!(c, Int32))
+    hmm.nseq = read(io, Int32)
+    hmm.eff_nseq = read(io, Float32)
+    version >= 'c' && (hmm.max_length = read(io, Int32))
     hmm.date = string!()
-    has(HAS_MAP) && (hmm.map = read_values!(c, Vector{Int32}(undef, M + 1))[2:end])
-    checksum = read_value!(c, UInt32)
+    has(HAS_MAP) && (hmm.map = read!(io, Vector{Int32}(undef, M + 1))[2:end])
+    checksum = read(io, UInt32)
     has(HAS_CHECKSUM) && (hmm.checksum = checksum)
     if version >= 'b'
-        ev = read_value!(c, NTuple{6, Float32})
+        ev = read_numbers(io, Float32, 6)
     else
-        lambda, mu, tau = read_value!(c, NTuple{3, Float32})
+        lambda, mu, tau = read_numbers(io, Float32, 3)
         ev = (mu, lambda, mu, lambda, tau, lambda)
     end
     has(HAS_EVPARAM) && (hmm.evparam = ev)
-    cutoffs = read_value!(c, NTuple{6, Float32})
+    cutoffs = read_numbers(io, Float32, 6)
     has(HAS_GA) && (hmm.ga = cutoffs[1:2])
     has(HAS_TC) && (hmm.tc = cutoffs[3:4])
     has(HAS_NC) && (hmm.nc = cutoffs[5:6])
-    has(HAS_COMPOSITION) && (hmm.composition = read_values!(c, Vector{Float32}(undef, abc.K)))
+    has(HAS_COMPOSITION) && (hmm.composition = read!(io, Vector{Float32}(undef, abc.K)))
     version < 'e' && set_consensus!(hmm)
     return hmm
 end

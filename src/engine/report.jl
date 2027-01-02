@@ -403,12 +403,7 @@ function write_pfam_table(io::IO, r::SearchResult)
         )
     end
     domains = [(h, n, d) for h in r for (n, d) in enumerate(Iterators.filter(d -> d.reported, h.domains))]
-    function before((h1, _, a), (h2, _, b))
-        x, y = sort_key(a, r.options), sort_key(b, r.options)
-        x == y || return x > y
-        return h1.name == h2.name ? a.alignment.seq_from < b.alignment.seq_from : h1.name < h2.name
-    end
-    sort!(domains; lt = before)
+    sort!(domains; by = ((h, _, d),) -> (descending(sort_key(d, r.options)), h.name, d.alignment.seq_from))
     print(io, "\n# Domain scores\n# -------------\n#\n")
     print(io, "# ", padright(" name", w - 1), "   bits   E-value   hit  bias env-st env-en ali-st ali-en hmm-st hmm-en     description\n")
     print(io, "# ", padleft("-"^19, w - 1), " ------ --------- ----- ----- ------ ------ ------ ------ ------ ------      ---------------------\n")

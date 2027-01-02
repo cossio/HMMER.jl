@@ -27,17 +27,21 @@ known_format(formats, name, kind) =
 ismultirecord(format::Symbol) = format in (:stockholm, :pfam, :phylip, :phylips)
 
 # ---------------------------------------------------------------------------------------
-# Bytes, lines and tokens. Pieces of a line are ranges of indices into the file's bytes.
+# Bytes, lines and tokens
 
-isblankbyte(c::UInt8) = c == 0x20 || c == 0x09
-isspacebyte(c::UInt8) = c == 0x20 || 0x09 <= c <= 0x0d
+# as in C, only ASCII characters count
 isupperbyte(c::UInt8) = 0x41 <= c <= 0x5a
 islowerbyte(c::UInt8) = 0x61 <= c <= 0x7a
 isalphabyte(c::UInt8) = isupperbyte(c & 0xdf) && c < 0x80
 isalnumbyte(c::UInt8) = isalphabyte(c) || 0x30 <= c <= 0x39
 isgraphbyte(c::UInt8) = 0x21 <= c <= 0x7e
+isblankbyte(c::UInt8) = c == 0x20 || c == 0x09
+isspacebyte(c::UInt8) = c == 0x20 || 0x09 <= c <= 0x0d
 upperbyte(c::UInt8) = islowerbyte(c) ? c - 0x20 : c
 lowerbyte(c::UInt8) = isupperbyte(c) ? c + 0x20 : c
+isblank(c::AbstractChar) = c == ' ' || c == '\t'
+isblank(line::AbstractString) = all(isblank, line)
+iswhitespace(c::AbstractChar) = c == ' ' || '\t' <= c <= '\r'
 
 "The path of a file, or `-` for the standard input; or a stream."
 const Input = Union{AbstractString, IO}
@@ -61,34 +65,43 @@ isgzipped(data::Vector{UInt8}) = length(data) > 2 && data[1] == 0x1f && data[2] 
 isgzipped(path::AbstractString) = isgzipped(open(io -> read(io, 3), path))
 maybe_gunzip(data::Vector{UInt8}) = isgzipped(data) ? gunzip(data) : data
 
-mutable struct LineReader
+"A piece of the text of a file, which is not copied. It may not be valid UTF-8."
+const Text = SubString{StringView{Vector{UInt8}}}
+
+"Iterates over the lines of a file, without their `\\n` or `\\r\\n`."
+mutable struct LineReader <: RecordReader{Text}
     const data::Vector{UInt8}
     pos::Int      # start of the next line
+    start::Int    # start of the last line read
     lineno::Int   # number of lines read so far
 end
-LineReader(data::Vector{UInt8}, pos::Int = 1) = LineReader(data, pos, 0)
+LineReader(data::Vector{UInt8}, pos::Int = 1) = LineReader(data, pos, pos, 0)
 
-"Read a line, without its `\\n` or `\\r\\n`; `nothing` at the end of the file."
-function nextline!(r::LineReader)
-    start = r.pos
-    start > length(r.data) && return nothing
-    newline = findnext(==(0x0a), r.data, start)
+has_next(r::LineReader) = r.pos <= length(r.data)
+
+"Read a line; `nothing` at the end of the file."
+@inline function read_next(r::LineReader)
+    has_next(r) || return nothing
+    r.start = r.pos
+    newline = findnext(==(0x0a), r.data, r.start)
     stop = something(newline, length(r.data) + 1) - 1
     r.pos = stop + 2
     r.lineno += 1
-    !isnothing(newline) && stop >= start && r.data[stop] == 0x0d && (stop -= 1)
-    return start:stop
+    text = StringView(r.data)
+    # `thisind`, because the bytes around the line may not be text
+    line = SubString(text, thisind(text, r.start), thisind(text, stop))
+    return isnothing(newline) ? line : chopsuffix(line, "\r")
 end
 
-isblank(data, line) = all(i -> isblankbyte(data[i]), line)
+"Go back to the start of the last line read."
+unread!(r::LineReader) = (r.pos = r.start; r.lineno -= 1; nothing)
 
 "Read up to the next line that isn't blank."
 function nextdata!(r::LineReader)
-    line = nextline!(r)
-    while !isnothing(line) && isblank(r.data, line)
-        line = nextline!(r)
+    for line in r
+        isblank(line) || return line
     end
-    return line
+    return nothing
 end
 
 "The value of `f()`, after which the reader goes back to where it was."
@@ -99,38 +112,26 @@ function lookahead(f, r::LineReader)
     return value
 end
 
-"Split off the first whitespace-delimited token: `(token, rest)`, or `nothing` if there is none."
-function token(data, line)
-    n = last(line)
-    i = something(findnext(!isblankbyte, data, first(line)), n + 1)
-    i > n && return nothing
-    j = i
-    while j <= n && !isblankbyte(data[j])
-        j += 1
-    end
-    k = j
-    while k <= n && isblankbyte(data[k])
-        k += 1
-    end
-    return i:(j - 1), k:n
+"Index of the first of the `bytes` from `start` on that doesn't satisfy `pred`; one past the end if they all do."
+skip_while(pred::F, bytes, start) where {F} = something(findnext(!pred, bytes, start), length(bytes) + 1)
+
+"Split off the first word of a line: `(word, rest)`, or `nothing` if there is none. Separators must be ASCII."
+@inline function token(line::Text, isseparator::F = isblank) where {F}
+    bytes = codeunits(line) # faster than characters
+    separates(c) = isseparator(Char(c))
+    start = skip_while(separates, bytes, 1)
+    start > length(bytes) && return nothing
+    stop = skip_while(!separates, bytes, start)
+    return SubString(line, start, prevind(line, stop)), SubString(line, skip_while(separates, bytes, stop))
 end
 
-trimleft(pred, data, line) = (something(findfirst(i -> !pred(data[i]), line), length(line) + 1) - 1 + first(line)):last(line)
-trimright(pred, data, line) = first(line):(first(line) - 1 + something(findlast(i -> !pred(data[i]), line), 0))
-
-bytestring(data, r) = String(data[r])
-matches(data, r, s::AbstractString) = length(r) == ncodeunits(s) && view(data, r) == codeunits(s)
-hasprefix(data, r, s::AbstractString) = length(r) >= ncodeunits(s) && matches(data, first(r) .+ (0:(ncodeunits(s) - 1)), s)
-contains_bytes(data, r, s::AbstractString) = !isnothing(findfirst(codeunits(s), view(data, r)))
-
-"Append `data[r]` translated by `inmap` to `row`. Returns `false` if there are illegal characters."
-function append_symbols!(row::Vector{UInt8}, inmap::Vector{UInt8}, data::Vector{UInt8}, r::UnitRange{Int})
-    checkbounds(data, r)
+"Append `symbols` translated by `inmap` to `row`. Returns `false` if there are illegal characters."
+function append_symbols!(row::Vector{UInt8}, inmap::Vector{UInt8}, symbols::AbstractVector{UInt8})
     n = length(row)
-    resize!(row, n + length(r))
+    resize!(row, n + length(symbols))
     illegal = false
-    @inbounds for i in r
-        x = inmap[Int(data[i]) + 1]
+    @inbounds for i in eachindex(symbols)
+        x = inmap[Int(symbols[i]) + 1]
         row[n + 1] = x
         n += x < 0x80
         illegal |= x == DSQ_ILLEGAL
@@ -139,39 +140,21 @@ function append_symbols!(row::Vector{UInt8}, inmap::Vector{UInt8}, data::Vector{
     return !illegal
 end
 
-"Do the bytes look like a real number to Easel (`esl_mem_IsReal`)?"
-function isreal_token(data, r)
-    i, stop = first(r), last(r)
-    data[i] in (UInt8('-'), UInt8('+')) && (i += 1)
-    digits = points = exponents = 0
-    for c in view(data, i:stop)
-        if 0x30 <= c <= 0x39
-            digits += 1
-        elseif c == UInt8('.')
-            (points > 0 || exponents > 0) && return false
-            points += 1
-        elseif c in (UInt8('e'), UInt8('E'))
-            exponents > 0 && return false
-            exponents += 1
-        end
-    end
-    return digits > 0
+"Does a token look like a real number to Easel (`esl_mem_IsReal`)? It doesn't mind other characters."
+function isreal_token(token)
+    mantissa, exponents... = split(token, in("eE"))
+    return any(isdigit, token) && count(==('.'), mantissa) <= 1 &&
+        length(exponents) <= 1 && !any(contains('.'), exponents)
 end
-parse_real(data, r) = @ccall strtod(bytestring(data, r)::Cstring, C_NULL::Ptr{Cvoid})::Cdouble
+parse_real(token) = @ccall strtod(String(token)::Cstring, C_NULL::Ptr{Cvoid})::Cdouble
 
 "Parse the start of a token as a C integer (decimal, 0 octal or 0x hex); `nothing` if it isn't one."
-function parse_int32(data, r)
-    s = bytestring(data, r)
-    m = match(r"^(-?)(?:0x([0-9a-fA-F]+)|(0[0-7]*)(?!x)|([0-9]+))", s)
+function parse_int32(token)
+    m = match(r"^(-?)(?:0x([0-9a-fA-F]+)|(0[0-7]*)(?!x)|([0-9]+))", token)
     isnothing(m) && return nothing
     sign, hex, octal, decimal = m.captures
-    value = if !isnothing(hex)
-        tryparse(Int32, hex; base = 16)
-    elseif !isnothing(octal)
-        tryparse(Int32, octal; base = 8)
-    else
-        tryparse(Int32, decimal)
-    end
+    digits, base = !isnothing(hex) ? (hex, 16) : !isnothing(octal) ? (octal, 8) : (something(decimal), 10)
+    value = tryparse(Int32, digits; base)
     return isnothing(value) ? nothing : Int(sign == "-" ? -value : value)
 end
 
@@ -218,14 +201,12 @@ function MSAReader(data::Vector{UInt8}, source::AbstractString; format = nothing
     else
         fmt = known_format(MSA_FORMATS, format, "alignment file")
     end
-    if abc === :guess
-        abc = guess_msa_alphabet(data, fmt, namewidth)
-        isnothing(abc) && openfail(
-            "couldn't guess alphabet (maybe try --dna/--rna/--amino if available)",
-            "\n   while parsing for $(MSA_FORMATS[fmt]) format",
-        )
-    end
-    return MSAReader(LineReader(data), source, fmt, abc, msa_inmap(fmt, abc), namewidth)
+    alphabet::Union{Alphabet, Nothing} = abc === :guess ? guess_msa_alphabet(data, fmt, namewidth) : abc
+    abc === :guess && isnothing(alphabet) && openfail(
+        "couldn't guess alphabet (maybe try --dna/--rna/--amino if available)",
+        "\n   while parsing for $(MSA_FORMATS[fmt]) format",
+    )
+    return MSAReader(LineReader(data), source, fmt, alphabet, msa_inmap(fmt, alphabet), namewidth)
 end
 
 Base.show(io::IO, r::MSAReader) = print(io, "MSAReader(", repr(r.source), ", ", repr(r.format), ")")
@@ -250,10 +231,9 @@ read_msas(input; kws...) = collect(MSAReader(input; kws...))
 
 "The first line of the next alignment, after blank lines and comments; `nothing` at the end of the input."
 function first_line!(r::MSAReader)
-    data = r.lines.data
-    iscomment(line) = hasprefix(data, line, "#") && (
-        r.format in (:stockholm, :pfam) ? !hasprefix(data, line, "# STOCKHOLM") :
-            r.format === :selex && !hasprefix(data, line, "#=")
+    iscomment(line) = startswith(line, "#") && (
+        r.format in (:stockholm, :pfam) ? !startswith(line, "# STOCKHOLM") :
+            r.format === :selex && !startswith(line, "#=")
     )
     line = nextdata!(r.lines)
     while !isnothing(line) && iscomment(line)
@@ -281,9 +261,9 @@ parsefail(r::MSAReader, msg...) = fail(
     "\n   at or near line ", r.lines.lineno,
 )
 
-"Append the sequence characters `line` to `row`."
-function append_row!(r::MSAReader, row, line, msg = "one or more invalid sequence characters")
-    append_symbols!(row, r.inmap, r.lines.data, line) || parsefail(r, msg)
+"Append `symbols`, the bytes of a part of a line, to `row`."
+function append_row!(r::MSAReader, row, symbols, msg = "one or more invalid sequence characters")
+    append_symbols!(row, r.inmap, symbols) || parsefail(r, msg)
     return row
 end
 
@@ -339,15 +319,15 @@ function guess_msa_format(data::Vector{UInt8}, source::AbstractString)
     suffix = get(MSA_SUFFIXES, last(splitext(endswith(source, ".gz") ? chop(source; tail = 3) : source)), nothing)
     line = nextdata!(LineReader(data))
     isnothing(line) && return "can't guess alignment input format: empty file/no data"
-    if hasprefix(data, line, "# STOCKHOLM")
+    if startswith(line, "# STOCKHOLM")
         return suffix === :pfam ? :pfam : :stockholm, 10
-    elseif hasprefix(data, line, ">")
+    elseif startswith(line, ">")
         return suffix === :a2m ? :a2m : :afa, 10
-    elseif hasprefix(data, line, "CLUSTAL")
+    elseif startswith(line, "CLUSTAL")
         return :clustal, 10
-    elseif contains_bytes(data, line, "multiple sequence alignment")
+    elseif contains(line, "multiple sequence alignment")
         return :clustallike, 10
-    elseif occursin(r"^[ \t]*[0-9]+[ \t]+[0-9]+(?:[ \t]|$)", bytestring(data, line))
+    elseif occursin(r"^[ \t]*[0-9]+[ \t]+[0-9]+(?:[ \t]|$)", line)
         return suffix in (:phylip, :phylips) ? (suffix, 10) : guess_phylip_format(data)
     elseif suffix === :selex
         return :selex, 10
@@ -361,11 +341,11 @@ end
 function looks_like_selex(data::Vector{UInt8})
     r = LineReader(data)
     nblocks = nseq = block_nseq = width = 0
-    firstname = 1:0
-    while (line = nextline!(r)) !== nothing
-        any(tag -> hasprefix(data, line, tag), ("#=RF", "#=CS", "#=SS", "#=SA")) && return true
-        hasprefix(data, line, "#") && continue
-        if isblank(data, line)
+    firstname = nothing
+    for line in r
+        any(tag -> startswith(line, tag), ("#=RF", "#=CS", "#=SS", "#=SA")) && return true
+        startswith(line, "#") && continue
+        if isblank(line)
             block_nseq > 0 && block_nseq != nseq && return false
             nblocks += nseq > 0
             nblocks >= 3 && return true
@@ -373,16 +353,16 @@ function looks_like_selex(data::Vector{UInt8})
             nseq = width = 0
             continue
         end
-        name, rest = token(data, line)
+        name, rest = token(line)
         if nseq == 0
             nblocks == 0 && (firstname = name)
-            view(data, name) == view(data, firstname) || return false
+            name == firstname || return false
         end
-        t = token(data, rest)
+        t = token(rest)
         isnothing(t) && return false
         seq, rest = t
-        width > 0 && length(seq) != width && return false
-        width = length(seq)
+        width > 0 && ncodeunits(seq) != width && return false
+        width = ncodeunits(seq)
         isempty(rest) || return false
         nseq += 1
     end
@@ -397,10 +377,10 @@ isphylip(c::UInt8) = isupperbyte(c) || c in codeunits("-*?.")
 function phylip_header!(r::LineReader)
     line = nextdata!(r)
     isnothing(line) && return nothing
-    tok, rest = token(r.data, line)
-    nseq = parse_int32(r.data, tok)
-    t = token(r.data, rest)
-    alen = isnothing(t) ? nothing : parse_int32(r.data, first(t))
+    tok, rest = token(line)
+    nseq = parse_int32(tok)
+    t = token(rest)
+    alen = isnothing(t) ? nothing : parse_int32(first(t))
     line = nextdata!(r)
     (isnothing(nseq) || isnothing(alen) || isnothing(line) || nseq < 1) && return nothing
     return nseq, alen, line
@@ -420,7 +400,6 @@ end
 
 "`(number of blocks, name width)` if the file is consistent with interleaved PHYLIP."
 function check_interleaved(r::LineReader)
-    data = r.data
     header = phylip_header!(r)
     isnothing(header) && return nothing
     nseq, alen, line = header
@@ -428,11 +407,11 @@ function check_interleaved(r::LineReader)
     codes = first_codes = UInt8[]
     nblocks = nres1 = nres2 = 0
     while !isnothing(line)
-        codes = fill(UInt8('?'), length(line))
+        codes = fill(UInt8('?'), ncodeunits(line))
         for _ in 1:nseq
             isnothing(line) && return nothing
-            collate_columns!(codes, view(data, line)) || return nothing
-            line = nextline!(r)
+            collate_columns!(codes, codeunits(line)) || return nothing
+            line = read_next(r)
         end
         if nblocks == 0
             first_codes = codes
@@ -443,8 +422,8 @@ function check_interleaved(r::LineReader)
         end
         nblocks += 1
         nres1 + nres2 == alen && return nblocks, 10
-        while !isnothing(line) && all(==(0x09), view(data, line))
-            line = nextline!(r)
+        while !isnothing(line) && all(==('\t'), line)
+            line = read_next(r)
         end
     end
     # the residues on the right of the first block must start right after the names
@@ -460,8 +439,8 @@ function check_interleaved(r::LineReader)
     return nblocks, width <= 10 <= c ? 10 : width
 end
 
-function collate_columns!(codes::Vector{UInt8}, line)
-    for (i, c) in enumerate(line)
+function collate_columns!(codes::Vector{UInt8}, bytes)
+    for (i, c) in enumerate(bytes)
         if i > length(codes)
             isphylip(c) && return false
         elseif isphylip(c)
@@ -490,12 +469,12 @@ function check_sequential(r::LineReader, namewidth::Int)
         while nres < alen
             isnothing(line) && return false
             # like Easel, skip the name on all lines: this only accepts sequences on a single line
-            nres += count(isphylip, view(r.data, (first(line) + namewidth):last(line)))
-            line = nextline!(r)
+            nres += count(isphylip, Iterators.drop(codeunits(line), namewidth))
+            line = read_next(r)
         end
         nres == alen || return false
-        while !isnothing(line) && all(==(0x09), view(r.data, line))
-            line = nextline!(r)
+        while !isnothing(line) && all(==('\t'), line)
+            line = read_next(r)
         end
     end
     return true
@@ -503,34 +482,33 @@ end
 
 "The name width that makes the file consistent with sequential PHYLIP, or `nothing`."
 function check_sequential(r::LineReader)
-    data = r.data
     header = phylip_header!(r)
     isnothing(header) && return nothing
     nseq, alen, line = header
-    lines = [line]
+    lines = [codeunits(line)]
     while (line = nextdata!(r)) !== nothing
-        push!(lines, line)
+        push!(lines, codeunits(line))
     end
     perseq, extra = divrem(length(lines), nseq)
     extra == 0 || return nothing
-    residues(l) = count(isphylip, view(data, l))
+    residues(l) = count(isphylip, l)
     first_nres = alen - sum(residues, lines[2:perseq]; init = 0)
     # the first residue is the one with `first_nres` residues from there to the end of the line
     name_line = lines[1]
     nres = 0
     width = nothing
     for i in reverse(eachindex(name_line))
-        isphylip(data[name_line[i]]) || (first_nres == 0 && (width = i - 1); continue)
+        isphylip(name_line[i]) || (first_nres == 0 && (width = i - 1); continue)
         nres += 1
         nres == first_nres && (width = i - 1; break)
     end
     isnothing(width) && return nothing
-    blank_name(l) = all(i -> i > length(data) || isspacebyte(data[i]), first(l) .+ (0:(width - 1)))
-    blank_name(lines[perseq]) && return nothing
+    blank_name(l, width) = all(isspacebyte, first(l, width))
+    blank_name(lines[perseq], width) && return nothing
     for j in 1:(min(nseq, 100) - 1)
         l = lines[j * perseq + 1]
-        length(l) > width && isphylip(data[l[width + 1]]) || return nothing
-        blank_name(l) && return nothing
+        length(l) > width && isphylip(l[width + 1]) || return nothing
+        blank_name(l, width) && return nothing
         nres = residues(l[(width + 1):end]) + sum(residues, lines[(j * perseq + 2):((j + 1) * perseq)]; init = 0)
         nres == alen || return nothing
     end
@@ -548,16 +526,17 @@ function guess_msa_alphabet(data::Vector{UInt8}, format::Symbol, namewidth::Int)
     nres = 0
     thresholds = [500, 5000, 50000]
     while (line = nextdata!(r)) !== nothing
+        skip = 0
         if format in (:a2m, :afa)
-            line = trimleft(isspacebyte, data, line)
-            hasprefix(data, line, ">") && continue
+            line = lstrip(iswhitespace, line)
+            startswith(line, ">") && continue
         elseif format in (:phylip, :phylips)
-            line = line[(min(namewidth, length(line)) + 1):end]
+            skip = namewidth
         else
-            tok, line = token(data, line)
-            format in (:stockholm, :pfam, :selex) && data[first(tok)] == UInt8('#') && continue
+            tok, line = token(line)
+            format in (:stockholm, :pfam, :selex) && startswith(tok, "#") && continue
         end
-        nres = count_letters!(ct, view(data, line), nres, typemax(Int))
+        nres = count_letters!(ct, view(codeunits(line), (skip + 1):ncodeunits(line)), nres, typemax(Int))
         if !isempty(thresholds) && nres > first(thresholds)
             abc = guess_alphabet(ct)
             isnothing(abc) || return abc
@@ -588,34 +567,33 @@ Base.@kwdef mutable struct StockholmBlocks
 end
 
 function read_stockholm(r::MSAReader)
-    data = r.lines.data
     line = first_line!(r)
     isnothing(line) && return nothing
-    hasprefix(data, line, "# STOCKHOLM 1.") || parsefail(r, "missing Stockholm header")
+    startswith(line, "# STOCKHOLM 1.") || parsefail(r, "missing Stockholm header")
 
     msa = MSA(Vector{UInt8}[], String[], r.abc)
     b = StockholmBlocks()
     while true
-        line = nextline!(r.lines)
+        line = read_next(r.lines)
         isnothing(line) && parsefail(r, "missing // terminator after MSA")
-        line = trimleft(isblankbyte, data, line)
-        if isempty(line) || hasprefix(data, line, "//")
+        line = lstrip(isblank, line)
+        if isempty(line) || startswith(line, "//")
             b.in_block && end_block!(r, b, msa)
             isempty(line) || break
-        elseif data[first(line)] != UInt8('#')
+        elseif !startswith(line, "#")
             parse_sequence_line!(r, b, msa, line)
-        elseif hasprefix(data, line, "#=GF")
+        elseif startswith(line, "#=GF")
             parse_gf!(r, msa, line)
-        elseif hasprefix(data, line, "#=GS")
+        elseif startswith(line, "#=GS")
             parse_gs!(r, b, msa, line)
-        elseif hasprefix(data, line, "#=GC")
+        elseif startswith(line, "#=GC")
             parse_gc!(r, b, msa, line)
-        elseif hasprefix(data, line, "#=GR")
+        elseif startswith(line, "#=GR")
             parse_gr!(r, b, msa, line)
-        elseif matches(data, line, "# STOCKHOLM 1.0")
+        elseif line == "# STOCKHOLM 1.0"
             parsefail(r, "two # STOCKHOLM 1.0 headers in a row?")
         else
-            push!(msa.comments, bytestring(data, trimleft(isspacebyte, data, line[2:end])))
+            push!(msa.comments, String(lstrip(iswhitespace, chopprefix(line, "#"))))
         end
     end
     b.nblocks == 0 && parsefail(r, "no alignment data followed Stockholm header")
@@ -656,9 +634,9 @@ function end_block!(r::MSAReader, b::StockholmBlocks, msa::MSA)
 end
 
 "Sequence number of `name`, which is added to the alignment if it is new."
-function sequence_number!(b::StockholmBlocks, msa::MSA, data, name)
-    b.next <= nseq(msa) && matches(data, name, msa.names[b.next]) && return b.next
-    s = bytestring(data, name)
+function sequence_number!(b::StockholmBlocks, msa::MSA, name)
+    b.next <= nseq(msa) && name == msa.names[b.next] && return b.next
+    s = String(name)
     return get!(b.index, s) do
         push!(msa.names, s)
         push!(msa.rows, UInt8[])
@@ -669,80 +647,81 @@ end
 
 "The next two tokens of a line of annotation, after checking its `#=G?` tag."
 function annotation_token(r::MSAReader, line, missing_msg)
-    t = token(r.lines.data, line)
+    t = token(line)
     isnothing(t) && parsefail(r, missing_msg)
     return t
 end
 function annotation_start(r::MSAReader, line)
-    tag, rest = token(r.lines.data, line)
-    length(tag) == 4 || parsefail(r, "faux ", bytestring(r.lines.data, line[1:4]), " line?")
+    tag, rest = token(line)
+    ncodeunits(tag) == 4 || parsefail(r, "faux ", first(line, 4), " line?")
     return rest
 end
 
 function parse_gf!(r::MSAReader, msa::MSA, line)
-    data = r.lines.data
     tag, rest = annotation_token(r, annotation_start(r, line), "#=GF line is missing <tag>, annotation")
-    tag = bytestring(data, tag)
+    tag = String(tag)
     if tag == "ID" || tag == "AC"
         what = tag == "ID" ? "name" : "accession"
         value, extra = annotation_token(r, rest, "No $what found on #=GF $tag line")
         isempty(extra) || parsefail(r, "#=GF $tag line should have only one $what (no whitespace allowed)")
-        setproperty!(msa, tag == "ID" ? :name : :acc, bytestring(data, value))
+        setproperty!(msa, tag == "ID" ? :name : :acc, String(value))
     elseif tag == "DE"
-        msa.desc = bytestring(data, rest)
+        msa.desc = String(rest)
     elseif tag == "AU"
-        msa.author = bytestring(data, rest)
+        msa.author = String(rest)
     elseif haskey(GF_CUTOFFS, tag)
         value, rest = annotation_token(r, rest, "No $tag threshold value found on #=GF $tag line")
         for i in 1:2
-            if !(i == 1 && tag == "NC" && matches(data, value, "undefined"))
-                isreal_token(data, value) || parsefail(r, "Expected a real number for $tag$i value on #=GF $tag line")
-                msa.cutoffs[GF_CUTOFFS[tag] + i - 1] = parse_real(data, value)
+            if !(i == 1 && tag == "NC" && value == "undefined")
+                isreal_token(value) || parsefail(r, "Expected a real number for $tag$i value on #=GF $tag line")
+                msa.cutoffs[GF_CUTOFFS[tag] + i - 1] = parse_real(value)
             end
-            t = token(data, rest)
+            t = token(rest)
             isnothing(t) && break
             value, rest = t
         end
     else
-        push!(msa.gf, tag => bytestring(data, rest))
+        push!(msa.gf, tag => String(rest))
     end
     return nothing
 end
 
 function parse_gs!(r::MSAReader, b::StockholmBlocks, msa::MSA, line)
-    data = r.lines.data
     name, rest = annotation_token(r, annotation_start(r, line), "#=GS line missing <seqname>, <tag>, annotation")
     tag, rest = annotation_token(r, rest, "#=GS line missing <tag>, annotation")
-    tag = bytestring(data, tag)
-    i = sequence_number!(b, msa, data, name)
-    single_value(what, repeated, plural) = begin
-        value, extra = annotation_token(r, rest, "no $what found on #=GS <seqname> $tag line")
-        repeated && parsefail(r, "sequence has more than one #=GS <seqname> $tag $plural")
-        isempty(extra) || parsefail(r, "#=GS <seqname> $tag line should have only one field, the ", split(what)[1])
-        value
-    end
+    tag = String(tag)
+    i = sequence_number!(b, msa, name)
     if tag == "WT"
-        value = single_value("weight value", msa.weights[i] != -1, "line")
-        isreal_token(data, value) || parsefail(r, "value on #=GS <seqname> WT line isn't a real number")
-        msa.weights[i] = parse_real(data, value)
+        value = single_value(r, tag, rest, "weight value", msa.weights[i] != -1, "line")
+        isreal_token(value) || parsefail(r, "value on #=GS <seqname> WT line isn't a real number")
+        msa.weights[i] = parse_real(value)
         msa.has_weights = true
     elseif tag == "AC"
-        isnothing(msa.sqacc) && (msa.sqacc = [])
-        pad_entries!(msa.sqacc, i)
-        msa.sqacc[i] = bytestring(data, single_value("accession", !isnothing(msa.sqacc[i]), "accession line"))
+        values = pad_entries!(annotation!(() -> Union{String, Nothing}[], msa, :sqacc), i)
+        values[i] = String(single_value(r, tag, rest, "accession", !isnothing(values[i]), "accession line"))
     elseif tag == "DE"
-        isnothing(msa.sqdesc) && (msa.sqdesc = [])
-        pad_entries!(msa.sqdesc, i)
-        isnothing(msa.sqdesc[i]) || parsefail(r, "sequence has more than one #=GS <seqname> DE accession line")
-        msa.sqdesc[i] = bytestring(data, rest)
+        values = pad_entries!(annotation!(() -> Union{String, Nothing}[], msa, :sqdesc), i)
+        isnothing(values[i]) || parsefail(r, "sequence has more than one #=GS <seqname> DE accession line")
+        values[i] = String(rest)
     else
         values = pad_entries!(tagged!(() -> Union{String, Nothing}[], msa.gs, tag), i)
-        value = bytestring(data, rest)
+        value = String(rest)
         values[i] = isnothing(values[i]) ? value : string(values[i], '\n', value)
     end
     b.next = i + 1
     return nothing
 end
+
+"The only token of a `#=GS` line after its tag, which can't be on two lines for the same sequence."
+function single_value(r::MSAReader, tag, text, what, repeated::Bool, plural)
+    value, extra = annotation_token(r, text, "no $what found on #=GS <seqname> $tag line")
+    repeated && parsefail(r, "sequence has more than one #=GS <seqname> $tag $plural")
+    isempty(extra) || parsefail(r, "#=GS <seqname> $tag line should have only one field, the ", first(split(what)))
+    return value
+end
+
+"The annotation in a field of an alignment, which is `new()` if there was none."
+annotation!(new, msa::MSA, field::Symbol) = @something getproperty(msa, field) setproperty!(msa, field, new())
 
 "The value for `tag` in a list of pairs, which is added if it is new."
 function tagged!(new, pairs, tag::String)
@@ -757,17 +736,17 @@ function check_layout(r::MSAReader, b::StockholmBlocks, msa::MSA, kind, what, na
     b.line < length(b.layout) || parsefail(r, toomany)
     expected, i = b.layout[b.line + 1]
     kind == expected || parsefail(r, "unexpected ", what, "; earlier block(s) in different order?")
-    isnothing(name) || matches(r.lines.data, name, msa.names[i]) ||
-        parsefail(r, unexpected_name(bytestring(r.lines.data, name), msa.names[i]))
+    isnothing(name) || name == msa.names[i] ||
+        parsefail(r, unexpected_name(String(name), msa.names[i]))
     return i
 end
 
 "Append an aligned annotation line to `annotation`."
 function append_annotation!(r::MSAReader, b::StockholmBlocks, annotation, text, what)
     length(annotation) == b.alen || parsefail(r, "more than one ", what, " line in block")
-    append!(annotation, view(r.lines.data, text))
-    b.line > 0 && length(text) != b.width && parsefail(r, "unexpected # of aligned annotation in ", what, " line")
-    return end_line!(b, length(text))
+    append!(annotation, codeunits(text))
+    b.line > 0 && ncodeunits(text) != b.width && parsefail(r, "unexpected # of aligned annotation in ", what, " line")
+    return end_line!(b, ncodeunits(text))
 end
 function end_line!(b::StockholmBlocks, width::Int)
     b.width = width
@@ -777,11 +756,10 @@ function end_line!(b::StockholmBlocks, width::Int)
 end
 
 function parse_gc!(r::MSAReader, b::StockholmBlocks, msa::MSA, line)
-    data = r.lines.data
     tag, text = annotation_token(r, annotation_start(r, line), "#=GC line missing <tag>, annotation")
-    text = trimright(isblankbyte, data, text)
+    text = rstrip(isblank, text)
     isempty(text) && parsefail(r, "#=GC line missing annotation?")
-    tag = bytestring(data, tag)
+    tag = String(tag)
     field = get(GC_FIELDS, tag, nothing)
     kind = isnothing(field) ? "#=GC" : "#=GC $tag"
     if b.nblocks == 0
@@ -790,27 +768,21 @@ function parse_gc!(r::MSAReader, b::StockholmBlocks, msa::MSA, line)
         what = isnothing(field) ? "#=GC line" : kind
         check_layout(r, b, msa, kind, what, nothing, "unexpected $what; earlier block(s) in different order?", nothing)
     end
-    if isnothing(field)
-        annotation = tagged!(() -> UInt8[], msa.gc, tag)
-    else
-        isnothing(getproperty(msa, field)) && setproperty!(msa, field, UInt8[])
-        annotation = getproperty(msa, field)
-    end
+    annotation::Annotation = isnothing(field) ? tagged!(() -> UInt8[], msa.gc, tag) : annotation!(() -> UInt8[], msa, field)
     return append_annotation!(r, b, annotation, text, "#=GC $tag")
 end
 
 function parse_gr!(r::MSAReader, b::StockholmBlocks, msa::MSA, line)
-    data = r.lines.data
     name, rest = annotation_token(r, annotation_start(r, line), "#=GR line missing <seqname>, <tag>, annotation")
     tag, text = annotation_token(r, rest, "#=GR line missing <tag>, annotation")
-    text = trimright(isblankbyte, data, text)
+    text = rstrip(isblank, text)
     isempty(text) && parsefail(r, "#=GR line missing annotation?")
-    tag = bytestring(data, tag)
+    tag = String(tag)
     field = get(GR_FIELDS, tag, nothing)
     kind = isnothing(field) ? "#=GR" : "#=GR $tag"
     if b.nblocks == 0
         previous = b.next - 1
-        i = previous >= 1 && matches(data, name, msa.names[previous]) ? previous : sequence_number!(b, msa, data, name)
+        i = previous >= 1 && name == msa.names[previous] ? previous : sequence_number!(b, msa, name)
         push!(b.layout, (kind, i))
     else
         i = check_layout(
@@ -819,24 +791,19 @@ function parse_gr!(r::MSAReader, b::StockholmBlocks, msa::MSA, line)
             (saw, expected) -> "unexpected seqname $saw; expected $expected from prev blocks",
         )
     end
-    if isnothing(field)
-        annotations = tagged!(() -> OptAnnotation[], msa.gr, tag)
-    else
-        isnothing(getproperty(msa, field)) && setproperty!(msa, field, OptAnnotation[])
-        annotations = getproperty(msa, field)
-    end
+    new() = OptAnnotation[]
+    annotations::Vector{OptAnnotation} = isnothing(field) ? tagged!(new, msa.gr, tag) : annotation!(new, msa, field)
     pad_entries!(annotations, i)
-    isnothing(annotations[i]) && (annotations[i] = UInt8[])
-    return append_annotation!(r, b, annotations[i], text, "#=GR $(msa.names[i]) $tag")
+    annotation = annotations[i] = @something annotations[i] UInt8[]
+    return append_annotation!(r, b, annotation, text, "#=GR $(msa.names[i]) $tag")
 end
 
 function parse_sequence_line!(r::MSAReader, b::StockholmBlocks, msa::MSA, line)
-    data = r.lines.data
-    name, text = token(data, line)
-    text = trimright(isblankbyte, data, text)
+    name, text = token(line)
+    text = rstrip(isblank, text)
     isempty(text) && parsefail(r, "sequence line with no sequence?")
     if b.nblocks == 0
-        i = sequence_number!(b, msa, data, name)
+        i = sequence_number!(b, msa, name)
         push!(b.layout, ("seq", i))
     else
         i = check_layout(
@@ -846,112 +813,96 @@ function parse_sequence_line!(r::MSAReader, b::StockholmBlocks, msa::MSA, line)
     end
     row = msa.rows[i]
     length(row) == b.alen || parsefail(r, "duplicate seq name ", msa.names[i])
-    append_row!(r, row, text, "invalid sequence character(s) on line")
-    b.line > 0 && length(text) != b.width && parsefail(r, "unexpected number of aligned residues parsed on line")
+    append_row!(r, row, codeunits(text), "invalid sequence character(s) on line")
+    b.line > 0 && ncodeunits(text) != b.width && parsefail(r, "unexpected number of aligned residues parsed on line")
     b.nseq += 1
     b.next = i + 1
-    return end_line!(b, length(text))
+    return end_line!(b, ncodeunits(text))
 end
 
 # ---------------------------------------------------------------------------------------
 # A2M and aligned FASTA
 
 "Name and description of a `>` line; `nothing` if it isn't one, or has no name."
-function fasta_header(data, line)
-    line = trimleft(isspacebyte, data, line)
-    hasprefix(data, line, ">") || return nothing
-    t = token(data, line[2:end])
+function fasta_header(line)
+    line = lstrip(iswhitespace, line)
+    startswith(line, ">") || return nothing
+    t = token(chopprefix(line, ">"))
     isnothing(t) && return nothing
     name, desc = t
-    return bytestring(data, name), isempty(desc) ? nothing : bytestring(data, desc)
+    return String(name), isempty(desc) ? nothing : String(desc)
 end
 
 """
-Read `>name description` records, calling `f(line)` on their sequence lines and `done()` at
-the end of each. Returns names and descriptions, or `nothing` at the end of the file.
+Read a record that starts at the line `>name description`, calling `f` on the bytes of its sequence
+lines. Returns the name, the description, and the first line of the next record.
 """
-function read_fasta_records(f, done, r::MSAReader, what::String)
-    data = r.lines.data
-    line = first_line!(r)
-    isnothing(line) && return nothing
-    names = String[]
-    descs = Union{String, Nothing}[]
-    while !isnothing(line)
-        header = fasta_header(data, line)
-        if isnothing(header)
-            starts = hasprefix(data, trimleft(isspacebyte, data, line), ">")
-            parsefail(r, starts ? "no name found for $what record" : "expected $what name/desc line starting with >")
-        end
-        push!(names, header[1])
-        push!(descs, header[2])
-        while (line = nextline!(r.lines)) !== nothing
-            line = trimleft(isspacebyte, data, line)
-            isempty(line) && continue
-            data[first(line)] == UInt8('>') && break
-            f(line)
-        end
-        done(names)
+function read_fasta_record!(f, r::MSAReader, line, what::String)
+    header = fasta_header(line)
+    if isnothing(header)
+        starts = startswith(lstrip(iswhitespace, line), ">")
+        parsefail(r, starts ? "no name found for $what record" : "expected $what name/desc line starting with >")
     end
-    return names, all(isnothing, descs) ? nothing : descs
+    line = nothing
+    for next in r.lines
+        text = lstrip(iswhitespace, next)
+        isempty(text) && continue
+        startswith(text, ">") && (line = text; break)
+        f(codeunits(text))
+    end
+    return header..., line
 end
 
 function read_afa(r::MSAReader)
-    rows = Vector{UInt8}[]
-    row = UInt8[]
-    function done(names)
-        isempty(row) && parsefail(r, "sequence ", names[end], " has alen 0")
-        push!(rows, row)
-        length(row) == length(rows[1]) ||
-            parsefail(r, "sequence ", names[end], " has alen ", length(row), "; expected ", length(rows[1]))
+    line = first_line!(r)
+    isnothing(line) && return nothing
+    rows, names, descs = Vector{UInt8}[], String[], Union{String, Nothing}[]
+    while !isnothing(line)
         row = UInt8[]
-        return nothing
+        name, desc, line = read_fasta_record!(symbols -> append_row!(r, row, symbols), r, line, "aligned FASTA")
+        isempty(row) && parsefail(r, "sequence ", name, " has alen 0")
+        foreach(push!, (rows, names, descs), (row, name, desc))
+        length(row) == length(rows[1]) ||
+            parsefail(r, "sequence ", name, " has alen ", length(row), "; expected ", length(rows[1]))
     end
-    records = read_fasta_records(line -> append_row!(r, row, line), done, r, "aligned FASTA")
-    isnothing(records) && return nothing
-    names, descs = records
     msa = MSA(rows, names, r.abc)
-    msa.sqdesc = descs
+    msa.sqdesc = all(isnothing, descs) ? nothing : descs
     return msa
 end
 
 # In A2M, consensus columns are upper case or `-`, and insertions are lower case; `.` is optional.
 function read_a2m(r::MSAReader)
-    data = r.lines.data
+    line = first_line!(r)
+    isnothing(line) && return nothing
+    names, descs = String[], Union{String, Nothing}[]
     seqs = Vector{UInt8}[]           # residues and deletions
     consensus = BitVector[]          # which of them are in consensus columns
     ninserts = Int[]                 # maximum number of insertions before each consensus column, and at the end
-    seq, iscons = UInt8[], BitVector()
-    inserts = [0]
-    function done(names)
+    while !isnothing(line)
+        seq, iscons, inserts = UInt8[], BitVector(), [0]
+        name, desc, line = read_fasta_record!(r, line, "A2M") do symbols
+            append_row!(r, seq, symbols)
+            for c in symbols
+                (c == UInt8('O') || c == UInt8('o')) && continue
+                if isupperbyte(c) || c == UInt8('-')
+                    push!(iscons, true)
+                    push!(inserts, 0)
+                elseif islowerbyte(c)
+                    push!(iscons, false)
+                    inserts[end] += 1
+                end
+            end
+            !isempty(seqs) && length(inserts) > length(ninserts) &&
+                parsefail(r, "unexpected # of consensus residues, didn't match previous seq(s)")
+        end
         isempty(seqs) && append!(ninserts, zeros(Int, length(inserts)))
         length(inserts) == length(ninserts) || parsefail(
             r, "unexpected # of consensus residues, didn't match previous seq(s). (Do you have an O residue?)",
         )
-        isempty(seq) && isnothing(r.abc) && parsefail(r, "sequence ", names[end], " has no residues")
+        isempty(seq) && isnothing(r.abc) && parsefail(r, "sequence ", name, " has no residues")
         ninserts .= max.(ninserts, inserts)
-        push!(seqs, seq)
-        push!(consensus, iscons)
-        seq, iscons, inserts = UInt8[], BitVector(), [0]
-        return nothing
+        foreach(push!, (names, descs, seqs, consensus), (name, desc, seq, iscons))
     end
-    records = read_fasta_records(done, r, "A2M") do line
-        append_row!(r, seq, line)
-        for i in line
-            c = data[i]
-            (c == UInt8('O') || c == UInt8('o')) && continue
-            if isupperbyte(c) || c == UInt8('-')
-                push!(iscons, true)
-                push!(inserts, 0)
-            elseif islowerbyte(c)
-                push!(iscons, false)
-                inserts[end] += 1
-            end
-        end
-        !isempty(seqs) && length(inserts) > length(ninserts) &&
-            parsefail(r, "unexpected # of consensus residues, didn't match previous seq(s)")
-    end
-    isnothing(records) && return nothing
-    names, descs = records
 
     # pad insertions with gaps on the right, to align them
     gap = isnothing(r.abc) ? UInt8('.') : gapcode(r.abc)
@@ -974,7 +925,7 @@ function read_a2m(r::MSAReader)
         row
     end
     msa = MSA(rows, names, r.abc)
-    msa.sqdesc = descs
+    msa.sqdesc = all(isnothing, descs) ? nothing : descs
     msa.rf = reduce(vcat, (vcat(fill(UInt8('.'), n), UInt8('x')) for n in ninserts))[1:(end - 1)]
     return msa
 end
@@ -987,42 +938,36 @@ Read one block of `<name> <sequence>` lines, checking that they line up and that
 the same as in the first block. Continues while `inblock(line)`, and returns the line after.
 """
 function read_name_seq_block!(inblock, r::MSAReader, msa::MSA, line; tokens::Bool, rf = nothing)
-    data = r.lines.data
     firstblock = nseq(msa) == 0
     alen = msa.alen
     idx = start = width = 0
     while true
         idx += 1
-        text = trimleft(isspacebyte, data, line)
-        gap = findfirst(i -> isspacebyte(data[i]), text)
-        isnothing(gap) && parsefail(r, "invalid alignment line")
-        name = text[1:(gap - 1)]
-        seq = trimleft(isspacebyte, data, text[gap:end])
-        isempty(seq) && parsefail(r, "invalid alignment line")
-        seq = trimright(isspacebyte, data, seq)
-        if tokens # anything after the sequence is ignored (coordinates)
-            gap = findfirst(i -> isspacebyte(data[i]), seq)
-            isnothing(gap) || (seq = seq[1:(gap - 1)])
-        end
+        t = token(line, iswhitespace)
+        (isnothing(t) || isempty(last(t))) && parsefail(r, "invalid alignment line")
+        name, rest = t
+        # anything after the first token of the sequence is ignored (coordinates)
+        seq = codeunits(tokens ? first(token(rest, iswhitespace)) : rstrip(iswhitespace, rest))
+        seqstart = ncodeunits(line) - ncodeunits(rest)
         if idx == 1
-            start, width = first(seq) - first(line), length(seq)
+            start, width = seqstart, length(seq)
         else
-            first(seq) - first(line) == start || parsefail(r, "sequence start is misaligned")
+            seqstart == start || parsefail(r, "sequence start is misaligned")
             length(seq) == width || parsefail(r, "sequence end is misaligned")
         end
         isnothing(rf) || update_reference!(r, rf, alen, seq)
         if firstblock
-            push!(msa.names, bytestring(data, name))
+            push!(msa.names, String(name))
             push!(msa.rows, UInt8[])
             push!(msa.weights, 1)
         elseif idx > nseq(msa)
             parsefail(r, "last block didn't contain same # of seqs as earlier blocks")
-        elseif !matches(data, name, msa.names[idx])
-            parsefail(r, "expected sequence ", msa.names[idx], " on this line, but saw ", bytestring(data, name))
+        elseif name != msa.names[idx]
+            parsefail(r, "expected sequence ", msa.names[idx], " on this line, but saw ", String(name))
         end
         append_row!(r, msa.rows[idx], seq)
         length(msa.rows[idx]) == alen + width || parsefail(r, "unexpected number of seq characters")
-        line = nextline!(r.lines)
+        line = read_next(r.lines)
         inblock(line) || break
     end
     idx == nseq(msa) || parsefail(r, "last block didn't contain same # of seqs as earlier blocks")
@@ -1031,11 +976,10 @@ function read_name_seq_block!(inblock, r::MSAReader, msa::MSA, line; tokens::Boo
 end
 
 function read_clustal(r::MSAReader)
-    data = r.lines.data
     line = first_line!(r)
     isnothing(line) && return nothing
-    tok, rest = token(data, line)
-    (r.format === :clustal && !hasprefix(data, tok, "CLUSTAL") || !contains_bytes(data, rest, "alignment")) &&
+    tok, rest = token(line)
+    (r.format === :clustal && !startswith(tok, "CLUSTAL") || !contains(rest, "alignment")) &&
         parsefail(r, "missing CLUSTAL header")
     line = nextdata!(r.lines)
     isnothing(line) && parsefail(r, "no alignment data following header")
@@ -1043,7 +987,7 @@ function read_clustal(r::MSAReader)
     while !isnothing(line)
         read_name_seq_block!(r, msa, line; tokens = true) do line
             isnothing(line) && parsefail(r, "alignment block did not end with consensus line")
-            any(i -> data[i] ∉ codeunits(" .:*"), line)
+            any(!in(" .:*"), line)
         end
         line = nextdata!(r.lines)
     end
@@ -1057,7 +1001,7 @@ function read_psiblast(r::MSAReader)
     msa.rf = rf = UInt8[]
     while !isnothing(line)
         line = read_name_seq_block!(r, msa, line; tokens = false, rf) do line
-            !isnothing(line) && !isblank(r.lines.data, line)
+            !isnothing(line) && !isblank(line)
         end
         isnothing(line) || (line = nextdata!(r.lines))
     end
@@ -1067,8 +1011,7 @@ end
 "Upper case residues are in consensus columns, and lower case ones in insertions."
 function update_reference!(r::MSAReader, rf::Vector{UInt8}, alen::Int, seq)
     length(rf) == alen && append!(rf, fill(UInt8('-'), length(seq)))
-    for (pos, i) in enumerate(seq)
-        c = r.lines.data[i]
+    for (pos, c) in enumerate(seq)
         if isupperbyte(c)
             rf[alen + pos] == UInt8('.') && parsefail(r, "unexpected upper case residue (#", pos, " on line)")
             rf[alen + pos] = UInt8('x')
@@ -1084,23 +1027,25 @@ end
 # SELEX
 
 const SELEX_TAGS = ("#=RF", "#=MM", "#=CS", "#=SS", "#=SA")
+"The tag of a line of annotation, or `seq` for one with a sequence."
+function selex_kind(line)
+    k = findfirst(tag -> startswith(line, tag), SELEX_TAGS)
+    return isnothing(k) ? "seq" : SELEX_TAGS[k]
+end
 
-"Lines of the next block, as `(kind, range, line number)`; empty at the end of the file."
+"Lines of the next block, as `(kind, text, line number)`; empty at the end of the file."
 function read_selex_block!(r::MSAReader)
-    data = r.lines.data
-    iscomment(line) = hasprefix(data, line, "#") && !hasprefix(data, line, "#=")
-    block = Tuple{String, UnitRange{Int}, Int}[]
+    iscomment(line) = startswith(line, "#") && !startswith(line, "#=")
+    block = Tuple{String, Text, Int}[]
     line = first_line!(r)
-    while !isnothing(line) && !isblank(data, line)
-        k = findfirst(tag -> hasprefix(data, line, tag), SELEX_TAGS)
-        iscomment(line) || push!(block, (isnothing(k) ? "seq" : SELEX_TAGS[k], line, r.lines.lineno))
-        line = nextline!(r.lines)
+    while !isnothing(line) && !isblank(line)
+        iscomment(line) || push!(block, (selex_kind(line), line, r.lines.lineno))
+        line = read_next(r.lines)
     end
     return block
 end
 
 function read_selex(r::MSAReader)
-    data = r.lines.data
     block = read_selex_block!(r)
     isempty(block) && return nothing
     layout = first.(block)
@@ -1144,12 +1089,11 @@ function check_selex_layout(r::MSAReader, block)
 end
 
 function append_selex_block!(r::MSAReader, msa::MSA, block)
-    data = r.lines.data
     # Text can start and end anywhere, and spaces are gaps. Columns are 0-based, with -1 for none.
     texts = map(block) do (_, line, _)
-        _, text = token(data, line)
-        start = isempty(text) ? -1 : first(text) - first(line)
-        stop = last(trimright(isspacebyte, data, line)) - first(line)
+        _, text = token(line)
+        start = isempty(text) ? -1 : ncodeunits(line) - ncodeunits(text)
+        stop = ncodeunits(rstrip(iswhitespace, line)) - 1
         start, stop < start ? -1 : stop
     end
     leftmost, rightmost = texts[1]
@@ -1163,36 +1107,35 @@ function append_selex_block!(r::MSAReader, msa::MSA, block)
     i = 0
     for ((kind, line, lineno), (start, stop)) in zip(block, texts)
         r.lines.lineno, last_lineno = lineno, r.lines.lineno
-        nleft, text = start == -1 ? (nadd, 1:0) : (start - leftmost, first(line) .+ (start:stop))
+        nleft = start == -1 ? nadd : start - leftmost
+        text = view(codeunits(line), start == -1 ? (1:0) : (start:stop) .+ 1)
         gap = UInt8('.')
         if kind == "seq"
             i += 1
-            name, _ = token(data, line)
+            name, _ = token(line)
             if firstblock
-                push!(msa.names, bytestring(data, name))
+                push!(msa.names, String(name))
                 push!(msa.rows, UInt8[])
                 push!(msa.weights, 1)
-                isnothing(msa.ss) || push!(msa.ss, nothing)
-                isnothing(msa.sa) || push!(msa.sa, nothing)
-            elseif !matches(data, name, msa.names[i])
+                foreach(v -> isnothing(v) || push!(v, nothing), (msa.ss, msa.sa))
+            elseif name != msa.names[i]
                 parsefail(r, "expected sequence ", msa.names[i], " at this line of block")
             end
             isnothing(r.abc) || (gap = gapcode(r.abc))
             row = msa.rows[i]
         elseif kind in ("#=SS", "#=SA")
-            annotations = kind == "#=SS" ? msa.ss : msa.sa
-            isnothing(annotations[i]) && (annotations[i] = UInt8[])
-            row = annotations[i]
+            annotations = something(kind == "#=SS" ? msa.ss : msa.sa)
+            row = annotations[i] = @something annotations[i] UInt8[]
         else
             field = kind == "#=RF" ? :rf : kind == "#=MM" ? :mm : :ss_cons
-            isnothing(getproperty(msa, field)) && setproperty!(msa, field, UInt8[])
-            row = resize!(getproperty(msa, field), alen) # a repeated #=MM line replaces the first
+            row = annotation!(() -> UInt8[], msa, field)::Annotation
+            resize!(row, alen) # a repeated #=MM line replaces the first
         end
         append!(row, fill(gap, nleft))
         if kind == "seq"
             append_row!(r, row, text, "illegal residue(s) in $(isnothing(r.abc) ? "input" : "sequence") line")
         else
-            append!(row, view(data, text))
+            append!(row, text)
         end
         append!(row, fill(gap, alen + nadd - length(row)))
         r.lines.lineno = last_lineno
@@ -1205,16 +1148,15 @@ end
 # PHYLIP
 
 function read_phylip(r::MSAReader)
-    data = r.lines.data
     line = first_line!(r)
     isnothing(line) && return nothing
     header = "first PHYLIP line should be <nseq> <alen>: "
-    tok, rest = token(data, line)
-    nseq = parse_int32(data, tok)
+    tok, rest = token(line)
+    nseq = parse_int32(tok)
     isnothing(nseq) && parsefail(r, header, "first field isn't an integer")
-    t = token(data, rest)
+    t = token(rest)
     isnothing(t) && parsefail(r, header, "only one field found")
-    alen = parse_int32(data, first(t))
+    alen = parse_int32(first(t))
     isnothing(alen) && parsefail(r, header, "second field isn't an integer")
     nseq > 0 || parsefail(r, header, "there are no sequences")
     line = nextdata!(r.lines)
@@ -1229,16 +1171,12 @@ end
 
 "Split off the name at the start of a line. Spaces inside it become underscores."
 function phylip_name(r::MSAReader, line)
-    data = r.lines.data
     w = r.namewidth
-    length(line) >= w || parsefail(r, "PHYLIP line too short to find sequence name")
-    name = data[trimleft(==(0x20), data, trimright(==(0x20), data, line[1:w]))]
-    all(c -> isgraphbyte(c) || c == 0x20, name) || parsefail(r, "invalid character(s) in sequence name")
-    return String(replace!(name, 0x20 => UInt8('_'))), line[(w + 1):end]
+    ncodeunits(line) >= w || parsefail(r, "PHYLIP line too short to find sequence name")
+    all(c -> isgraphbyte(c) || c == 0x20, first(codeunits(line), w)) ||
+        parsefail(r, "invalid character(s) in sequence name")
+    return replace(strip(==(' '), SubString(line, 1, w)), ' ' => '_'), SubString(line, w + 1)
 end
-
-"Leave a line for the next alignment to be read."
-unread!(r::LineReader, line) = (r.pos = first(line); r.lineno -= 1; nothing)
 
 function read_phylip_interleaved!(r::MSAReader, names, rows, alen, line)
     nseq = length(rows)
@@ -1246,23 +1184,23 @@ function read_phylip_interleaved!(r::MSAReader, names, rows, alen, line)
     while true
         n = length(rows[1])
         idx = 0
-        while idx < nseq && !isnothing(line) && !isblank(r.lines.data, line)
+        while idx < nseq && !isnothing(line) && !isblank(line)
             idx += 1
             firstblock && ((names[idx], line) = phylip_name(r, line))
-            append_row!(r, rows[idx], line)
+            append_row!(r, rows[idx], codeunits(line))
             length(rows[idx]) == length(rows[1]) ||
                 parsefail(r, "number of residues on line differs from previous seqs in alignment block")
-            line = nextline!(r.lines)
+            line = read_next(r.lines)
         end
         idx == nseq || parsefail(r, "unexpected number of sequences in block (saw ", idx, ", expected ", nseq, ")")
         firstblock = false
-        isnothing(line) || !isblank(r.lines.data, line) || (line = nextdata!(r.lines))
+        isnothing(line) || !isblank(line) || (line = nextdata!(r.lines))
         (isnothing(line) || length(rows[1]) >= alen) && break
     end
     length(rows[1]) == alen || parsefail(
         r, "alignment length disagrees with header: header said ", alen, ", parsed ", length(rows[1]),
     )
-    isnothing(line) || unread!(r.lines, line)
+    isnothing(line) || unread!(r.lines)
     return nothing
 end
 
@@ -1271,17 +1209,17 @@ function read_phylip_sequential!(r::MSAReader, names, rows, alen, line)
     for (idx, row) in enumerate(rows)
         while !isnothing(line) && length(row) < alen
             isempty(row) && ((names[idx], line) = phylip_name(r, line))
-            append_row!(r, row, line)
-            line = nextline!(r.lines)
+            append_row!(r, row, codeunits(line))
+            line = read_next(r.lines)
         end
-        isnothing(line) || !isblank(r.lines.data, line) || (line = nextdata!(r.lines))
+        isnothing(line) || !isblank(line) || (line = nextdata!(r.lines))
         isnothing(line) && idx < nseq &&
             parsefail(r, "premature end of file: header said to expect ", nseq, " sequences")
         length(row) == alen || parsefail(
             r, "aligned length of sequence disagrees with header: header says ", alen, ", parsed ", length(row),
         )
     end
-    isnothing(line) || unread!(r.lines, line)
+    isnothing(line) || unread!(r.lines)
     return nothing
 end
 
@@ -1330,8 +1268,6 @@ function labelled(io::IO, label, width::Int, row, cols)
     return nothing
 end
 
-"Column ranges of blocks of `width` columns."
-column_blocks(n::Int, width::Int) = (i:min(i + width - 1, n) for i in 1:width:n)
 maxwidth(names) = maximum(ncodeunits, names; init = 0)
 
 function write_stockholm(io::IO, msa::MSA, rows, cpl::Int)
@@ -1378,9 +1314,10 @@ function write_stockholm(io::IO, msa::MSA, rows, cpl::Int)
     end
     for (k, (tag, values)) in enumerate(msa.gs)
         for i in 1:nseq(msa)
-            isnothing(values[i]) && continue
+            value = values[i]
+            isnothing(value) && continue
             # like Easel, prefix with the number of the tag instead of the sequence
-            foreach(value -> gs(k, i, tag, value), split(values[i], '\n'; keepempty = false))
+            foreach(line -> gs(k, i, tag, line), eachsplit(value, '\n'; keepempty = false))
         end
         print(io, '\n')
     end
@@ -1394,17 +1331,18 @@ function write_stockholm(io::IO, msa::MSA, rows, cpl::Int)
             if !isnothing(getproperty(msa, GC_FIELDS[tag]))
     ]
     append!(percolumn, msa.gc)
-    for cols in column_blocks(msa.alen, cpl)
+    for cols in Iterators.partition(1:msa.alen, cpl)
         first(cols) > 1 && print(io, '\n')
         for i in 1:nseq(msa)
             print(io, prefix(i))
             labelled(io, msa.names[i], margin - prefix_width - 1, rows[i], cols)
             for (tag, values) in perseq
-                isnothing(values[i]) && continue
+                annotation = values[i]
+                isnothing(annotation) && continue
                 print(io, "#=GR ", prefix(i))
                 pad(io, msa.names[i], nw)
                 print(io, ' ')
-                labelled(io, tag, margin - nw - prefix_width - 7, values[i], cols)
+                labelled(io, tag, margin - nw - prefix_width - 7, annotation, cols)
             end
         end
         for (tag, values) in percolumn
@@ -1418,7 +1356,7 @@ end
 
 "Write lines of 60 residues."
 function write_wrapped(io::IO, seq::Vector{UInt8})
-    for cols in column_blocks(length(seq), 60)
+    for cols in Iterators.partition(1:length(seq), 60)
         write(io, view(seq, cols))
         write(io, '\n')
     end
@@ -1428,8 +1366,10 @@ end
 function write_aligned_fasta(io::IO, msa::MSA, rows)
     for i in 1:nseq(msa)
         print(io, '>', msa.names[i])
-        isnothing(msa.sqacc) || isnothing(msa.sqacc[i]) || print(io, ' ', msa.sqacc[i])
-        isnothing(msa.sqdesc) || isnothing(msa.sqdesc[i]) || print(io, ' ', msa.sqdesc[i])
+        for values in (msa.sqacc, msa.sqdesc)
+            value = maybe(v -> v[i], values)
+            isnothing(value) || print(io, ' ', value)
+        end
         print(io, '\n')
         write_wrapped(io, rows[i])
     end
@@ -1462,7 +1402,7 @@ function write_psiblast(io::IO, msa::MSA, rows)
     recase(c, iscons) = !isalnumbyte(c) ? UInt8('-') : iscons ? upperbyte(c) : lowerbyte(c)
     rows = [recase.(row, consensus) for row in rows]
     width = maxwidth(msa.names) + 1
-    for cols in column_blocks(msa.alen, 60)
+    for cols in Iterators.partition(1:msa.alen, 60)
         first(cols) > 1 && print(io, '\n')
         foreach(i -> labelled(io, msa.names[i], width, rows[i], cols), eachindex(rows))
     end
@@ -1473,12 +1413,17 @@ function write_selex(io::IO, msa::MSA, rows)
     width = max(4, maxwidth(msa.names))
     percolumn = ("#=CS" => msa.ss_cons, "#=RF" => msa.rf, "#=MM" => msa.mm)
     perseq = ("#=SS" => msa.ss, "#=SA" => msa.sa)
-    for cols in column_blocks(msa.alen, 60)
+    for cols in Iterators.partition(1:msa.alen, 60)
         first(cols) > 1 && print(io, '\n')
-        foreach(p -> isnothing(p[2]) || labelled(io, p[1], width, p[2], cols), percolumn)
+        for (tag, row) in percolumn
+            isnothing(row) || labelled(io, tag, width, row, cols)
+        end
         for i in eachindex(rows)
             labelled(io, msa.names[i], width, rows[i], cols)
-            foreach(p -> isnothing(p[2]) || isnothing(p[2][i]) || labelled(io, p[1], width, p[2][i], cols), perseq)
+            for (tag, values) in perseq
+                row = maybe(v -> v[i], values)
+                isnothing(row) || labelled(io, tag, width, row, cols)
+            end
         end
     end
     return nothing
@@ -1488,7 +1433,7 @@ function write_clustal(io::IO, msa::MSA, rows, format::Symbol)
     width = maxwidth(msa.names)
     print(io, format === :clustal ? "CLUSTAL 2.1" : "EASEL (0.49)", " multiple sequence alignment\n")
     consensus = clustal_consensus(msa)
-    for cols in column_blocks(msa.alen, 60)
+    for cols in Iterators.partition(1:msa.alen, 60)
         print(io, '\n')
         foreach(i -> labelled(io, msa.names[i], width, rows[i], cols), eachindex(rows))
         labelled(io, "", width, consensus, cols)
@@ -1532,7 +1477,7 @@ function write_phylip(io::IO, msa::MSA, rows, interleaved::Bool)
         end
         return write(io, convert_symbol.(view(rows[i], cols)), '\n')
     end
-    blocks = column_blocks(msa.alen, 60)
+    blocks = Iterators.partition(1:msa.alen, 60)
     if interleaved
         for cols in blocks
             first(cols) > 1 && print(io, '\n')

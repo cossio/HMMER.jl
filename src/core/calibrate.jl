@@ -2,23 +2,11 @@
 
 "Random i.i.d. residues with frequencies `f`."
 function random_sequence!(dsq::Vector{UInt8}, rng::EaselRNG, f::Vector{Float32})
-    total = 0.0
-    for p in f
-        total += p
-    end
-    cumulative = Vector{Float64}(undef, length(f))
-    s = 0.0
-    for (x, p) in enumerate(f)
-        s += Float64(p)
-        cumulative[x] = s / total
-    end
+    cumulative = accumulate(+, Float64.(f)) # unlike `cumsum`, it adds in order, as C does
+    cumulative ./= last(cumulative)
     for i in eachindex(dsq)
         roll = rand_uniform(rng)
-        x = 1
-        @inbounds while roll >= cumulative[x]
-            x += 1
-        end
-        dsq[i] = x - 1
+        dsq[i] = findfirst(>(roll), cumulative)::Int - 1
     end
     return dsq
 end

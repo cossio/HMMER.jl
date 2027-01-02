@@ -56,15 +56,15 @@ function align_traces(
     pp_count = zeros(Int, alen)
     for (idx, tr) in enumerate(traces)
         seq, row = sequences[idx], rows[idx]
-        annotated = idx >= pp_from
+        row_pp = isnothing(pp) ? nothing : pp[idx]
         col = 1
         for z in 1:length(tr)
             st = tr.st[z]
             if st == State.M
                 col = column[tr.k[z] + 1]
                 row[col] = upper(seq[tr.i[z]])
-                if annotated
-                    pp[idx][col] = encode_pp(tr.pp[z])
+                if !isnothing(row_pp)
+                    row_pp[col] = encode_pp(tr.pp[z])
                     pp_total[col] += tr.pp[z]
                     pp_count[col] += 1
                 end
@@ -76,7 +76,7 @@ function align_traces(
             elseif st == State.I || ((st == State.N || st == State.C) && tr.i[z] > 0)
                 trim && (st != State.I || tr.k[z] in (0, M)) && continue
                 row[col] = lower(seq[tr.i[z]])
-                annotated && (pp[idx][col] = encode_pp(tr.pp[z]))
+                isnothing(row_pp) || (row_pp[col] = encode_pp(tr.pp[z]))
                 col += 1
             elseif st == State.E
                 col = column[M + 1] + 1
@@ -95,9 +95,9 @@ function align_traces(
 
     msa = MSA(rows, collect(String, names))
     msa.alen = alen
-    msa.rf = fill(UInt8('.'), alen)
+    msa.rf = rf = fill(UInt8('.'), alen)
     for k in 1:M
-        used[k] && (msa.rf[column[k + 1]] = UInt8('x'))
+        used[k] && (rf[column[k + 1]] = UInt8('x'))
     end
     if !isnothing(pp)
         msa.pp = pp
@@ -139,7 +139,7 @@ end
 "The alignment that `hmmbuild -O` saves: the input as the model sees it."
 function processed_alignment(built::BuildResult)
     pre = built.msa
-    msa = align_traces(pre.rows, pre.names, built.traces, built.hmm.M, pre.abc)
+    msa = align_traces(pre.rows, pre.names, built.traces, built.hmm.M, built.hmm.abc)
     msa.name, msa.desc, msa.acc = pre.name, pre.desc, pre.acc
     msa.weights = copy(pre.weights)
     msa.has_weights = pre.has_weights
