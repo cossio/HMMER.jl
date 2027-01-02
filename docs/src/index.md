@@ -31,8 +31,10 @@ result = HMMER.search(hmm, sequences)
 
 ## Two ways to use it
 
-- **With Julia objects.** `build`, `search`, `search_iteratively`, `scan`, `search_dna`, `scan_dna` and `align` take and return profiles, sequences, hits and alignments, without files.
+- **With Julia objects.** `build`, `search`, `search_iteratively`, `scan`, `search_dna`, `scan_dna`, `align` and others take and return profiles, sequences, hits and alignments, without files.
 - **With files, like the original programs.** Functions with the names of the HMMER programs (`hmmbuild`, `hmmsearch`, `hmmscan`, `hmmalign` and [others](programs.md)) and Easel miniapps (`esl_reformat`) read files, and write their output to temporary files whose paths they return. Keyword arguments are named like the command line arguments of the programs.
+
+The functions with files are a layer over those with Julia objects, so both give the same results. [From the command line to Julia](@ref) has the function for Julia objects that corresponds to each program.
 
 No names are exported. Write them with the name of the package, such as `HMMER.build`, or import those that you need: `using HMMER: build, search`.
 

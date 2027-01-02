@@ -81,9 +81,10 @@ end
 """
     press(hmms, path) -> (; models, accessions)
 
-Write `hmms`, which can be any iterator, as a pressed database: the files `path.h3m`,
-`path.h3i`, `path.h3f` and `path.h3p`. Replaces them if they exist. Returns how many names and
-accessions there are in the index.
+Prepare profile HMMs for [`scan`](@ref) and [`scan_dna`](@ref), as `hmmpress` does. `hmms` can be any
+iterator. Writes the files `path.h3m`, `path.h3i`, `path.h3f` and `path.h3p`, and replaces them if they
+exist; there need not be a file `path`. Open them with [`PressedDatabase`](@ref). Returns how many
+names of models and accessions there are in the index.
 """
 function press(hmms, path::AbstractString)
     paths = map(suffix -> path * suffix, PRESSED_SUFFIXES)
@@ -124,7 +125,8 @@ ispressed(path::AbstractString) = all(suffix -> isfile(path * suffix), PRESSED_S
 """
     PressedDatabase(path)
 
-The models that `hmmpress` prepared from the HMM file `path`. The files are mapped to memory.
+The models that [`press`](@ref) or [`hmmpress`](@ref) prepared, to [`scan`](@ref) them. The files are
+mapped to memory, and only what is needed of each model is read.
 """
 struct PressedDatabase
     path::String

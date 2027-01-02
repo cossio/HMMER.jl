@@ -51,6 +51,12 @@ write_input_settings(io::IO, qformat, tformat, cpu) = write_settings(
 "The sequences of a file of queries, which are proteins. Like in HMMER, empty ones are skipped."
 read_queries(seqfile, format) = Iterators.filter(sq -> length(sq) > 0, SequenceReader(seqfile; format, abc = AMINO))
 
+"The options about scores, with the matrix itself instead of its file, which is then read only once."
+function read_scoring(; mx = nothing, mxfile = nothing, options...)
+    exclusive(; mx, mxfile)
+    return (; options..., mx = isnothing(mxfile) ? mx : read_score_matrix(mxfile, AMINO))
+end
+
 "These programs do not use thresholds of models, which their queries lack."
 refuse_cutoffs(options) = foreach((:cut_ga, :cut_nc, :cut_tc)) do name
     haskey(options, name) && throw(ArgumentError("there is no option `$name`"))
@@ -88,9 +94,7 @@ function phmmer(
     refuse_cutoffs(options)
     forscores, others = take_options(options, SCORE_SYSTEM_OPTIONS)
     calibration, for_search = take_options(others, filter(!=(:seed), CALIBRATION_OPTIONS))
-    search_options = SearchOptions(; for_search...)
-    model_calibration = BuildOptions(; calibration..., search_options.seed).calibration
-    system = ScoreSystem(AMINO; forscores...)
+    SearchOptions(; for_search...) # throws if they are not valid
     check_standard_input(seqfile, seqdb)
     queries = read_queries(seqfile, qformat)
     database = open_database(SequenceFile(seqdb, tformat), AMINO)
@@ -119,8 +123,7 @@ function phmmer(
         write_scoring_settings(io, sizes)
         write_input_settings(io, qformat, tformat, cpu)
         print(io, RULE, "\n\n")
-        searched = sequence_queries(queries, system, model_calibration, threads)
-        write_reports(f -> search(f, searched, database, search_options, threads), files, paths, text)
+        write_reports(f -> search(f, queries, database; threads, options...), files, paths, text)
         finish_reports(files, "phmmer", query, target, paths, (; acc, noali, notextw, textw), options, (; qformat, tformat, cpu))
     end
 end
@@ -160,11 +163,12 @@ function jackhmmer(
     calibration, others = take_options(others, filter(!=(:seed), CALIBRATION_OPTIONS))
     formodel, for_search = take_options(others, MODEL_FLAGS)
     inclusion, others = take_options(for_search, (:incE, :incT, :incdomE, :incdomT))
-    search_options = SearchOptions(; round_inclusion(; inclusion...)..., others...)
-    model_options = build_options(; hand = true, formodel..., calibration..., search_options.seed)
+    (; seed) = SearchOptions(; round_inclusion(; inclusion...)..., others...) # throws if they are not valid
+    keywords = build_keywords(; formodel...)
+    model_options = BuildOptions(; keywords..., calibration..., seed)
     check_option(N > 0, :N, "positive")
     input_name(seqdb) == "-" && fail("jackhmmer cannot read <seqdb> from stdin stream") # as it is read many times
-    system = ScoreSystem(AMINO; forscores...)
+    scoring = read_scoring(; forscores...)
     queries = read_queries(seqfile, qformat)
     database = open_database(SequenceFile(seqdb, tformat), AMINO)
     threads = thread_count(cpu)
@@ -204,7 +208,7 @@ function jackhmmer(
         header = true
         for sequence in queries
             last = nothing
-            search_iteratively(sequence, database, system, model_options, search_options, N, threads) do round
+            search_iteratively(sequence, database; N, threads, keywords..., scoring..., calibration..., for_search...) do round
                 (; result, msa, iteration) = round
                 isnothing(last) ? (write_query(io, result.query); println(io)) : write_round_header(io, round, last)
                 checkpoint(file -> write_hmm(file, round.hmm), chkhmm, iteration, ".hmm")

@@ -20,6 +20,9 @@ end
 module native_tests
     include("native.jl")
 end
+module layers_tests
+    include("layers.jl")
+end
 
 # HMMER's own test suite, ported; each in a single test set, to see all the failures
 include("sampling.jl")

@@ -316,7 +316,7 @@ end
         @test maximum(abs, scores(; fast = true) - exact) < (algorithm === :forward ? 0.01 : 3 / log(2))
         @test all(scores(; mode = :uniglocal) .< 0) || algorithm === :msv
     end
-    @test all(HMMER.simulate_scores(hmm; n = 50, seed = 1) .<= HMMER.simulate_scores(hmm; n = 50, seed = 1, algorithm = :forward))
+    @test all(HMMER.simulate_scores(hmm; n = 50, seed = 1) .<= HMMER.simulate_scores(hmm; n = 50, seed = 1, algorithm = :forward, EfL = 200)) # the same sequences
     @test_throws ArgumentError HMMER.simulate_scores(hmm; algorithm = :other)
     @test_throws ArgumentError HMMER.simulate_scores(hmm; algorithm = :hybrid, fast = true)
 end

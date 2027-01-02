@@ -486,7 +486,9 @@ end
 has_key(hmm::ProfileHMM, key) = hmm.name == key || hmm.acc == key
 
 """
-The profile HMMs of an input that have a name or accession in `keys`. They are in the order of the
+    fetch_hmms(input, keys) -> Vector{ProfileHMM}
+
+The profile HMMs of a file or `IO` that have a name or accession in `keys`. They are in the order of the
 keys, which must all be there, if the file has an index; and otherwise in that of the file.
 """
 function fetch_hmms(path::Input, keys)
@@ -515,7 +517,12 @@ function fetch_indexed(index::SSIIndex, r::HMMReader, key)
     return hmm
 end
 
-"Write the index of an HMM file, next to it. Returns how many models and accessions it has."
+"""
+    index_hmms(path) -> (; models, accessions)
+
+Write the index of an HMM file, which makes [`fetch_hmm`](@ref) fast, next to it: a file with the
+extension `.ssi`. Returns how many names of models and accessions it has.
+"""
 function index_hmms(path::AbstractString)
     path == "-" && fail("Can't use - with --index, can't index <stdin>.")
     isfile(path) && isgzipped(path) && fail("can't index HMM file ", path, ", which is compressed")

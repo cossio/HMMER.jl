@@ -55,12 +55,11 @@ HMMER.write_target_table(stdout, result)
 files = HMMER.nhmmer(tutorial_file("MADE1.sto"), tutorial_file("dna_target.fa"))
 HMMER.read_hmm(files.hmmout)
 
-# With Julia objects, make the profile with [`HMMER.build`](@ref), also for a single sequence. It needs the alphabet then, and the
-# gap probabilities that `nhmmer` uses:
+# The query of [`HMMER.search_dna`](@ref) can also be an alignment or a single sequence. The profile that it makes is the field `query` of the
+# result:
 
 element = HMMER.Sequence("element", String(HMMER.consensus(made1)))
-single = HMMER.build(element; abc = HMMER.DNA, popen = 0.03125, pextend = 0.75)
-HMMER.search_dna(single, tutorial_file("dna_target.fa"))
+HMMER.search_dna(element, tutorial_file("dna_target.fa"))
 
 # ## Search a database of profiles
 #

@@ -1,7 +1,7 @@
 # Sequences sampled from a model, and its consensus.
 
 "Index from 1 to `length(p)`, sampled with probability proportional to `p`."
-function choose(rng::EaselRNG, p::AbstractVector{Float32})
+function choose(rng::AnyRNG, p::AbstractVector{Float32})
     roll = rand_uniform(rng)
     norm = 0.0
     for x in p
@@ -16,7 +16,7 @@ function choose(rng::EaselRNG, p::AbstractVector{Float32})
 end
 
 "The state after `st` at node `k`."
-function next_state(rng::EaselRNG, hmm::ProfileHMM, st::UInt8, k::Int)
+function next_state(rng::AnyRNG, hmm::ProfileHMM, st::UInt8, k::Int)
     t = view(hmm.transitions, :, k + 1)
     st == State.I && return choose(rng, view(t, IM:II)) == 1 ? State.M : State.I
     st == State.D && return choose(rng, view(t, DM:DD)) == 1 ? State.M : State.D
@@ -25,7 +25,7 @@ function next_state(rng::EaselRNG, hmm::ProfileHMM, st::UInt8, k::Int)
 end
 
 "Sample a path through the whole model. Returns the residues, and adds the path to `tr`, if given."
-function emit_core(rng::EaselRNG, hmm::ProfileHMM, tr::Union{Trace, Nothing} = nothing)
+function emit_core(rng::AnyRNG, hmm::ProfileHMM, tr::Union{Trace, Nothing} = nothing)
     dsq = sizehint!(UInt8[], hmm.M)
     isnothing(tr) || append_state!(tr, State.B, 0, 0)
     st, k = State.B, 0
@@ -62,7 +62,7 @@ function profile_emitter(hmm::ProfileHMM, mode::Symbol, L::Integer)
     flank = [unlog(1.0f0 - move), unlog(move)]
     tsc = LogOdds(hmm, bg).tsc
     entry = Float32[exp(Float64(tsc[T_BM + 1, k])) * (M - k + 1) for k in 1:M]
-    return function (rng::EaselRNG)
+    return function (rng::AnyRNG)
         dsq = UInt8[]
         emit(p) = push!(dsq, choose(rng, p) - 1)
         pass_flank() = while choose(rng, flank) == 1
@@ -104,23 +104,28 @@ profile used in searches, which adds unaligned residues: `mode` is `:local`, `:u
 or `:uniglocal`, and `L` is the length of sequence for which the profile is configured.
 
 `seed` makes the result reproducible; 0 picks an arbitrary one.
+
+    emit(rng, hmm, n=1; kws...)
+
+Take the random numbers from `rng`, such as a `Random.Xoshiro`.
 """
 emit(hmm::ProfileHMM, n::Integer = 1; seed::Integer = 0, kws...) = emit(KnuthRNG(seed), hmm, n; kws...)
-emit(rng::EaselRNG, hmm::ProfileHMM, n::Integer; kws...) = collect(Sequence, emitted(rng, hmm, n; kws...))
+emit(rng::AnyRNG, hmm::ProfileHMM, n::Integer = 1; kws...) = collect(Sequence, emitted(rng, hmm, n; kws...))
 
 "The sequences of [`emit`](@ref), sampled one by one."
-function emitted(rng::EaselRNG, hmm::ProfileHMM, n::Integer; profile::Bool = false, mode::Symbol = :local, L::Integer = 400)
+function emitted(rng::AnyRNG, hmm::ProfileHMM, n::Integer; profile::Bool = false, mode::Symbol = :local, L::Integer = 400)
     sample = profile ? profile_emitter(hmm, mode, L) : rng -> emit_core(rng, hmm)
     return (Sequence(sample_name(hmm, i), sample(rng), hmm.abc) for i in 1:n)
 end
 
 """
     emit_alignment(hmm, n; seed=0) -> MSA
+    emit_alignment(rng, hmm, n) -> MSA
 
-Sample `n` sequences from a profile HMM, aligned to it. See also [`emit`](@ref).
+Sample `n` sequences from a profile HMM, aligned to it. The arguments are those of [`emit`](@ref).
 """
 emit_alignment(hmm::ProfileHMM, n::Integer; seed::Integer = 0) = emit_alignment(KnuthRNG(seed), hmm, n)
-function emit_alignment(rng::EaselRNG, hmm::ProfileHMM, n::Integer)
+function emit_alignment(rng::AnyRNG, hmm::ProfileHMM, n::Integer)
     traces = [sizehint!(Trace(), hmm.M + 2) for _ in 1:n]
     sequences = [emit_core(rng, hmm, tr) for tr in traces]
     names = [sample_name(hmm, i) for i in 1:n]

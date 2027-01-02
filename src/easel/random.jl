@@ -73,6 +73,7 @@ rand_uint32(r::KnuthRNG) = r.x = r.x * 0x00010dcd + 0x00000001
 
 "Uniform random number in [0, 1)."
 rand_uniform(r::EaselRNG) = Float64(rand_uint32(r)) / 4294967296.0
+rand_uniform(r::Random.AbstractRNG) = rand(r)
 
 "Uniform random integer in `0:n-1`."
 function rand_roll(r::EaselRNG, n::Integer)
@@ -83,6 +84,10 @@ function rand_roll(r::EaselRNG, n::Integer)
     end
     return
 end
+rand_roll(r::Random.AbstractRNG, n::Integer) = rand(r, 0:(n - 1))
+
+# What can sample from a model: those of Julia too, if the numbers need not be those of HMMER
+const AnyRNG = Union{EaselRNG, Random.AbstractRNG}
 
 # 64-bit Mersenne Twister (Easel's `esl_rand64`), used only to subsample deep alignments.
 

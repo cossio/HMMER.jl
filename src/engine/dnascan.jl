@@ -38,8 +38,8 @@ first, which have the names of the models. With a vector of sequences, or the pa
 sequences, returns a vector of results, and `scan_dna(f, sequences, hmms; kws...)` calls
 `f(result)` for each sequence in turn.
 
-`hmms` is a vector of [`ProfileHMM`](@ref)s or the path of a file. A large file is best prepared
-with [`hmmpress`](@ref) once.
+`hmms` is a vector of [`ProfileHMM`](@ref)s, the path of a file, or a [`PressedDatabase`](@ref). Many
+models are best prepared once, with [`press`](@ref) or [`hmmpress`](@ref).
 
 The options are those of [`search_dna`](@ref), except `Z`, `w_length` and `w_beta`; and `max`
 raises `F1` to 0.3. E-values are for the number of models and the length of the sequence.

@@ -9,6 +9,7 @@ HMMER = "59c5aa83-900c-4c4d-b6cc-c9bbbf32a260"
 HMMER_jll = "9a00dd6d-eebd-547e-8f34-c9aea159fd8a"
 Pfam = "275cd14a-065f-44bb-ab7a-e1328a0f1819"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [compat]

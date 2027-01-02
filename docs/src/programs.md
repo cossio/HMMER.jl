@@ -1,26 +1,26 @@
 # From the command line to Julia
 
-Each program of HMMER has a function with its name, and most have another that does the same with Julia objects.
+Each program of HMMER has a function with its name, and another that does the same with Julia objects. The first reads the input files, calls the second, and writes what it returns in the formats of HMMER.
 
 | Program | What it does | With Julia objects |
 |:--------|:-------------|:-------------------|
 | [`HMMER.hmmbuild`](@ref) | build profiles from alignments | [`HMMER.build`](@ref) |
 | [`HMMER.hmmsearch`](@ref) | search protein sequences with profiles | [`HMMER.search`](@ref) |
 | [`HMMER.hmmscan`](@ref) | search a database of profiles with protein sequences | [`HMMER.scan`](@ref) |
-| [`HMMER.hmmpress`](@ref) | prepare a database for `hmmscan` and `nhmmscan` | |
+| [`HMMER.hmmpress`](@ref) | prepare a database for `hmmscan` and `nhmmscan` | [`HMMER.press`](@ref) |
 | [`HMMER.phmmer`](@ref) | search protein sequences with single sequences | [`HMMER.search`](@ref) |
 | [`HMMER.jackhmmer`](@ref) | the same, iteratively | [`HMMER.search_iteratively`](@ref) |
 | [`HMMER.nhmmer`](@ref) | search DNA with profiles, alignments or sequences | [`HMMER.search_dna`](@ref) |
 | [`HMMER.nhmmscan`](@ref) | search a database of DNA profiles with DNA sequences | [`HMMER.scan_dna`](@ref) |
 | [`HMMER.hmmalign`](@ref) | align sequences to a profile | [`HMMER.align`](@ref) |
-| [`HMMER.hmmfetch`](@ref) | get profiles from a file by name or accession | [`HMMER.fetch_hmm`](@ref) |
+| [`HMMER.hmmfetch`](@ref) | get profiles from a file by name or accession | [`HMMER.fetch_hmm`](@ref), [`HMMER.fetch_hmms`](@ref), [`HMMER.index_hmms`](@ref) |
 | [`HMMER.hmmstat`](@ref) | summarize the profiles of a file | [`HMMER.model_statistics`](@ref) |
 | [`HMMER.hmmemit`](@ref) | sample sequences from a profile | [`HMMER.emit`](@ref), [`HMMER.emit_alignment`](@ref), [`HMMER.consensus`](@ref) |
 | [`HMMER.hmmlogo`](@ref) | data to draw a logo | [`HMMER.logo`](@ref) |
 | [`HMMER.hmmconvert`](@ref) | convert files of profiles between formats | [`HMMER.write_hmm`](@ref) |
-| [`HMMER.hmmsim`](@ref) | distribution of scores of random sequences | [`HMMER.simulate_scores`](@ref) |
+| [`HMMER.hmmsim`](@ref) | distribution of scores of random sequences | [`HMMER.simulate_scores`](@ref), [`HMMER.fit_scores`](@ref) |
 | [`HMMER.alimask`](@ref) | mask columns of an alignment | [`HMMER.mask`](@ref), [`HMMER.match_columns`](@ref) |
-| [`HMMER.esl_reformat`](@ref) | convert files of sequences and alignments | [`HMMER.write_msa`](@ref), [`HMMER.write_fasta`](@ref) |
+| [`HMMER.esl_reformat`](@ref) | convert files of sequences and alignments | [`HMMER.write_msa`](@ref), [`HMMER.write_fasta`](@ref), [`HMMER.unaligned_sequences`](@ref) |
 
 ## Arguments
 
@@ -79,3 +79,13 @@ The options have the same names in both, except those of [`HMMER.build`](@ref). 
 | `wpb`, `wgsc`, `wblosum`, `wnone` | `weights=:pb`, `:gsc`, `:blosum`, `:none` |
 | `eent`, `eclust`, `enone`, `eset=x` | `neff=:entropy`, `:clusters`, `:none`, `x` |
 | `pnone`, `plaplace` | `prior=:none`, `:laplace` |
+
+To process many records without keeping all the results in memory, give a function as the first argument. This is how the programs work: for example, `hmmsearch` is essentially
+
+```julia
+open("globins.out", "w") do io
+    HMMER.search(HMMER.HMMReader("globins4.hmm"), "globins45.fa") do result
+        HMMER.write_results(io, result)
+    end
+end
+```

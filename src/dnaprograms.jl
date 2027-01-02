@@ -33,6 +33,10 @@ function read_dna_queries(input::Input; qformat = nothing, qsingle_seqs::Bool = 
             fail("Query file type could be either aligned or unaligned; please specify (--qformat [afa|fasta])")
         end
     end
+    if queries isa Vector{MSA}
+        default_name = first(splitext(basename(path)))
+        foreach(msa -> msa.name = something(msa.name, default_name), queries)
+    end
     if singlemx && queries isa Vector{MSA}
         return [nseq(msa) == 1 ? Sequence(msa, 1) : msa for msa in queries]
     end
@@ -92,17 +96,7 @@ function nhmmer(
     queries = read_dna_queries(queryfile; qformat, qsingle_seqs, singlemx, abc)
     made_models = !(queries isa HMMReader)
     targets = dna_targets(seqdb; format = tformat)
-    scoring = nothing
-    function model(query)
-        query isa ProfileHMM && return query
-        isnucleic(query.abc) || fail("Invalid alphabet type in query for nhmmer. Expect DNA or RNA.")
-        if query isa MSA
-            name = something(query.name, first(splitext(basename(input_name(queryfile)))))
-            return build(query; name, filter(!isnothing ∘ last, pairs((; w_beta, w_length)))...)
-        end
-        isnothing(scoring) && (scoring = ScoreSystem(query.abc; popen = something(popen, 0.03125), pextend = something(pextend, 0.75), mxfile))
-        return build(query, scoring)
-    end
+    scoring = given_options(; popen, pextend, mxfile)
     query_name, target_name = input_name(queryfile), input_name(seqdb)
     paths = with_output_files(:o, :A, :tblout, :dfamtblout, :aliscoresout, :hmmout) do files, paths
         io = files.o
@@ -142,7 +136,7 @@ function nhmmer(
         write_settings(io, 35, ("number of worker threads" => cpu,))
         print(io, RULE, "\n\n")
         results = function (f)
-            return search_dna(Iterators.map(model, queries), targets; threads = thread_count(cpu), search_options...) do result
+            return search_dna(queries, targets; threads = thread_count(cpu), scoring..., search_options...) do result
                 made_models && write_hmm(files.hmmout, result.query)
                 write_alignment_scores(files.aliscoresout, result)
                 f(result)
@@ -189,7 +183,6 @@ function nhmmscan(
     DNAOptions(; Z, w_beta, w_length, options...) # throws if they are not valid
     isfile(hmmdb) || fail("HMM file ", hmmdb, " not found")
     db = open_dna_models(PressedDatabase(hmmdb), 1)
-    search_options = DNAOptions(true; options...)
     sequences = SequenceReader(seqfile; format = qformat, db.abc)
     query = input_name(seqfile)
     return with_output_files(:o, :tblout, :dfamtblout, :aliscoresout) do files, paths
@@ -213,7 +206,7 @@ function nhmmscan(
         write_settings(io, 35, ("multithread parallelization" => worker_setting(cpu),))
         print(io, RULE, "\n\n")
         results = function (f)
-            return scan_dna(sequences, db, search_options, thread_count(cpu)) do result
+            return scan_dna(sequences, db; threads = thread_count(cpu), options...) do result
                 write_alignment_scores(files.aliscoresout, result, db)
                 f(result)
             end
