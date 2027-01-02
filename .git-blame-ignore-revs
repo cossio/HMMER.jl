@@ -1,0 +1,5 @@
+# Commits that `git blame` should skip. GitHub reads this file; for the command line, run
+# `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+
+# Format the code with Runic 1.13.0 (#69)
+b2432ac65bd6ec6b0cbe5d826f2fa86b613cc24b
