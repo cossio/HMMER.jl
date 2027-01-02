@@ -203,20 +203,22 @@ function jackhmmer(
         print(io, RULE, "\n\n")
         header = true
         for sequence in queries
-            last = nothing
+            previous = Ref{Union{SearchRound, Nothing}}(nothing)
             search_iteratively(sequence, database, system, model_options, search_options, N, threads) do round
                 (; result, msa, iteration) = round
+                last = previous[]
                 isnothing(last) ? (write_query(io, result.query); println(io)) : write_round_header(io, round, last)
                 checkpoint(file -> write_hmm(file, round.hmm), chkhmm, iteration, ".hmm")
                 checkpoint(file -> write_msa(file, msa, "pfam"), chkali, iteration, ".sto")
                 write_hits(io, result; text...)
                 write_round_summary(io, round, isnothing(last) ? 1 : nseq(last.msa), N)
-                last = round
+                previous[] = round
             end
-            write_target_table(files.tblout, last.result; header)
-            write_domain_table(files.domtblout, last.result; header)
+            final = previous[]::SearchRound
+            write_target_table(files.tblout, final.result; header)
+            write_domain_table(files.domtblout, final.result; header)
             header = false
-            write_hits_alignment(io, files.A, last.msa, text, paths.A)
+            write_hits_alignment(io, files.A, final.msa, text, paths.A)
             println(io, "//")
         end
         finish_reports(

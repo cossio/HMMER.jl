@@ -339,17 +339,17 @@ function hmmbuild(
         write_build_header(io, msas.abc)
         count = 0
         bg = Background(msas.abc)
-        system = nothing
-        if singlemx
+        system, model_options = if singlemx
             popen = something(options.popen, isnucleic(msas.abc) ? 0.03125 : 0.02)
             pextend = something(options.pextend, isnucleic(msas.abc) ? 0.75 : 0.4)
-            system = ScoreSystem(msas.abc; popen, pextend, mx, mxfile)
-            options = build_options(; flags..., popen, pextend)
+            ScoreSystem(msas.abc; popen, pextend, mx, mxfile), build_options(; flags..., popen, pextend)
+        else
+            nothing, options
         end
         for batch in Iterators.partition(msas, 4 * threads)
             names = [build_name(msa, n, msafile, count + i, length(batch)) for (i, msa) in enumerate(batch)]
             built = parallel_map(collect(zip(batch, names)), threads) do (msa, name)
-                singlemx && nseq(msa) == 1 ? build_single(msa, name, system, options) : build_with_traces(msa, name, options)
+                singlemx && nseq(msa) == 1 ? build_single(msa, name, system, model_options) : build_with_traces(msa, name, model_options)
             end
             for (msa, b) in zip(batch, built)
                 count += 1
@@ -398,7 +398,7 @@ end
 
 function write_build_row(io::IO, idx::Int, msa::MSA, b::BuildResult, bg::Background)
     hmm = b.hmm
-    @printf(io, "%-5d %s %5d %5d %5d ", idx, padright(b.msa.name, 20), nseq(msa), msa.alen, hmm.M)
+    @printf(io, "%-5d %s %5d %5d %5d ", idx, padright(something(b.msa.name), 20), nseq(msa), msa.alen, hmm.M)
     isnucleic(hmm.abc) && @printf(io, "%5d ", hmm.max_length)
     return @printf(io, "%8.2f %6.3f %s\n", hmm.eff_nseq, mean_match_relative_entropy(hmm, bg), something(msa.desc, ""))
 end
@@ -433,9 +433,9 @@ function hmmsearch(hmmfile, seqdb; cpu = nothing, tformat = nothing, acc::Bool =
     text = text_options(; acc, noali, notextw, textw)
     search_options = SearchOptions(; options...)
     check_standard_input(hmmfile, seqdb)
-    hmms = HMMReader(hmmfile)
-    if seqdb == "-"
-        hmms = collect(hmms)
+    reader = HMMReader(hmmfile)
+    hmms = seqdb == "-" ? collect(reader) : reader
+    if hmms isa Vector
         length(hmms) > 1 && fail("Target sequence file - isn't rewindable; can't search it with multiple queries")
     end
     check_sequence_file(seqdb)
@@ -478,7 +478,7 @@ The names of the models must be different. Keyword arguments mirror the command-
 the `hmmpress` program:
 - `f`: if `true`, replace the files if they exist; otherwise that is an error
 """
-function hmmpress(hmmfile; f::Bool = false)
+function hmmpress(hmmfile::AbstractString; f::Bool = false)
     hmmfile == "-" && fail("Can't use - for <hmmfile> argument: can't index standard input")
     hmms = HMMReader(hmmfile)
     isgzipped(hmmfile) && fail("HMM file ", hmmfile, " must be a normal file, not gzipped or a stdin pipe")
@@ -579,7 +579,7 @@ To get a model as a Julia object, see [`fetch_hmm`](@ref).
 function hmmfetch(hmmfile, key = nothing; f::Bool = false, O::Bool = false, index::Bool = false)
     exclusive(; f, O, index)
     index == isnothing(key) || throw(ArgumentError("a key is needed, except with option `index`"))
-    if index
+    if isnothing(key)
         models, accessions = index_hmms(hmmfile)
         ssi = string(hmmfile, ".ssi")
         (; o) = with_output_files(:o) do (; o), _
@@ -843,10 +843,9 @@ function alimask(
         wpb::Bool = false, wgsc::Bool = false, wblosum::Bool = false, wnone::Bool = false, wid = nothing,
         informat = nothing, outformat = nothing, seed = nothing,
     )
-    given = filter(!isnothing ∘ last, pairs((; modelrange, alirange, model2ali, ali2model)))
-    length(given) == 1 ||
+    count(!isnothing, (modelrange, alirange, model2ali, ali2model)) == 1 ||
         throw(ArgumentError("give one of `modelrange`, `alirange`, `model2ali` and `ali2model`"))
-    ranges = parse_ranges(only(values(given)))
+    ranges = parse_ranges(something(modelrange, alirange, model2ali, ali2model))
     options = build_options(; fast, hand, symfrac, fragthresh, wpb, wgsc, wblosum, wnone, wid, seed)
     format = known_format(MSA_FORMATS, something(outformat, "stockholm"), "output MSA file")
     abc = asserted_alphabet(amino, dna, rna)

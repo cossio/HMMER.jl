@@ -71,8 +71,7 @@ function profile_record(hmm::ProfileHMM, lo::LogOdds)
     emissions, transitions = forward_tables(lo)
     write(io, transitions, emissions)
     write(io, lm.e_move, lm.e_loop)
-    move, loop = exp32(log32(lm.move)), exp32(log32(lm.loop))
-    foreach(_ -> write(io, move, loop), (:N, :J, :C))
+    foreach(_ -> write(io, exp32(log32(lm.move)), exp32(log32(lm.loop))), (:N, :J, :C))
 
     write(io, score_cutoffs(hmm), 1.0f0, Int32(1), Int32(PRESSED_LENGTH), PROFILE_MAGIC) # 1: multihit local alignment
     return io
@@ -89,13 +88,14 @@ function press(hmms, path::AbstractString)
     paths = map(suffix -> path * suffix, PRESSED_SUFFIXES)
     records = IndexedRecord[]
     aliases = Pair{String, String}[]
-    abc = nothing
+    first_abc = nothing
     files = IOStream[]
     try
         foreach(p -> push!(files, open(p, "w")), paths)
         hmmfile, index, msvfile, profilefile = files
         for batch in Iterators.partition(hmms, 64)
-            isnothing(abc) && (abc = first(batch).abc)
+            abc = @something first_abc first(batch).abc
+            first_abc = abc
             all(hmm -> hmm.abc === abc, batch) || fail("HMM file ", path, " contains different alphabets")
             bg = Background(abc)
             for r in parallel_map(hmm -> PressedRecord(hmm, bg), batch, Threads.nthreads())

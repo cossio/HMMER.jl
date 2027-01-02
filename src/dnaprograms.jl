@@ -95,12 +95,13 @@ function nhmmer(
     scoring = nothing
     function model(query)
         query isa ProfileHMM && return query
-        isnucleic(query.abc) || fail("Invalid alphabet type in query for nhmmer. Expect DNA or RNA.")
+        query_abc = query.abc::Alphabet
+        isnucleic(query_abc) || fail("Invalid alphabet type in query for nhmmer. Expect DNA or RNA.")
         if query isa MSA
             name = something(query.name, first(splitext(basename(input_name(queryfile)))))
             return build(query; name, filter(!isnothing ∘ last, pairs((; w_beta, w_length)))...)
         end
-        isnothing(scoring) && (scoring = ScoreSystem(query.abc; popen = something(popen, 0.03125), pextend = something(pextend, 0.75), mxfile))
+        isnothing(scoring) && (scoring = ScoreSystem(query_abc; popen = something(popen, 0.03125), pextend = something(pextend, 0.75), mxfile))
         return build(query, scoring)
     end
     query_name, target_name = input_name(queryfile), input_name(seqdb)

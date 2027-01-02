@@ -53,7 +53,7 @@ end
 alphabet_name(abc::Alphabet) = abc.type === :amino ? "amino" : String(abc.type)
 
 "Whether the mask of the alignment that made the model covers match state `k`."
-ismasked(hmm::ProfileHMM, k::Int) = !isnothing(hmm.mm) && hmm.mm[k] == UInt8('m')
+ismasked(hmm::ProfileHMM, k::Int) = (mm = hmm.mm; !isnothing(mm) && mm[k] == UInt8('m'))
 
 "Expected use of each match state, and of each insert state (nodes 0 to M)."
 function occupancy(hmm::ProfileHMM)

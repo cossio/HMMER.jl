@@ -38,7 +38,7 @@ forward_strand(h::Hit) = (a = h.domains[1].alignment; a.seq_from < a.seq_to)
 "First and last residue of a hit, in increasing order."
 span(h::Hit) = (a = h.domains[1].alignment; minmax(a.seq_from, a.seq_to))
 
-function DNASearchResult(hmm::ProfileHMM, hits::Vector{Hit}, counts::SearchCounts, dna_options::DNAOptions, times...)
+function DNASearchResult(hmm::ProfileHMM, hits::Vector{Hit}, counts::SearchCounts, dna_options::DNAOptions, cpu_seconds, elapsed_seconds)
     options = dna_options.search
     strands = dna_options.strand === :both ? 2 : 1
     residues = isnothing(options.Z) ? counts.residues : trunc(Int, 1.0e6 * options.Z) * strands
@@ -47,28 +47,30 @@ function DNASearchResult(hmm::ProfileHMM, hits::Vector{Hit}, counts::SearchCount
     for h in hits
         h.log_pvalue += log_n
     end
-    T, incT = options.T, options.incT
-    if options.cutoffs !== :none
-        T = incT = first(model_cutoffs(hmm, options))
+    thresholds = if options.cutoffs === :none
+        (options.T, options.incT)
+    else
+        cutoff = first(model_cutoffs(hmm, options))
+        (cutoff, cutoff)
     end
     sort!(hits; by = h -> (h.index, position_key(h)...), alg = Base.Sort.MergeSort)
-    return DNASearchResult(hmm, false, hits, counts, residues, options, h -> sort_key(h, options), _ -> (T, incT), times...)
+    return DNASearchResult(hmm, false, hits, counts, residues, options, h -> sort_key(h, options), Returns(thresholds), cpu_seconds, elapsed_seconds)
 end
 
 position_key(h::Hit) = (!forward_strand(h), span(h)[1], -span(h)[2])
 
 """
-Make the result from all `hits`, which must be sorted by target and position. Their `log_pvalue`
+Make the result from all hits `found`, which must be sorted by target and position. Their `log_pvalue`
 is for the whole database, `rank(hit)` is higher for those that go first, and `cutoffs(hit)`
 are the scores to report it and to include it, if not `nothing`.
 """
-function DNASearchResult(query, scan::Bool, hits::Vector{Hit}, counts::SearchCounts, residues::Int, options::SearchOptions, rank, cutoffs, cpu_seconds, elapsed_seconds)
-    width(f) = maximum(f, hits; init = 0)
+function DNASearchResult(query, scan::Bool, found::Vector{Hit}, counts::SearchCounts, residues::Int, options::SearchOptions, rank, cutoffs, cpu_seconds, elapsed_seconds)
+    width(f) = maximum(f, found; init = 0)
     widths = (
         width(h -> ncodeunits(h.name)), width(h -> ncodeunits(something(h.acc, ""))),
         width(h -> ncodeunits(shown_name(h, true))), width(h -> ndigits(last(span(h)))),
     )
-    hits = without_duplicates(hits)
+    hits = without_duplicates(found)
     sort!(hits; by = h -> (-rank(h), h.name, !forward_strand(h), h.domains[1].alignment.seq_from), alg = Base.Sort.MergeSort)
     for h in hits
         d = h.domains[1]
@@ -144,8 +146,10 @@ function dna_jobs(seqs::Vector{Sequence})
     return jobs
 end
 
-nucleic_sequence(sq::Sequence, abc::Alphabet) =
-    isnothing(sq.abc) ? digitized(sq, abc) : isnucleic(sq.abc) ? sq : fail("sequence ", sq.name, " is not a nucleic acid")
+function nucleic_sequence(sq::Sequence, abc::Alphabet)
+    own = sq.abc
+    return isnothing(own) ? digitized(sq, abc) : isnucleic(own) ? sq : fail("sequence ", sq.name, " is not a nucleic acid")
+end
 
 """
 Call `f` with one vector of sequences after another, of up to `most` sequences and about
@@ -234,7 +238,7 @@ function nucleic_model(hmm::ProfileHMM, options::DNAOptions)
     options.search.cutoffs === :none || model_cutoffs(hmm, options.search)
     (; w_length, w_beta) = options
     max_length = !isnothing(w_length) ? w_length :
-        something(w_beta, 0) > 0 ? maximum_length(hmm, w_beta) :
+        !isnothing(w_beta) && w_beta > 0 ? maximum_length(hmm, w_beta) :
         hmm.max_length < 0 ? maximum_length(hmm) : hmm.max_length
     return max_length == hmm.max_length ? hmm : with_fields(hmm; max_length)
 end
@@ -265,11 +269,12 @@ function search_dna_batch(hmms, sequences, options::DNAOptions, threads::Int)
     hits = [Hit[] for _ in hmms]
     counts = [SearchCounts() for _ in hmms]
     seconds = zeros(length(hmms))
-    pool = Channel{Any}(threads)
+    pool = Channel{Tuple{Workspace, Vector{LongTargetState}}}(threads)
     foreach(_ -> put!(pool, (Workspace(options.search.seed), LongTargetState.(models))), 1:threads)
     started = time()
-    offset = 0
+    nread = Ref(0) # sequences in previous batches
     each_batch(sequence_source(sequences, abc), abc, typemax(Int), DNA_BATCH) do seqs
+        offset = nread[]
         jobs = dna_jobs(seqs)
         results = parallel_map(() -> take!(pool), jobs, threads; finish = s -> put!(pool, s)) do (ws, states), job
             [search_chunks(ws, st, seqs, job, offset, options) for st in states]
@@ -279,11 +284,11 @@ function search_dna_batch(hmms, sequences, options::DNAOptions, threads::Int)
             add!(counts[m], n)
             seconds[m] += elapsed
         end
-        offset += length(seqs)
+        nread[] += length(seqs)
     end
     elapsed = time() - started
     for (c, hmm) in zip(counts, hmms)
-        c.sequences, c.models, c.nodes = offset, 1, hmm.M
+        c.sequences, c.models, c.nodes = nread[], 1, hmm.M
     end
     total = sum(seconds)
     return map(eachindex(hmms)) do m

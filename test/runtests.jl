@@ -11,6 +11,11 @@ end
 module explicit_imports_tests
     include("explicit_imports.jl")
 end
+module jet_tests
+    import JET
+    # JET depends on the internals of Julia: it can be installed on versions newer than those it supports, but not used
+    JET.JET_AVAILABLE ? include("jet.jl") : @warn("JET does not support Julia $VERSION yet: skipping its tests")
+end
 module format_tests
     include("formats.jl")
 end

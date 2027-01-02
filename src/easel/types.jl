@@ -37,7 +37,7 @@ Sequence(name, seq::AbstractString, abc::Alphabet; kws...) = Sequence(name, digi
 Sequence(name, seq::AbstractString; kws...) = Sequence(name, Vector{UInt8}(seq); kws...)
 
 Base.length(sq::Sequence) = length(sq.residues)
-Base.String(sq::Sequence) = String(isnothing(sq.abc) ? copy(sq.residues) : textize(sq.abc, sq.residues))
+Base.String(sq::Sequence) = String(@something maybe(abc -> textize(abc, sq.residues), sq.abc) copy(sq.residues))
 function Base.show(io::IO, sq::Sequence)
     return print(io, "Sequence(", repr(sq.name), ", ", length(sq), " residues)")
 end

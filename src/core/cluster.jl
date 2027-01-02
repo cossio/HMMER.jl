@@ -41,7 +41,10 @@ function single_linkage(linked, items::Vector)
 end
 
 "The same for the sequences of an alignment that are at least `maxid` identical."
-single_linkage(msa::MSA, maxid::Float64) = single_linkage((a, b) -> pairwise_identity(msa.abc, a, b) >= maxid, msa.rows)
+function single_linkage(msa::MSA, maxid::Float64)
+    abc = msa.abc::Alphabet
+    return single_linkage((a, b) -> pairwise_identity(abc, a, b) >= maxid, msa.rows)
+end
 
 """
 A rooted binary tree. Node 1 is the root, and children come after their parents. A child `c`

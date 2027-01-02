@@ -70,11 +70,7 @@ function simulate_scores(rng::EaselRNG, hmm::ProfileHMM, bg::Background, options
         throw(ArgumentError("lengths of alignments are only available for Viterbi scores that are not `fast`"))
     (; islocal, multihit) = profile_mode(options.mode)
     lo = LogOdds(hmm, bg; islocal)
-    xsc = SpecialScores(L; islocal, multihit)
-    if !options.length_model
-        p1 = Float32(350 / 351)
-        xsc = SpecialScores(log(Float64(p1)), log(1.0 - p1), xsc.e_loop, xsc.e_move, islocal)
-    end
+    xsc = simulation_scores(options, islocal, multihit)
     score! = options.fast ? fast_scorer(SearchProfile(hmm, bg), lo, options, xsc) : exact_scorer(lo, options, xsc)
     scores = Vector{Float64}(undef, n)
     alignment_lengths = zeros(Int, lengths ? n : 0)
@@ -89,6 +85,13 @@ function simulate_scores(rng::EaselRNG, hmm::ProfileHMM, bg::Background, options
         end
     end
     return scores, alignment_lengths
+end
+
+function simulation_scores(options::SimulationOptions, islocal::Bool, multihit::Bool)
+    xsc = SpecialScores(options.L; islocal, multihit)
+    options.length_model && return xsc
+    p1 = Float32(350 / 351)
+    return SpecialScores(log(Float64(p1)), log(1.0 - p1), xsc.e_loop, xsc.e_move, islocal)
 end
 
 "The same as `maximum`, for matrices without NaN, but faster."

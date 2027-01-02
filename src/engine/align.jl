@@ -39,12 +39,14 @@ end
 
 "Copy the mask of a model to an alignment that has all its match columns."
 function annotate_mask!(msa::MSA, hmm::ProfileHMM)
-    isnothing(hmm.mm) && return msa
-    msa.mm = fill(UInt8('.'), msa.alen)
+    mask = hmm.mm
+    isnothing(mask) && return msa
+    mm = fill(UInt8('.'), msa.alen)
     # as in C HMMER, the last node is left out
-    for (k, col) in enumerate(findall(==(UInt8('x')), msa.rf)[1:(end - 1)])
-        msa.mm[col] = hmm.mm[k]
+    for (k, col) in enumerate(findall(==(UInt8('x')), msa.rf::Annotation)[1:(end - 1)])
+        mm[col] = mask[k]
     end
+    msa.mm = mm
     return msa
 end
 

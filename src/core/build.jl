@@ -61,11 +61,12 @@ function BuildOptions(;
 end
 
 function check_missing_data(msa::MSA)
+    abc = msa.abc::Alphabet
     for (name, row) in zip(msa.names, msa.rows)
-        l = findfirst(x -> !ismissingdata(msa.abc, x), row)
+        l = findfirst(x -> !ismissingdata(abc, x), row)
         isnothing(l) && continue
-        r = findlast(x -> !ismissingdata(msa.abc, x), row)
-        any(x -> ismissingdata(msa.abc, x), view(row, l:r)) && fail(
+        r = findlast(x -> !ismissingdata(abc, x), row)::Int
+        any(x -> ismissingdata(abc, x), view(row, l:r)) && fail(
             "alignment ", something(msa.name, ""), ", sequence ", name,
             ": has missing data characters (~) other than at fragment edges",
         )
@@ -88,11 +89,12 @@ end
 
 "Turn the terminal gaps of sequences no longer than `threshold` of the alignment into missing data."
 function mark_fragments!(msa::MSA, threshold = 0.5)
-    missing_x = missingcode(msa.abc)
+    abc = msa.abc::Alphabet
+    missing_x = missingcode(abc)
     for row in msa.rows
-        count(x -> isresidue(msa.abc, x), row) <= threshold * msa.alen || continue
-        l = something(findfirst(x -> isresidue(msa.abc, x), row), length(row) + 1)
-        r = something(findlast(x -> isresidue(msa.abc, x), row), 0)
+        count(x -> isresidue(abc, x), row) <= threshold * msa.alen || continue
+        l = something(findfirst(x -> isresidue(abc, x), row), length(row) + 1)
+        r = something(findlast(x -> isresidue(abc, x), row), 0)
         fill!(view(row, 1:(l - 1)), missing_x)
         fill!(view(row, (r + 1):length(row)), missing_x)
     end
@@ -101,15 +103,16 @@ end
 
 "Columns in which at least `symfrac` of the weighted symbols are residues."
 function assign_match_columns(msa::MSA, symfrac::Float32 = 0.5f0)
+    abc = msa.abc::Alphabet
     r = zeros(Float32, msa.alen)
     total = zeros(Float32, msa.alen)
     for (row, w) in zip(msa.rows, msa.weights)
         @inbounds for col in eachindex(row)
             x = row[col]
-            if isresidue(msa.abc, x)
+            if isresidue(abc, x)
                 r[col] = Float32(r[col] + w)
                 total[col] = Float32(total[col] + w)
-            elseif isgap(msa.abc, x)
+            elseif isgap(abc, x)
                 total[col] = Float32(total[col] + w)
             end
         end
@@ -120,9 +123,10 @@ end
 "In columns marked `m` in the model mask, replace residues by the unknown residue."
 function apply_model_mask!(msa::MSA)
     isnothing(msa.mm) && return msa
+    abc = msa.abc::Alphabet
     for col in findall(==(UInt8('m')), msa.mm), row in msa.rows
-        if !isgap(msa.abc, row[col]) && !ismissingdata(msa.abc, row[col])
-            row[col] = unknowncode(msa.abc)
+        if !isgap(abc, row[col]) && !ismissingdata(abc, row[col])
+            row[col] = unknowncode(abc)
         end
     end
     return msa
@@ -131,8 +135,10 @@ end
 "Find the number of sequences that gives the model its target information content."
 function effective_sequence_number(hmm::ProfileHMM, bg::Background, prior, options::BuildOptions)
     M = hmm.M
-    target = (options.esigma - LOG2R * log(2.0 / (Float64(M) * Float64(M + 1)))) / M
-    target = max(something(options.ere, isnucleic(hmm.abc) ? RE_TARGET_NUCLEIC : RE_TARGET_AMINO), target)
+    target = max(
+        something(options.ere, isnucleic(hmm.abc) ? RE_TARGET_NUCLEIC : RE_TARGET_AMINO),
+        (options.esigma - LOG2R * log(2.0 / (Float64(M) * Float64(M + 1)))) / M,
+    )
     counts = zeros(Float32, hmm.abc.K)
     c = Float64[]
     p = Float64[]

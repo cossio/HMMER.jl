@@ -1235,7 +1235,8 @@ write_msa(path::AbstractString, msa::MSA, format) = open(io -> write_msa(io, msa
 function write_msa(io::IO, msa::MSA, format)
     fmt = known_format(MSA_FORMATS, format, "alignment file")
     buffer = IOBuffer()
-    rows = isnothing(msa.abc) ? msa.rows : [textize(msa.abc, row) for row in msa.rows]
+    abc = msa.abc
+    rows = isnothing(abc) ? msa.rows : [textize(abc, row) for row in msa.rows]
     if fmt in (:stockholm, :pfam)
         write_stockholm(buffer, msa, rows, fmt === :pfam ? max(msa.alen, 1) : 200)
     elseif fmt in (:afa, :a2m)

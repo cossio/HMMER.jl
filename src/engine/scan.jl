@@ -6,8 +6,8 @@ const DNAModelDatabase = Union{Vector{LongTargetProfile}, PressedDatabase}
 
 filter_model(db::Vector{SearchProfile}, i::Int) = db[i]
 filter_model(db::PressedDatabase, i::Int) = PressedModel(db, i)
-full_profile(::Vector{SearchProfile}, p::SearchProfile) = p
-full_profile(db::PressedDatabase, m::PressedModel) = SearchProfile(db, m)
+full_profile(db::Vector{SearchProfile}, i::Int) = db[i]
+full_profile(db::PressedDatabase, i::Int) = SearchProfile(db, PressedModel(db, i))
 
 alphabet(db::PressedDatabase) = db.abc
 alphabet(db::Vector{SearchProfile}) = first(db).abc
@@ -113,13 +113,13 @@ function scan_block(ws::Workspace, bg::Background, queries::Vector{Sequence}, db
         counts = SearchCounts(; models = length(block), nodes)
         started = time_ns()
         with_flush_to_zero() do
-            scan_models!(hits, ws, bg, sq, db, models, profiles, options, counts)
+            scan_models!(hits, ws, bg, sq, db, block, models, profiles, options, counts)
         end
         BlockResult(b, hits, counts, (time_ns() - started) / 1.0e9)
     end
 end
 
-function scan_models!(hits, ws::Workspace, bg::Background, sq::Sequence, db, models::Vector, profiles, options::SearchOptions, counts::SearchCounts)
+function scan_models!(hits, ws::Workspace, bg::Background, sq::Sequence, db::ModelDatabase, block::UnitRange{Int}, models::Vector, profiles, options::SearchOptions, counts::SearchCounts)
     dsq = sq.residues
     L = length(dsq)
     L == 0 && return nothing
@@ -130,7 +130,7 @@ function scan_models!(hits, ws::Workspace, bg::Background, sq::Sequence, db, mod
         msv_sc = GC.@preserve dsq msv_score(m, lm, ws.bytes, pointer(dsq), L)
         passes_msv(m, msv_sc, null_sc, options) || continue
         counts.msv += 1
-        p = @something profiles[i] (profiles[i] = full_profile(db, m))
+        p = @something profiles[i] (profiles[i] = full_profile(db, block[i]))
         set_filter!(bg, p.M, p.composition)
         hit = compare_rest!(ws, p, bg, lm, sq, msv_sc, null_sc, i, options, counts)
         isnothing(hit) && continue
