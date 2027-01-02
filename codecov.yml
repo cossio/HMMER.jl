@@ -1,9 +1,15 @@
-# Report coverage on pull requests, without failing them.
+codecov:
+  # The other checks are required on their own. Without this, a failure of one of
+  # them fails the coverage checks too, even after it is run again and passes.
+  require_ci_to_pass: false
 coverage:
   status:
+    # Overall coverage: must not drop by more than 1% in a PR.
     project:
       default:
-        informational: true
+        target: auto
+        threshold: 1%
+    # Coverage of the lines changed or added by a PR.
     patch:
       default:
-        informational: true
+        target: 85%
