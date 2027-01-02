@@ -8,7 +8,8 @@ A copy of `x`, of a type made with `@kwdef`, with other values in the given fiel
 shared with `x`.
 """
 function with_fields(x::T; changes...) where {T}
-    fields = NamedTuple{fieldnames(T)}(ntuple(i -> getfield(x, i), Val(fieldcount(T))))
+    # with the types of the fields, for Julia to infer them
+    fields = NamedTuple{fieldnames(T), Tuple{fieldtypes(T)...}}(ntuple(i -> getfield(x, i), Val(fieldcount(T))))
     return T(; fields..., changes...)
 end
 
